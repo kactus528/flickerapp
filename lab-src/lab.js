@@ -5,9 +5,9 @@ const CymLab = (() => {
   const DEF = {
     env: 'liquid',
     liquid: { fluid: 'water', rho: 1000, sigma: 72, nu: 1, gravity: 9.81, depth: 4, size: 90, shape: 'circle', sides: 7, accel: 1.5, diss: 0.6, wall: 0.03, nl: 0.8, scale: 0.25 },
-    plate: { material: 'steel', thick: 1, size: 240, shape: 'square', sides: 5, q: 60, grains: 16384, grain: 1, scale: 1 },
-    volume: { shape: 'sphere', size: 0.5, sound: 343, q: 30, srcAt: 'off', vis: 'particles', qty: 'intensity', count: 16384, iso: 0.35, scale: 1 },
-    couple: { mode: 'dominant', strength: 1, maxN: 6, mapLo: 80, mapHi: 1000, simLo: 12, simHi: 90 },
+    plate: { material: 'steel', thick: 1, size: 240, shape: 'square', sides: 5, q: 60, grains: 16384, grain: 1, scale: 1, beatKick: 0 },
+    volume: { shape: 'sphere', size: 0.5, sound: 343, q: 30, srcAt: 'off', vis: 'particles', qty: 'intensity', count: 16384, iso: 0.35, scale: 1, pull: 4, jit: 0.08 },
+    couple: { mode: 'dominant', strength: 1, maxN: 6, mapLo: 80, mapHi: 1000, simLo: 12, simHi: 90, squeeze: false },
     audio: { source: 'gen', pitch: 200, beat: 0, gmode: 'single', wave: 'sine', vol: 35, sens: 1, gateDb: -72, lo: 40, hi: 5000, smooth: 0.6, taps: true, tapStrength: 1 },
     look: { mat: 0, tint: '#8fd3ff', tint2: '#ff8a5c', alpha: 1, refl: 1, emis: 1, glow: 0.4, bg: 'night', lightAz: 35, lightEl: 50, qty: 0, contours: false, height: 1, sand: '#f2e6c8', grain: 1, react: false, dyn: 0 },
     view: { mag: 1, yaw: 0.7, pitch: 0.62, speed: 1, spin: 0 },
@@ -22,30 +22,65 @@ const CymLab = (() => {
   if (!store.get('gf-cym-last')) { L.audio.pitch = state.pitch || 200; L.audio.vol = state.toneVol ?? 35; L.audio.gmode = state.bin ? 'bin' : state.mono ? 'mono' : state.iso ? 'iso' : 'single'; if (L.audio.gmode !== 'single' && L.audio.gmode !== 'iso') L.audio.beat = Math.min(40, state.hz || 10); }
 
   // ---------- presets: parameters only, never canned pictures ----------
+  // Music presets share their sound settings: band coupling, song source, beat ripples.
+  const M_LIQ = (lo, hi, tap) => ({ audio: { source: 'file', smooth: 0.3, taps: true, tapStrength: tap ?? 2.2 }, couple: { mode: 'bands', squeeze: true, mapLo: 35, mapHi: 4000, simLo: lo, simHi: hi, strength: 1.3 } });
+  const M_PLATE = (lo, hi) => ({ audio: { source: 'file', smooth: 0.3, taps: true }, couple: { mode: 'bands', squeeze: true, mapLo: 35, mapHi: 4000, simLo: lo, simHi: hi, strength: 1.2 } });
+  const M_BAND = () => ({ audio: { source: 'file', smooth: 0.3, taps: true }, couple: { mode: 'bands', squeeze: false, strength: 1.2 } });
   const PRESETS = [
-    { name: 'Music Pool', note: 'Made for songs. Waves from the wall follow the music at once, every beat ripples the surface, loud passages grow wild and quiet ones settle, and the glow changes color with the sound. Choose a song under Sound source.',
-      cfg: { env: 'liquid', liquid: { fluid: 'water', size: 120, depth: 5, shape: 'circle', accel: 1.8, wall: 0.4, nl: 0.5, diss: 1.2, scale: 0.2 },
-        audio: { source: 'file', smooth: 0.3, taps: true, tapStrength: 2.5 }, couple: { mode: 'polyphonic', maxN: 6, strength: 1.3 },
-        look: { mat: 3, tint: '#3dffcf', glow: 0.6, emis: 0.9, react: true, dyn: 0.6, bg: 'void', height: 1.3 }, illum: { mode: 'local' }, view: { pitch: 0.6, spin: 0.06 } } },
-    { name: 'Liquid Mandala', note: 'Water in a round dish shaken at 60 Hz: Faraday waves settle into a ring-bound mandala.',
+    // ---- Music: made for songs (choose one under Sound source). Each tunes one medium to react to a full mix. ----
+    { group: 'music', name: 'Music Pool', note: 'A glowing pool. Bass swells, the melody draws fine rings, every beat ripples the surface and the glow follows the song.',
+      cfg: { env: 'liquid', liquid: { fluid: 'water', size: 120, depth: 5, shape: 'circle', accel: 1.6, wall: 0.35, nl: 0.5, diss: 1.5 }, ...M_LIQ(14, 120),
+        look: { mat: 3, tint: '#3dffcf', glow: 0.5, emis: 1.0, react: true, dyn: 0.4, bg: 'void', height: 1.1 }, illum: { mode: 'local' }, view: { pitch: 0.6, spin: 0.06 } } },
+    { group: 'music', name: 'Mercury Bass', note: 'A wide square pool of mercury tuned low: the bass rolls heavy chrome waves and beats crack across them.',
+      cfg: { env: 'liquid', liquid: { fluid: 'mercury', size: 160, depth: 6, shape: 'square', accel: 1.4, wall: 0.3, nl: 0.6, diss: 1.2 }, ...M_LIQ(10, 80, 3),
+        look: { mat: 1, bg: 'dawn', dyn: 0.6, height: 1.5 }, view: { pitch: 0.45, spin: 0.04 } } },
+    { group: 'music', name: 'Liquid Gold Rings', note: 'A hexagonal dish of gold. Strong wall waves turn every note into rings racing inward.',
+      cfg: { env: 'liquid', liquid: { fluid: 'water', size: 110, depth: 4, shape: 'hexagon', accel: 1.5, wall: 0.6, nl: 0.4, diss: 1.6 }, ...M_LIQ(16, 140),
+        look: { mat: 4, bg: 'night', dyn: 0.5, height: 1.2 }, view: { pitch: 0.7, spin: 0.05 } } },
+    { group: 'music', name: 'Neon Contours', note: 'Seen from above, glowing lines of equal height redraw themselves with every note, in colors that follow the song.',
+      cfg: { env: 'liquid', liquid: { fluid: 'water', size: 140, depth: 5, shape: 'circle', accel: 1.6, wall: 0.4, nl: 0.5, diss: 1.4 }, ...M_LIQ(14, 130),
+        look: { mat: 5, tint: '#ff5ad8', glow: 0.6, react: true, dyn: 0.5, bg: 'void', height: 1.0 }, view: { pitch: 1.3, spin: 0.03 } } },
+    { group: 'music', name: 'Frozen Groove', note: 'Crystal waves held still by strobe sampling, crawling slowly forward while the music reshapes them. No flashing.',
+      cfg: { env: 'liquid', liquid: { fluid: 'water', size: 100, depth: 4, shape: 'hexagon', accel: 1.7, wall: 0.35, nl: 0.6, diss: 1.2 }, ...M_LIQ(16, 120),
+        look: { mat: 6, tint: '#b8e2ff', bg: 'night', dyn: 0.4 }, illum: { mode: 'drift', drift: 25 }, view: { pitch: 0.65, spin: 0.04 } } },
+    { group: 'music', name: 'Sand Dancer', note: 'A steel plate played by the song at its own pitches. Sand races to the still lines of each note and jumps on every beat.',
+      cfg: { env: 'plate', plate: { material: 'steel', size: 300, thick: 1, shape: 'square', q: 20, beatKick: 2, scale: 1 }, ...M_PLATE(80, 700),
+        look: { mat: 9, bg: 'night', sand: '#ffe6a8' }, view: { pitch: 1.1, spin: 0.04 } } },
+    { group: 'music', name: 'Drum Skin', note: 'A thin round aluminum sheet, quick to answer. Glowing grains bounce hard on the kick and settle between hits.',
+      cfg: { env: 'plate', plate: { material: 'aluminum', size: 400, thick: 0.6, shape: 'circle', q: 15, beatKick: 3, scale: 1 }, ...M_PLATE(60, 500),
+        look: { mat: 3, bg: 'void', sand: '#9ef0ff', glow: 0.7 }, view: { pitch: 1.0, spin: 0.05 } } },
+    { group: 'music', name: 'Resonant Sphere', note: 'A sphere of air a little over two metres across, sized so bass and melody both land on its resonances. Particles chase the still places.',
+      cfg: { env: 'volume', volume: { shape: 'sphere', size: 1.2, vis: 'particles', count: 24576, q: 25, scale: 1, pull: 1.5, jit: 0.3 }, ...M_BAND(),
+        look: { tint: '#7fe8ff', glow: 0.7, bg: 'void' }, view: { spin: 0.05 } } },
+    { group: 'music', name: 'Sound Cathedral', note: 'A two-metre cube. Translucent walls mark where the music is loudest and rebuild with every chord.',
+      cfg: { env: 'volume', volume: { shape: 'cube', size: 1.0, vis: 'iso', qty: 'intensity', iso: 0.55, q: 20, scale: 0.35 }, ...M_BAND(),
+        look: { tint: '#ffcf6b', tint2: '#6bc6ff', alpha: 0.8, bg: 'night' }, view: { spin: 0.04, pitch: 0.4 } } },
+    { group: 'music', name: 'Pillar of Sound', note: 'A cylinder of air two metres tall. Rings of light stack and shift as the song moves through its modes.',
+      cfg: { env: 'volume', volume: { shape: 'cylinder', size: 1.0, vis: 'particles', count: 24576, q: 25, scale: 0.5, pull: 1.5, jit: 0.3 }, ...M_BAND(),
+        look: { tint: '#ffb86b', glow: 0.6, bg: 'void' }, view: { spin: 0.05, pitch: 0.35 } } },
+    { group: 'music', name: 'Open Sky', note: 'No walls at all: standing waves from the song hang in open space as colored glow.',
+      cfg: { env: 'volume', volume: { shape: 'free', size: 3, vis: 'fog', qty: 'intensity', q: 25, scale: 1 }, ...M_BAND(),
+        look: { tint: '#b48cff', tint2: '#3dd6ff', glow: 0.5, bg: 'void' }, view: { spin: 0.03, pitch: 0.3 } } },
+    // ---- Explore: single tones and physics showcases ----
+    { group: 'explore', name: 'Liquid Mandala', note: 'Water in a round dish shaken at 60 Hz: Faraday waves settle into a ring-bound mandala.',
       cfg: { env: 'liquid', liquid: { fluid: 'water', size: 90, depth: 4, shape: 'circle', accel: 1.6, wall: 0.08, nl: 0.7, scale: 0.25 }, audio: { source: 'gen', pitch: 240, gmode: 'single' }, look: { mat: 0, bg: 'night', tint: '#8fd3ff' }, illum: { mode: 'continuous' }, view: { mag: 1 } } },
-    { name: 'Harmonic Cathedral', note: 'A one-metre cube of air. The tone walks slowly through just-intonation steps and the standing-wave architecture rebuilds itself at each one.',
+    { group: 'explore', name: 'Harmonic Cathedral', note: 'A one-metre cube of air. The tone walks slowly through just-intonation steps and the standing-wave architecture rebuilds itself at each one.',
       cfg: { env: 'volume', volume: { shape: 'cube', size: 0.6, vis: 'iso', iso: 0.35, q: 25 }, audio: { source: 'gen', pitch: 140, gmode: 'single' }, couple: { mode: 'polyphonic' }, look: { tint: '#ffcf6b', tint2: '#6bc6ff', alpha: 0.8, bg: 'night' }, med: { sweep: 'harmonic', lo: 140, period: 140, trans: 8 } } },
-    { name: 'Mercury Ocean', note: 'A wide hexagonal pool of mercury at low frequency, magnified so the waves read as an ocean.',
+    { group: 'explore', name: 'Mercury Ocean', note: 'A wide hexagonal pool of mercury at low frequency, magnified so the waves read as an ocean.',
       cfg: { env: 'liquid', liquid: { fluid: 'mercury', size: 220, depth: 6, shape: 'hexagon', accel: 1.2, scale: 0.25 }, audio: { source: 'gen', pitch: 96 }, look: { mat: 1, bg: 'dawn', height: 1.6 }, view: { mag: 5, pitch: 0.28 } } },
-    { name: 'Resonant Sphere', note: 'A sphere of air half a metre across, driven at its first resonance. Glowing particles gather on the pressure nodes.',
+    { group: 'explore', name: 'First Resonance', note: 'A sphere of air half a metre across, driven at its first resonance. Glowing particles gather on the pressure nodes.',
       cfg: { env: 'volume', volume: { shape: 'sphere', size: 0.5, vis: 'particles', q: 40 }, audio: { source: 'gen', pitch: 227.3 }, couple: { mode: 'dominant' }, look: { tint: '#7fe8ff', glow: 0.6, bg: 'void' } } },
-    { name: 'Harmonic Interference', note: 'Two tones a fifth apart (200 and 300 Hz) shake a square dish at once. Their patterns interfere instead of taking turns.',
+    { group: 'explore', name: 'Harmonic Interference', note: 'Two tones a fifth apart (200 and 300 Hz) shake a square dish at once. Their patterns interfere instead of taking turns.',
       cfg: { env: 'liquid', liquid: { fluid: 'water', size: 110, shape: 'square', accel: 1.8, scale: 0.25 }, audio: { source: 'gen', pitch: 200, beat: 100, gmode: 'mono' }, couple: { mode: 'polyphonic' }, look: { mat: 8, qty: 0, contours: true, bg: 'lab' } } },
-    { name: 'Bioluminescent Waters', note: 'A dark pool that glows where the water moves fastest. The tone glides slowly; breathe with the light.',
+    { group: 'explore', name: 'Bioluminescent Waters', note: 'A dark pool that glows where the water moves fastest. The tone glides slowly; breathe with the light.',
       cfg: { env: 'liquid', liquid: { fluid: 'water', size: 150, depth: 5, shape: 'circle', accel: 1.4, scale: 0.25 }, audio: { source: 'gen', pitch: 180 }, look: { mat: 3, tint: '#3dffcf', glow: 0.8, bg: 'void' }, med: { sweep: 'glide', lo: 150, hi: 260, period: 120, breath: true } } },
-    { name: 'Microscopic Universe', note: 'Fine capillary ripples on a small dish, magnified forty times and slowed: the surface becomes a landscape.',
+    { group: 'explore', name: 'Microscopic Universe', note: 'Fine capillary ripples on a small dish, magnified forty times and slowed: the surface becomes a landscape.',
       cfg: { env: 'liquid', liquid: { fluid: 'water', size: 40, depth: 3, shape: 'circle', accel: 1.8, scale: 0.4 }, audio: { source: 'gen', pitch: 260 }, look: { mat: 2, height: 1.4, bg: 'night' }, view: { mag: 40, pitch: 0.35, speed: 0.25 } } },
-    { name: 'Voice of Geometry', note: 'Hum, sing or speak: your voice\'s strongest frequency shakes the dish. Hold a note steady and watch it settle.',
+    { group: 'explore', name: 'Voice of Geometry', note: 'Hum, sing or speak: your voice\'s strongest frequency shakes the dish. Hold a note steady and watch it settle.',
       cfg: { env: 'liquid', liquid: { fluid: 'water', size: 90, shape: 'circle', accel: 1.6, scale: 0.3 }, audio: { source: 'mic' }, couple: { mode: 'dominant' }, look: { mat: 5, tint: '#ff9be8', glow: 0.7, bg: 'void' } } },
-    { name: 'Frozen Waves', note: 'Strobe sampling at one phase of the drive freezes the moving waves in place. Slide the phase drift to make them crawl or run backward.',
+    { group: 'explore', name: 'Frozen Waves', note: 'Strobe sampling at one phase of the drive freezes the moving waves in place. Slide the phase drift to make them crawl or run backward.',
       cfg: { env: 'liquid', liquid: { fluid: 'water', size: 100, shape: 'hexagon', accel: 1.7, scale: 0.25 }, audio: { source: 'gen', pitch: 220 }, look: { mat: 6, tint: '#b8e2ff', bg: 'night' }, illum: { mode: 'strobe', drift: 0 } } },
-    { name: 'Chladni Sand', note: 'A steel plate driven from its center. Sand bounces off the moving parts and collects on the lines that stay still.',
+    { group: 'explore', name: 'Chladni Sand', note: 'A steel plate driven from its center. Sand bounces off the moving parts and collects on the lines that stay still.',
       cfg: { env: 'plate', plate: { material: 'steel', size: 240, thick: 1, shape: 'square', q: 60 }, audio: { source: 'gen', pitch: 520 }, look: { mat: 9, bg: 'lab' } } }
   ];
   function applyPreset(p) {
@@ -165,7 +200,7 @@ const CymLab = (() => {
       // Liquid: fit the grid to the highest strong frequency, so every partial makes waves the grid can show
       // (fitting to a strong bass note would leave the higher notes finer than the grid).
       const isL = L.env === 'liquid', hiF = prim ? comps.filter(c => c.a >= prim.a * 0.25).reduce((m, c) => Math.max(m, c.f), prim.f) : 0;
-      const fd = prim ? (isL ? hiF : prim.f) : (live.lastF || 40);
+      const fd = prim ? hiF : (live.lastF || 40);
       live.lastF = fd;
       if (!isL) {   // plates show only a few bending waves across: size the grid to about 12 cells per wave
         const m = CymSim.PLATES[L.plate.material] || CymSim.PLATES.steel, t = L.plate.thick / 1000;
@@ -193,7 +228,7 @@ const CymLab = (() => {
       const tap = L.audio.taps && A.transient && src !== 'gen' && isL ? [0.25 + Math.random() * 0.5, 0.25 + Math.random() * 0.5, 6 + 4 * Math.random(), 0.15 * fit.c2 * (L.audio.tapStrength ?? 1) * Math.min(3, Math.max(0.6, A.punch / 2.5))] : null;
       if (n > 0) grid.run(n, dcomps, fit, isL ? { mu: Math.max(0.002, fit.A * fit.gf * TAU / fit.P * 0.8), A: fit.A, wall: L.liquid.wall * 0.02, nl: L.liquid.nl ?? 0, noise: 2e-4, env: 1 - 1 / (3 * fit.P), tap }
         : { mu: 0, A: 0.0008 * 30 / fit.P, noise: 0, env: 1 - 1 / (2 * fit.P), drv: 1800 }, strobe);
-      if (L.env === 'plate' && sand && speed > 0) sand.update(grid, Math.min(0.05, dt * speed) * 60, 0.004 * (L.plate.kick || 1), 0.6, live.sandScale, fineMask.t);
+      if (L.env === 'plate' && sand && speed > 0) sand.update(grid, Math.min(0.05, dt * speed) * 60, 0.004 * (1 + (src !== 'gen' && now - A.transientAt < 120 ? (L.plate.beatKick || 0) * Math.min(3, A.punch / 2) : 0)), 0.6, live.sandScale, fineMask.t);
       // display gain: keep the picture readable whatever the amplitude (read back a few times a second)
       if (++live.tick % 20 === 0) measure();
     } else if (L.env === 'volume') {
@@ -216,7 +251,7 @@ const CymLab = (() => {
         if (L.illum.mode === 'drift') live.phaseAt += L.illum.drift * Math.PI / 180 * dt * speed;
         const p = L.illum.phase * Math.PI / 180 + (L.illum.mode === 'drift' ? live.phaseAt : 0); live.cph = [p, p, p, p];
       }
-      if (V.vis === 'particles' && vparts && live.modes.length && speed > 0) vparts.update(vfield, live.cph, V.shape, Math.min(0.05, dt * speed), 4, 0.08, Math.max(0.05, live.vgain));
+      if (V.vis === 'particles' && vparts && live.modes.length && speed > 0) vparts.update(vfield, live.cph, V.shape, Math.min(0.05, dt * speed), V.pull ?? 4, V.jit ?? 0.08, Math.max(0.05, live.vgain), src === 'gen' ? 0.0005 : 0.004);
       live.slowmo = 1; live.steps = 0;
     }
   }
@@ -410,7 +445,7 @@ const CymLab = (() => {
         if (Math.abs(fx) > 0.3) { const k = L.env === 'liquid' ? 'liquid' : null; if (k) { L.liquid.accel = Math.max(0, Math.min(4, L.liquid.accel + fx * dt * 0.6)); } else CymCouple.P.strength = L.couple.strength = Math.max(0, Math.min(3, L.couple.strength + fx * dt * 0.6)); }
         if (press(4)) { const sp = [1, 0.5, 0.25, 0.1], i = sp.indexOf(L.view.speed); L.view.speed = sp[(i + 1) % sp.length]; toastVR('Speed ×' + L.view.speed); }
         if (press(5)) { vr.hudOn = !vr.hudOn; }
-        if (press(0)) { const i = PRESETS.findIndex(p => p.name === L.preset); applyPreset(PRESETS[(i + 1) % PRESETS.length]); toastVR(PRESETS[(i + 1) % PRESETS.length].name); }
+        if (press(0)) { const cur = PRESETS.find(p => p.name === L.preset), grp = PRESETS.filter(p => p.group === (cur?.group || (L.audio.source === 'gen' ? 'explore' : 'music'))), i = grp.indexOf(cur), nx = grp[(i + 1) % grp.length]; applyPreset(nx); toastVR(nx.name); }
       }
     }
     // grab: one hand moves and turns the experiment; two hands scale it about their midpoint
@@ -549,6 +584,8 @@ const CymLab = (() => {
       { c: 'volume.qty', l: 'Showing', o: [['intensity', 'Sound intensity'], ['moving', 'Moving pressure']], when: () => L.volume.vis === 'iso' || L.volume.vis === 'fog',
         note: 'Intensity: where the sound is strongest on average, a steady shape that changes with the sound. Moving pressure: the wave itself, slowed to watch it swing between high (first color) and low (second color); two tones keep their real frequency ratio, so they visibly beat.' },
       { s: 'volume.iso', l: 'Isosurface level', min: 0.05, max: 0.9, step: 0.01, f: 'pct', when: () => L.volume.vis === 'iso' },
+      { s: 'volume.pull', l: 'Pull toward the still places', min: 0.2, max: 6, step: 0.1, f: 'x', when: () => L.volume.vis === 'particles' },
+      { s: 'volume.jit', l: 'Particle drift', min: 0, max: 0.6, step: 0.01, f: 'n', when: () => L.volume.vis === 'particles' },
       { s: 'volume.count', l: 'Particles', min: 2048, max: 65536, step: 1024, f: 'n', when: () => L.volume.vis === 'particles' },
       { s: 'volume.scale', l: 'Frequency scale', min: 0.05, max: 4, step: 0.01, f: 'x' }
     ], () => L.env === 'volume'],
@@ -561,6 +598,7 @@ const CymLab = (() => {
       { s: 'plate.q', l: 'Resonance sharpness (Q)', min: 5, max: 300, step: 1, f: 'n', log: true },
       { s: 'plate.grains', l: 'Sand grains', min: 2048, max: 65536, step: 1024, f: 'n' },
       { s: 'plate.scale', l: 'Frequency scale', min: 0.1, max: 8, step: 0.05, f: 'x' },
+      { s: 'plate.beatKick', l: 'Sand jumps on beats', min: 0, max: 4, step: 0.1, f: 'x' },
       { btn: 'Scatter the sand again', act: () => sand?.scatter() }
     ], () => L.env === 'plate'],
     ['Sound source', [
@@ -581,13 +619,14 @@ const CymLab = (() => {
       { s: 'audio.tapStrength', l: 'Beat ripples', min: 0, max: 5, step: 0.1, f: 'x', when: () => L.audio.source !== 'gen' && L.audio.taps }
     ]],
     ['Coupling', [
-      { c: 'couple.mode', l: 'How sound drives it', o: [['direct', 'Direct'], ['dominant', 'Strongest frequency'], ['polyphonic', 'Several frequencies'], ['map', 'Frequency mapping']] },
+      { c: 'couple.mode', l: 'How sound drives it', o: [['direct', 'Direct'], ['dominant', 'Strongest frequency'], ['polyphonic', 'Several frequencies'], ['bands', 'Bands (bass to treble)'], ['map', 'Frequency mapping']] },
+      { t: 'couple.squeeze', l: 'Squeeze the music\'s range into the medium\'s best range (artistic)', when: () => L.couple.mode === 'bands' },
       { html: '<p class="note" id="cyCoupleNote"></p>' },
       { s: 'couple.strength', l: 'Coupling strength', min: 0, max: 3, step: 0.05, f: 'x' },
       { s: 'couple.maxN', l: 'Frequencies used', min: 2, max: 8, step: 1, f: 'n', when: () => L.couple.mode === 'polyphonic' },
-      { s: 'couple.mapLo', l: 'Audio range from', min: 20, max: 2000, step: 1, f: 'hz', log: true, when: () => L.couple.mode === 'map' },
-      { s: 'couple.mapHi', l: 'Audio range to', min: 100, max: 12000, step: 10, f: 'hz', log: true, when: () => L.couple.mode === 'map' },
-      { s: 'couple.simLo', l: 'Simulation range from', min: 2, max: 500, step: 0.5, f: 'hz', log: true, when: () => L.couple.mode === 'map' },
+      { s: 'couple.mapLo', l: 'Audio range from', min: 20, max: 2000, step: 1, f: 'hz', log: true, when: () => L.couple.mode === 'map' || (L.couple.mode === 'bands' && L.couple.squeeze) },
+      { s: 'couple.mapHi', l: 'Audio range to', min: 100, max: 12000, step: 10, f: 'hz', log: true, when: () => L.couple.mode === 'map' || (L.couple.mode === 'bands' && L.couple.squeeze) },
+      { s: 'couple.simLo', l: 'Simulation range from', min: 2, max: 500, step: 0.5, f: 'hz', log: true, when: () => L.couple.mode === 'map' || (L.couple.mode === 'bands' && L.couple.squeeze) },
       { s: 'couple.simHi', l: 'Simulation range to', min: 5, max: 2000, step: 1, f: 'hz', log: true, when: () => L.couple.mode === 'map' }
     ]],
     ['View', [
@@ -771,8 +810,11 @@ const CymLab = (() => {
   function renderFile() { const c = $('#cyFileCtl'); if (c) c.hidden = !(CymAudio.file && L.audio.source === 'file'); }
   function buildPresetCards() {
     const box = $('#cyPresets'); if (!box || box.childElementCount) { renderMine(); return; }
-    PRESETS.forEach(p => { const b = document.createElement('button'); b.type = 'button'; b.className = 'rset'; b.innerHTML = `<strong>${p.name}</strong><span>${p.note}</span>`;
-      b.addEventListener('click', () => { applyPreset(p); toast(p.name); }); box.append(b); });
+    for (const [g, title] of [['music', 'For music'], ['explore', 'Explore']]) {
+      const h = document.createElement('p'); h.className = 'lbl cygroup'; h.textContent = title; box.append(h);
+      PRESETS.filter(p => p.group === g).forEach(p => { const b = document.createElement('button'); b.type = 'button'; b.className = 'rset'; b.innerHTML = `<strong>${p.name}</strong><span>${p.note}</span>`;
+        b.addEventListener('click', () => { applyPreset(p); toast(p.name); }); box.append(b); });
+    }
     renderMine();
   }
   function renderMine() {

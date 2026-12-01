@@ -114,11 +114,16 @@ const CymSim = (() => {
   precision highp float;
   uniform sampler2D uP, uS, uM; uniform float uSeed, uKick, uDrift, uScale, uDt; out vec4 o;
   float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233)) + uSeed) * 43758.5453); }
-  float envAt(vec2 uv) {
+  uniform sampler2D uGM;   // the simulation grid's own mask: only cells on the plate count
+  float envAt(vec2 uv) {   // bilinear over on-plate cells only, so the plate's edge doesn't look like a still line
     vec2 n = vec2(textureSize(uS, 0)), f = uv * n - 0.5; ivec2 i = ivec2(floor(f)); vec2 t = fract(f);
-    float a = texelFetch(uS, clamp(i, ivec2(0), ivec2(n) - 1), 0).b, b = texelFetch(uS, clamp(i + ivec2(1,0), ivec2(0), ivec2(n) - 1), 0).b;
-    float c = texelFetch(uS, clamp(i + ivec2(0,1), ivec2(0), ivec2(n) - 1), 0).b, d = texelFetch(uS, clamp(i + ivec2(1,1), ivec2(0), ivec2(n) - 1), 0).b;
-    return mix(mix(a, b, t.x), mix(c, d, t.x), t.y) * uScale;
+    float s = 0.0, w = 0.0;
+    for (int k = 0; k < 4; k++) {
+      ivec2 o = ivec2(k & 1, k >> 1), c = clamp(i + o, ivec2(0), ivec2(n) - 1);
+      float wk = (o.x == 1 ? t.x : 1.0 - t.x) * (o.y == 1 ? t.y : 1.0 - t.y);
+      if (texelFetch(uGM, c, 0).r > 0.5) { s += texelFetch(uS, c, 0).b * wk; w += wk; }
+    }
+    return w > 1e-4 ? s / w * uScale : 0.0;
   }
   bool inside(vec2 uv) { return texelFetch(uM, ivec2(uv * vec2(textureSize(uM, 0))), 0).r > 0.5 && all(greaterThan(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0))); }
   void main() {
@@ -213,7 +218,7 @@ const CymSim = (() => {
     setShape(shape, sides) {
       const key = shape + sides; if (key === this.shapeKey) return; this.shapeKey = key;
       const gl = this.gl; if (this.mask) gl.deleteTexture(this.mask);
-      this.mask = CymGL.tex(gl, this.N, this.N, 'rgba8', maskData(this.N, shape, sides));
+      this.mask = CymGL.tex(gl, this.N, this.N, 'rgba8', maskData(this.N, shape, sides), gl.LINEAR);
     }
     reset() {
       const gl = this.gl, N = this.N, seed = new Float32Array(N * N * 4);
@@ -278,10 +283,10 @@ const CymSim = (() => {
     update(grid, dt, kick, drift, scale, mask) {
       const gl = this.gl, pr = Grid.progs.sand;
       gl.bindVertexArray(this.vao); gl.useProgram(pr.p); gl.viewport(0, 0, this.W, this.H);
-      gl.uniform1i(pr.u.uP, 0); gl.uniform1i(pr.u.uS, 1); gl.uniform1i(pr.u.uM, 2);
+      gl.uniform1i(pr.u.uP, 0); gl.uniform1i(pr.u.uS, 1); gl.uniform1i(pr.u.uM, 2); gl.uniform1i(pr.u.uGM, 4);
       gl.uniform1f(pr.u.uSeed, Math.random() * 100); gl.uniform1f(pr.u.uKick, kick); gl.uniform1f(pr.u.uDrift, drift); gl.uniform1f(pr.u.uScale, scale); gl.uniform1f(pr.u.uDt, dt);
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.P[1 - this.cur].fb);
-      bindTex(gl, 0, this.P[this.cur].t); bindTex(gl, 1, grid.state.t); bindTex(gl, 2, mask || grid.mask);
+      bindTex(gl, 0, this.P[this.cur].t); bindTex(gl, 1, grid.state.t); bindTex(gl, 2, mask || grid.mask); bindTex(gl, 4, grid.mask);
       gl.drawArrays(gl.TRIANGLES, 0, 3); this.cur = 1 - this.cur;
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }
@@ -440,13 +445,13 @@ const CymSim = (() => {
   // in an acoustic standing wave, plus a little random motion so they keep tracing the field.
   const VOLP_FS = `#version 300 es
   precision highp float;
-  uniform sampler2D uP; uniform float uSeed, uDt, uPull, uJit; uniform int uShape; out vec4 o;
+  uniform sampler2D uP; uniform float uSeed, uDt, uPull, uJit, uRespawn; uniform int uShape; out vec4 o;
   ${FIELD_TEX}
   float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233)) + uSeed) * 43758.5453); }
   bool inside(vec3 p) { return uShape == 1 || uShape == 3 ? dot(p, p) <= 1.0 : uShape == 2 ? dot(p.xz, p.xz) <= 1.0 && abs(p.y) <= 1.0 : all(lessThanEqual(abs(p), vec3(1.0))); }
   void main() {
     vec2 id = gl_FragCoord.xy; vec4 q = texelFetch(uP, ivec2(id), 0); vec3 p = q.xyz;
-    if (q.w < 0.0 || !inside(p)) {
+    if (q.w < 0.0 || !inside(p) || hash(id * 0.37 + 5.1) < uRespawn) {   // a few re-seed every frame so the cloud keeps tracing a changing field
       for (int k = 0; k < 8; k++) { vec3 r = vec3(hash(id + float(k)), hash(id.yx + float(k) * 2.3), hash(id * 1.7 + float(k))) * 2.0 - 1.0; if (inside(r)) { p = r; break; } }
       o = vec4(p, 1.0); return;
     }
@@ -466,11 +471,11 @@ const CymSim = (() => {
       this.P = [target(gl, W, H, 'rgba32f', d), target(gl, W, H, 'rgba32f', d)]; this.cur = 0; this.W = W; this.H = H; this.count = W * H;
       if (!VolParticles.prog) VolParticles.prog = program(gl, FULL_VS, VOLP_FS);
     }
-    update(field, cph, shape, dt, pull, jit, gain) {
+    update(field, cph, shape, dt, pull, jit, gain, respawn) {
       const gl = this.gl, pr = VolParticles.prog;
       gl.bindVertexArray(this.vao); gl.useProgram(pr.p); gl.viewport(0, 0, this.W, this.H); gl.disable(gl.BLEND);
       fieldUniforms(gl, pr.u, field, cph, 3, gain);
-      gl.uniform1i(pr.u.uP, 0); gl.uniform1f(pr.u.uSeed, Math.random() * 100); gl.uniform1f(pr.u.uDt, dt); gl.uniform1f(pr.u.uPull, pull); gl.uniform1f(pr.u.uJit, jit);
+      gl.uniform1i(pr.u.uP, 0); gl.uniform1f(pr.u.uSeed, Math.random() * 100); gl.uniform1f(pr.u.uDt, dt); gl.uniform1f(pr.u.uPull, pull); gl.uniform1f(pr.u.uJit, jit); gl.uniform1f(pr.u.uRespawn, respawn || 0);
       gl.uniform1i(pr.u.uShape, { cube: 0, sphere: 1, cylinder: 2, free: 3 }[shape]);
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.P[1 - this.cur].fb); CymGL.bindTex(gl, 0, this.P[this.cur].t);
       gl.drawArrays(gl.TRIANGLES, 0, 3); this.cur = 1 - this.cur; gl.bindFramebuffer(gl.FRAMEBUFFER, null);

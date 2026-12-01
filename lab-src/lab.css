@@ -22,3 +22,4 @@
 #cyControls .go { width: 100%; }
 .seg.tabs { grid-template-columns: repeat(5, 1fr); }
 .seg.tabs button { padding: 10px 2px; font-size: clamp(0.82rem, 3.4vw, 1rem); }
+.cygroup { margin: 10px 0 2px; font-size: 0.8rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }

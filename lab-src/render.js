@@ -63,7 +63,7 @@ const CymRender = (() => {
   vec3 diverge(float t) { t = clamp(t, -1.0, 1.0); return t < 0.0 ? mix(vec3(0.93), vec3(0.15, 0.35, 0.95), -t) : mix(vec3(0.93), vec3(0.9, 0.18, 0.12), t); }
   void main() {
     vec2 n2 = vec2(textureSize(uS, 0));
-    if (texture(uMask, vUv).r < 0.5) discard;
+    float mk = texture(uMask, vUv).r; if (mk < 0.3) discard;   // filtered mask: a smooth rim instead of a jagged one
     float e = 1.0 / n2.x;
     vec4 s = texture(uS, vUv);
     float hx = texture(uS, vUv + vec2(e, 0)).r - texture(uS, vUv - vec2(e, 0)).r, hz = texture(uS, vUv + vec2(0, e)).r - texture(uS, vUv - vec2(0, e)).r;
@@ -111,7 +111,7 @@ const CymRender = (() => {
     // localized geometry illumination: crests light up; it can follow the flicker separately from the room
     if (uLocal > 0.0) { float crest = smoothstep(0.3, 1.2, h); col += uTint * crest * uLocal * uLocalMul * 1.5; emis = max(emis, crest * uLocal); }
     col += col * emis * uGlow * 0.8 + uTint * emis * emis * uGlow * 0.6;
-    alpha *= uAlpha;
+    alpha *= uAlpha * smoothstep(0.3, 0.7, mk);
     o = vec4(col * uLightMul, alpha);
   }`;
 

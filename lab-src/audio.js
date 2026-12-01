@@ -5,7 +5,7 @@
 // The chain: source -> high-pass (lo) -> low-pass (hi) -> sensitivity gain -> analyser. Only the file and the
 // generator are heard; the microphone goes to the analyser alone, so it can't feed back.
 const CymAudio = (() => {
-  const FFT = 8192;
+  const FFT = 8192, BANDS = [[30, 140], [140, 450], [450, 1500], [1500, 6000]];
   let ctx = null, inBus = null, hp = null, lp = null, sens = null, an = null, out = null;
   let td = null, mag = null, prevMag = null;
   let micStream = null, micNode = null, fileEl = null, fileNode = null, gen = null;
@@ -154,7 +154,15 @@ const CymAudio = (() => {
     }
     cand.sort((x, y) => y.db - x.db);
     const peaks = [];
-    for (const c of cand) { if (peaks.length >= 12) break; if (peaks.every(q => Math.abs(q.f - c.f) > 3 * binHz())) peaks.push(c); }
+    for (const c of cand) { if (peaks.length >= 12) break; if (peaks.every(q => Math.abs(q.f - c.f) > Math.max(3 * binHz(), 0.06 * Math.min(q.f, c.f)))) peaks.push(c); }
+    // Strongest frequency in each band (bass, low mids, mids, highs), so melody and bass both get a voice.
+    A.bands = BANDS.map(([f1, f2]) => {
+      let bi = -1, bm = -200;
+      for (let i = Math.max(lo + 1, Math.floor(f1 / binHz())); i < Math.min(hi - 1, Math.ceil(f2 / binHz())); i++) if (mag[i] > bm && mag[i] >= mag[i - 1] && mag[i] >= mag[i + 1]) { bm = mag[i]; bi = i; }
+      if (bi < 0) return null;
+      const a0 = mag[bi - 1], c0 = mag[bi + 1], pp = 0.5 * (a0 - c0) / (a0 - 2 * bm + c0 || 1e-9);
+      return { f: (bi + pp) * binHz(), db: bm };
+    });
     const top = peaks.length ? peaks[0].db : -200;
     const live = A.active ? peaks.filter(q => q.db > top - 30) : [];
     live.forEach(q => q.a = Math.pow(10, (q.db - top) / 20));   // relative amplitude 0..1
@@ -198,7 +206,7 @@ const CymAudio = (() => {
 // between partials are exact (direct, dominant, polyphonic). Artistic: frequency mapping squeezes a chosen audio
 // range into a chosen dish range on a log scale (ratios become powers of themselves unless the ranges match).
 const CymCouple = {
-  P: { mode: 'dominant', strength: 1, scale: 0.25, maxN: 6, mapLo: 80, mapHi: 1000, simLo: 12, simHi: 90 },
+  P: { mode: 'dominant', strength: 1, scale: 0.25, maxN: 6, mapLo: 80, mapHi: 1000, simLo: 12, simHi: 90, squeeze: false },
   components(A, src) {
     const P = this.P, out = [];
     // The generator's frequencies are known exactly: use them instead of the FFT estimates.
@@ -206,11 +214,17 @@ const CymCouple = {
     if (src !== 'gen' && !A.active) parts = [];
     const lvl = src === 'gen' ? 1 : Math.min(1, Math.max(0, (A.db - CymAudio.P.gateDb) / 40));
     const map = f => {
-      if (P.mode !== 'map') return f * P.scale;
+      if (P.mode !== 'map' && !(P.mode === 'bands' && P.squeeze)) return f * P.scale;
       const p = Math.log(P.simHi / P.simLo) / Math.log(P.mapHi / P.mapLo);
       return P.simLo * Math.pow(Math.max(P.mapLo * 0.5, f) / P.mapLo, p);
     };
-    if (P.mode === 'dominant') {
+    if (P.mode === 'bands') {
+      // One component per band. Levels are compared band against band, then compressed, so quieter treble still
+      // shapes the pattern next to loud bass (the ear hears them as comparable too).
+      const bs = src === 'gen' ? parts.map(q => ({ f: q.f, db: 20 * Math.log10(q.a) })) : (A.active ? (A.bands || []).filter(Boolean) : []);
+      const mx = Math.max(-200, ...bs.map(b => b.db));
+      bs.filter(b => b.db > mx - 36).forEach(b => out.push({ f: map(b.f), a: Math.pow(10, (b.db - mx) / 40) * lvl, phys: !P.squeeze }));
+    } else if (P.mode === 'dominant') {
       const f = src === 'gen' ? parts[0]?.f : A.dom;
       if (f && (src === 'gen' || A.domAmp > 0.05)) out.push({ f: map(f), a: (src === 'gen' ? 1 : A.domAmp) * lvl, phys: true });
     } else {
