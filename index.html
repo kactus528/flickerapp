@@ -5999,8 +5999,11 @@ const CymLab = (() => {
   ];
   function applyPreset(p) {
     const keepPerf = clone(L.perf), keepFlick = { on: false };
+    // Your own sound wins: while a song (or the microphone) is playing, presets change the scene and keep the audio.
+    const keepAudio = L.audio.source !== 'gen' ? clone(L.audio) : null;
     Object.assign(L, merge(clone(DEF), clone(p.cfg)));
     L.perf = keepPerf; L.flick.on = keepFlick.on;
+    if (keepAudio) for (const k of ['source', 'sens', 'gateDb', 'lo', 'hi', 'smooth', 'taps']) L.audio[k] = keepAudio[k];
     if (p.cfg.liquid?.fluid) setFluid(p.cfg.liquid.fluid, true);
     L.preset = p.name; changed('preset');
   }
