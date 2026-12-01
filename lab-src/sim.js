@@ -167,7 +167,7 @@ const CymSim = (() => {
     // The surface-tension term (lap^2) is stiff: resolved exactly it can need hundreds of steps per wave period.
     // Keep at most ~25% more steps than pure gravity waves would need; the wavelength at the drive frequency stays
     // exact, only how strongly other wavelengths disperse is simplified.
-    const gf = g * k * Math.tanh(k * d) / Gk(k), Amod = 1 + Math.min(1.5 * L.accel * G0 / g * gf, 8);   // peak boost of the restoring force while shaking
+    const gf = g * k * Math.tanh(k * d) / Gk(k), Amod = (1 + Math.min(1.5 * L.accel * G0 / g * gf, 8)) * (1 + (L.nl ?? 0));   // shaking boost x wave-interaction boost   // peak boost of the restoring force while shaking
     const a8 = 8 / (kap * kap), b64 = 64 / kap ** 4, Pmax = Math.max(24, 1.25 * TAU / Math.sqrt(3.0 / (a8 * Amod))), Lm = 3.0 / (TAU / Pmax) ** 2 / Amod;
     const fsMax = Math.max(0, (Lm - a8) / (b64 - a8)), simplified = fs > fsMax + 1e-6;
     if (simplified) { fs = fsMax; fc = 1 - fs; }

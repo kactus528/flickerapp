@@ -13,7 +13,7 @@ const CymAudio = (() => {
   const P = { sens: 1, gateDb: -72, lo: 40, hi: 5000, smooth: 0.6, genWave: 'sine', pitch: 200, beat: 0, gmode: 'single', vol: 35, isoHz: 10 };
   // Smoothed analysis results, read by the coupling stage every frame.
   const A = { rms: 0, db: -120, peaks: [], dom: 0, domAmp: 0, f0: 0, harmonics: [], flux: 0, transient: false,
-    transientAt: -1e9, active: false, rate: 48000, td: null };
+    transientAt: -1e9, centroid: 500, punch: 0, active: false, rate: 48000, td: null };
   let fluxAvg = 0, lastT = 0;
 
   function ensure() {
@@ -136,9 +136,12 @@ const CymAudio = (() => {
     // Spectral flux (positive changes, linear magnitude) for transients.
     let flux = 0;
     const lo = Math.max(2, Math.floor(P.lo / binHz())), hi = Math.min(FFT / 2 - 2, Math.ceil(P.hi / binHz()));
-    for (let i = lo; i < hi; i++) { const m = Math.pow(10, mag[i] / 20), d = m - prevMag[i]; if (d > 0) flux += d; prevMag[i] = m; }
+    let cw = 0, cs = 0;
+    for (let i = lo; i < hi; i++) { const m = Math.pow(10, mag[i] / 20), d = m - prevMag[i]; if (d > 0) flux += d; prevMag[i] = m; cw += m * i; cs += m; }
+    if (cs > 1e-6) A.centroid = cw / cs * binHz();   // spectral centroid: how bright the sound is
     fluxAvg += (flux - fluxAvg) * Math.min(1, dt * 3);
     A.flux = flux;
+    A.punch = flux / (fluxAvg + 0.01);
     if (A.active && flux > fluxAvg * 2.2 + 0.02 && now - A.transientAt > 120) { A.transient = true; A.transientAt = now; } else A.transient = false;
     // Peaks: local maxima above the gate, refined by parabolic interpolation, strongest first, at least 3 bins apart.
     const floor = P.gateDb - 10, cand = [];

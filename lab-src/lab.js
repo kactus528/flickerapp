@@ -8,9 +8,9 @@ const CymLab = (() => {
     plate: { material: 'steel', thick: 1, size: 240, shape: 'square', sides: 5, q: 60, grains: 16384, grain: 1, scale: 1 },
     volume: { shape: 'sphere', size: 0.5, sound: 343, q: 30, srcAt: 'off', vis: 'particles', qty: 'intensity', count: 16384, iso: 0.35, scale: 1 },
     couple: { mode: 'dominant', strength: 1, maxN: 6, mapLo: 80, mapHi: 1000, simLo: 12, simHi: 90 },
-    audio: { source: 'gen', pitch: 200, beat: 0, gmode: 'single', wave: 'sine', vol: 35, sens: 1, gateDb: -72, lo: 40, hi: 5000, smooth: 0.6, taps: true },
-    look: { mat: 0, tint: '#8fd3ff', tint2: '#ff8a5c', alpha: 1, refl: 1, emis: 1, glow: 0.4, bg: 'night', lightAz: 35, lightEl: 50, qty: 0, contours: false, height: 1, sand: '#f2e6c8', grain: 1 },
-    view: { mag: 1, yaw: 0.7, pitch: 0.62, speed: 1 },
+    audio: { source: 'gen', pitch: 200, beat: 0, gmode: 'single', wave: 'sine', vol: 35, sens: 1, gateDb: -72, lo: 40, hi: 5000, smooth: 0.6, taps: true, tapStrength: 1 },
+    look: { mat: 0, tint: '#8fd3ff', tint2: '#ff8a5c', alpha: 1, refl: 1, emis: 1, glow: 0.4, bg: 'night', lightAz: 35, lightEl: 50, qty: 0, contours: false, height: 1, sand: '#f2e6c8', grain: 1, react: false, dyn: 0 },
+    view: { mag: 1, yaw: 0.7, pitch: 0.62, speed: 1, spin: 0 },
     illum: { mode: 'continuous', phase: 0, drift: 15, pat: 1, patAmt: 0.5 },
     flick: { on: false, hz: 8, duty: 0.5, intensity: 0.35, phase: 0, target: 'scene' },
     med: { sweep: 'off', lo: 160, hi: 320, period: 90, trans: 6, breath: false, mins: 15 },
@@ -23,6 +23,10 @@ const CymLab = (() => {
 
   // ---------- presets: parameters only, never canned pictures ----------
   const PRESETS = [
+    { name: 'Music Pool', note: 'Made for songs. Waves from the wall follow the music at once, every beat ripples the surface, loud passages grow wild and quiet ones settle, and the glow changes color with the sound. Choose a song under Sound source.',
+      cfg: { env: 'liquid', liquid: { fluid: 'water', size: 120, depth: 5, shape: 'circle', accel: 1.8, wall: 0.4, nl: 0.5, diss: 1.2, scale: 0.2 },
+        audio: { source: 'file', smooth: 0.3, taps: true, tapStrength: 2.5 }, couple: { mode: 'polyphonic', maxN: 6, strength: 1.3 },
+        look: { mat: 3, tint: '#3dffcf', glow: 0.6, emis: 0.9, react: true, dyn: 0.6, bg: 'void', height: 1.3 }, illum: { mode: 'local' }, view: { pitch: 0.6, spin: 0.06 } } },
     { name: 'Liquid Mandala', note: 'Water in a round dish shaken at 60 Hz: Faraday waves settle into a ring-bound mandala.',
       cfg: { env: 'liquid', liquid: { fluid: 'water', size: 90, depth: 4, shape: 'circle', accel: 1.6, wall: 0.08, nl: 0.7, scale: 0.25 }, audio: { source: 'gen', pitch: 240, gmode: 'single' }, look: { mat: 0, bg: 'night', tint: '#8fd3ff' }, illum: { mode: 'continuous' }, view: { mag: 1 } } },
     { name: 'Harmonic Cathedral', note: 'A one-metre cube of air. The tone walks slowly through just-intonation steps and the standing-wave architecture rebuilds itself at each one.',
@@ -116,7 +120,7 @@ const CymLab = (() => {
     syncAudio();
     try {
       await CymAudio.setSource(L.audio.source);
-      $('#cyMicNote').textContent = L.audio.source === 'mic' ? 'Listening. The microphone is analyzed on this device only: nothing is recorded, sent or played back.' : '';
+      $('#cyMicNote').textContent = L.audio.source === 'mic' ? 'Listening. The microphone is analyzed on this device only: nothing is recorded, sent or played back.' : L.audio.source === 'file' && !CymAudio.file ? 'Choose a song below to start.' : '';
     } catch (e) {
       $('#cyMicNote').textContent = 'The microphone isn\'t available: ' + (e.message || e.name) + (xrMode ? '. Allow it outside VR first.' : '');
     }
@@ -147,13 +151,21 @@ const CymLab = (() => {
       if (t > m.mins * 60 && !live.ended) { live.ended = true; live.fadeOut = now; }
     }
     if (live.ended) { const f = Math.max(0, 1 - (now - live.fadeOut) / 8000); breath *= f; if (f === 0 && !live.paused) { live.paused = true; endMeditation(true); } }
+    // Loudness and brightness of the sound, smoothed, for the music-reactive look.
+    const lv = src === 'gen' ? 0.8 : Math.max(0, Math.min(1.2, (A.db - CymAudio.P.gateDb) / 45));
+    live.level = (live.level ?? 0) + (lv - (live.level ?? 0)) * Math.min(1, dt * 6);
+    const hc = Math.max(0, Math.min(1, (Math.log2(A.centroid || 500) - Math.log2(150)) / Math.log2(5000 / 150)));
+    live.hue = (live.hue ?? 0.5) + (0.45 + hc * 0.55 - (live.hue ?? 0.5)) * Math.min(1, dt * 1.5);
     let comps = CymCouple.components(A, src);
     comps.forEach(c => c.a *= breath);
     comps = comps.filter(c => c.f > 0.5 && c.a > 0.002).sort((a, b) => b.a - a.a);
     live.comps = comps;
     const prim = comps[0];
     if (L.env === 'liquid' || L.env === 'plate') {
-      const isL = L.env === 'liquid', fd = prim ? prim.f : (live.lastF || 40);
+      // Liquid: fit the grid to the highest strong frequency, so every partial makes waves the grid can show
+      // (fitting to a strong bass note would leave the higher notes finer than the grid).
+      const isL = L.env === 'liquid', hiF = prim ? comps.filter(c => c.a >= prim.a * 0.25).reduce((m, c) => Math.max(m, c.f), prim.f) : 0;
+      const fd = prim ? (isL ? hiF : prim.f) : (live.lastF || 40);
       live.lastF = fd;
       if (!isL) {   // plates show only a few bending waves across: size the grid to about 12 cells per wave
         const m = CymSim.PLATES[L.plate.material] || CymSim.PLATES.steel, t = L.plate.thick / 1000;
@@ -162,7 +174,7 @@ const CymLab = (() => {
         const pick = opts.find(v => v >= ideal) || opts[opts.length - 1];
         if (!live.plateN || pick / live.plateN > 1.4 || live.plateN / pick > 1.9) { live.plateN = pick; ensureSim(); live.fitKey = ''; }
       }
-      const key = isL ? JSON.stringify(L.liquid) + fd.toFixed(2) + grid.N : JSON.stringify(L.plate) + fd.toFixed(1) + grid.N;
+      const key = isL ? JSON.stringify(L.liquid) + (Math.round(Math.log2(fd) * 24) / 24).toFixed(3) + grid.N : JSON.stringify(L.plate) + fd.toFixed(1) + grid.N;
       if (key !== live.fitKey) { live.fit = isL ? CymSim.fitLiquid(L.liquid, fd, grid.N) : CymSim.fitPlate(L.plate, fd, grid.N); live.fitKey = key; }
       const fit = live.fit;
       const budget = QUAL[qi].budget * (xrMode ? 0.7 : 1);
@@ -178,7 +190,7 @@ const CymLab = (() => {
         if (L.illum.mode === 'drift') live.phaseAt += L.illum.drift * Math.PI / 180 * dt * speed;
         strobe = { period: isL ? 2 * TAU : TAU, at: L.illum.phase * Math.PI / 180 + (L.illum.mode === 'drift' ? live.phaseAt : 0) };
       }
-      const tap = L.audio.taps && A.transient && src !== 'gen' && isL ? [0.2 + Math.random() * 0.6, 0.2 + Math.random() * 0.6, 3, 0.15 * fit.c2] : null;
+      const tap = L.audio.taps && A.transient && src !== 'gen' && isL ? [0.25 + Math.random() * 0.5, 0.25 + Math.random() * 0.5, 6 + 4 * Math.random(), 0.15 * fit.c2 * (L.audio.tapStrength ?? 1) * Math.min(3, Math.max(0.6, A.punch / 2.5))] : null;
       if (n > 0) grid.run(n, dcomps, fit, isL ? { mu: Math.max(0.002, fit.A * fit.gf * TAU / fit.P * 0.8), A: fit.A, wall: L.liquid.wall * 0.02, nl: L.liquid.nl ?? 0, noise: 2e-4, env: 1 - 1 / (3 * fit.P), tap }
         : { mu: 0, A: 0.0008 * 30 / fit.P, noise: 0, env: 1 - 1 / (2 * fit.P), drv: 1800 }, strobe);
       if (L.env === 'plate' && sand && speed > 0) sand.update(grid, Math.min(0.05, dt * speed) * 60, 0.004 * (L.plate.kick || 1), 0.6, live.sandScale, fineMask.t);
@@ -215,7 +227,8 @@ const CymLab = (() => {
       let mx = 1e-6, me = 1e-6;
       for (const row of [N >> 2, N >> 1, (3 * N) >> 2]) { gl.readPixels(0, row, N, 1, gl.RGBA, gl.FLOAT, buf); for (let i = 0; i < N; i++) { mx = Math.max(mx, Math.abs(buf[i * 4])); me = Math.max(me, buf[i * 4 + 2]); } }
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      const g = 1 / Math.max(me, 0.02);
+      live.peakLong = Math.max(me, (live.peakLong || 0) * 0.985);   // half-life ~13 s
+      const dyn = L.look.dyn || 0, g = 1 / Math.max(me * (1 - dyn) + live.peakLong * dyn, 0.02);
       live.gain += (Math.min(400, g) - live.gain) * 0.3; live.envMax = me;
       live.envPeak = Math.max(me, (live.envPeak || 0) * 0.97); live.sandScale = 1 / Math.max(live.envPeak, 1e-5);
     } catch {}
@@ -244,6 +257,11 @@ const CymLab = (() => {
   // ---------- frame description for the renderer ----------
   const BGS = { void: [[0, 0, 0], [0.02, 0.02, 0.03], 0], night: [[0.004, 0.006, 0.02], [0.05, 0.06, 0.12], 0.9], dawn: [[0.06, 0.04, 0.06], [0.55, 0.35, 0.28], 0], lab: [[0.32, 0.33, 0.36], [0.78, 0.8, 0.84], 0], deep: [[0.0, 0.01, 0.03], [0.0, 0.12, 0.2], 0.4] };
   const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+  // Artistic: the hue drifts with how bright the sound is (spectral centroid), mixed with your chosen color.
+  function reactTint(base) {
+    const h = live.hue ?? 0.5, f = k => { const x = (k + h * 12) % 12; return 0.62 - 0.38 * Math.max(-1, Math.min(x - 3, 9 - x, 1)); };
+    const c = [f(0), f(8), f(4)]; return base.map((v, i) => v * 0.35 + c[i] * 0.75);
+  }
   function frameDesc(model, scale, light) {
     const lk = L.look, bg = BGS[lk.bg] || BGS.night, az = lk.lightAz * Math.PI / 180, el = lk.lightEl * Math.PI / 180;
     const env = L.env, isPlate = env === 'plate';
@@ -255,8 +273,8 @@ const CymLab = (() => {
       lightCol: lk.bg === 'lab' ? [1, 1, 1] : [1, 0.96, 0.9], lightMul: light.mul, local: light.local, localMul: light.localMul,
       bgPat: L.illum.mode === 'pattern' ? L.illum.pat : 0, patT: performance.now() / 1000, patAmt: L.illum.patAmt,
       grid, maskTex: isPlate ? fineMask.t : null, meshRes: isPlate ? 128 : Math.min(QUAL[qi].mesh, grid ? grid.N : 256), hVis: (isPlate ? 0.004 : 0.05) * lk.height * Math.min(live.gain, 60),
-      hScale: Math.min(live.gain, 400) * 0.5, vScale: fit.P / TAU, alpha: lk.alpha, refl: lk.refl, emis: lk.emis, glow: lk.glow,
-      tint: isPlate && lk.mat !== 8 ? plateCol : hex(lk.tint), tint2: hex(lk.tint2), mat: isPlate && lk.mat !== 8 ? 9 : lk.mat, qty: lk.qty, contours: lk.contours,
+      hScale: Math.min(live.gain, 400) * 0.5, vScale: fit.P / TAU, alpha: lk.alpha, refl: lk.refl, emis: lk.emis * (lk.react ? 0.5 + 0.6 * Math.min(1, live.level || 0) : 1), glow: lk.glow,
+      tint: isPlate && lk.mat !== 8 ? plateCol : lk.react ? reactTint(hex(lk.tint)) : hex(lk.tint), tint2: hex(lk.tint2), mat: isPlate && lk.mat !== 8 ? 9 : lk.mat, qty: lk.qty, contours: lk.contours,
       plateCol, sand: isPlate ? sand : null, sandCol: hex(lk.sand), grain: lk.grain,
       vshape: L.volume.shape, vis: L.volume.vis, vparts, field: vfield, vqty: L.volume.qty, vgain: live.vgain ?? 1, modes: live.modes, cph: live.cph, iso: L.volume.iso, steps: Math.round(QUAL[qi].steps * (xrMode ? 0.5 : 0.75)), volScale: xrMode ? (qi >= 3 ? 0.35 : 0.45) : (qi >= 3 ? 0.5 : 0.65)
     };
@@ -272,6 +290,7 @@ const CymLab = (() => {
     simFrame(now, dt, refresh);
     const light = lightFor(refresh);
     const w = canvas.width, h = canvas.height, mag = L.view.mag, dist = (L.env === 'volume' ? 4.8 : 3.1) / mag;
+    if (L.view.spin && !cam.dragging && !live.paused) L.view.yaw += L.view.spin * dt;
     const cy = Math.cos(L.view.pitch), eye = [cam.tx + dist * cy * Math.sin(L.view.yaw), cam.ty + dist * Math.sin(L.view.pitch) + 0.02 / mag, cam.tz + dist * cy * Math.cos(L.view.yaw)];
     const view = { view: M.look(eye, [cam.tx, cam.ty, cam.tz], [0, 1, 0]), proj: M.persp(0.75, w / h, Math.max(1e-4, dist * 0.02), 60), eye, pxScale: h / (2 * Math.tan(0.375)) };
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -348,6 +367,7 @@ const CymLab = (() => {
     if (!vr.placed) resetVR(pose);
     const refresh = xr.frameRate || 72;
     handleInput(frame, pose, dt);
+    if (L.view.spin && !live.paused && !vr.grabs.size) vr.rot = Q.norm(Q.mul(Q.axis([0, 1, 0], -L.view.spin * dt), vr.rot));
     simFrame(now, dt, refresh);
     const light = lightFor(refresh);
     const layer = xr.renderState.baseLayer;
@@ -557,7 +577,8 @@ const CymLab = (() => {
       { s: 'audio.lo', l: 'Listen from', min: 20, max: 1000, step: 1, f: 'hz', log: true },
       { s: 'audio.hi', l: 'Listen up to', min: 200, max: 12000, step: 10, f: 'hz', log: true },
       { s: 'audio.smooth', l: 'Smoothing', min: 0, max: 0.98, step: 0.01, f: 'pct' },
-      { t: 'audio.taps', l: 'Sudden sounds tap the dish', when: () => L.audio.source !== 'gen' }
+      { t: 'audio.taps', l: 'Beats ripple the dish', when: () => L.audio.source !== 'gen' },
+      { s: 'audio.tapStrength', l: 'Beat ripples', min: 0, max: 5, step: 0.1, f: 'x', when: () => L.audio.source !== 'gen' && L.audio.taps }
     ]],
     ['Coupling', [
       { c: 'couple.mode', l: 'How sound drives it', o: [['direct', 'Direct'], ['dominant', 'Strongest frequency'], ['polyphonic', 'Several frequencies'], ['map', 'Frequency mapping']] },
@@ -571,6 +592,7 @@ const CymLab = (() => {
     ]],
     ['View', [
       { s: 'view.mag', l: 'Magnification', min: 0.5, max: 400, step: 0.1, f: 'x', log: true, note: 'Only the view changes; the physics stays the same.' },
+      { s: 'view.spin', l: 'Slow orbit', min: 0, max: 0.4, step: 0.01, f: 'n' },
       { s: 'view.speed', l: 'Speed', min: 0.02, max: 1, step: 0.01, f: 'x', log: true },
       { btn: 'Pause / resume', act: () => { live.paused = !live.paused; render(); } },
       { btn: 'Reset view', act: () => { L.view.mag = 1; L.view.yaw = 0.7; L.view.pitch = 0.62; cam.tx = cam.ty = cam.tz = 0; render(); } },
@@ -587,6 +609,8 @@ const CymLab = (() => {
       { s: 'look.refl', l: 'Reflectivity', min: 0, max: 1.5, step: 0.01, f: 'pct' },
       { s: 'look.emis', l: 'Emissivity', min: 0, max: 3, step: 0.05, f: 'x' },
       { s: 'look.glow', l: 'Bloom', min: 0, max: 2, step: 0.05, f: 'x' },
+      { t: 'look.react', l: 'Color and glow follow the music (artistic, not physics)' },
+      { s: 'look.dyn', l: 'Show loudness', min: 0, max: 1, step: 0.05, f: 'pct', note: 'At 0 the picture is always scaled to look its best. Higher keeps loud and quiet passages looking loud and quiet.', when: () => L.env !== 'volume' },
       { s: 'look.height', l: 'Wave height (visual)', min: 0.2, max: 4, step: 0.05, f: 'x', when: () => L.env !== 'volume' },
       { s: 'look.lightAz', l: 'Light direction', min: -180, max: 180, step: 1, f: 'deg' },
       { s: 'look.lightEl', l: 'Light height', min: 5, max: 90, step: 1, f: 'deg' },
@@ -675,7 +699,7 @@ const CymLab = (() => {
     $('#cyStart').addEventListener('click', async () => { await CymAudio.resume(); await applySource(); $('#cyStart').hidden = true; });
     // orbit / zoom / pan on the canvas
     const cv = $('#cyCanvas'), pts = new Map();
-    cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY, b: e.button, sh: e.shiftKey });
+    cv.addEventListener('pointerdown', e => { cam.dragging = true; cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY, b: e.button, sh: e.shiftKey });
       const now = performance.now(); if (live.medOn && now - (cam.lastTap || 0) < 350) endMeditation(false); cam.lastTap = now; });
     cv.addEventListener('pointermove', e => {
       const p = pts.get(e.pointerId); if (!p) return;
@@ -689,7 +713,7 @@ const CymLab = (() => {
       if (p.b === 2 || p.sh) pan(dx, dy);
       else { L.view.yaw -= dx * 0.008; L.view.pitch = Math.max(-1.45, Math.min(1.5, L.view.pitch + dy * 0.008)); }
     });
-    const up = e => pts.delete(e.pointerId); cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+    const up = e => { pts.delete(e.pointerId); cam.dragging = pts.size > 0; }; cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
     cv.addEventListener('contextmenu', e => e.preventDefault());
     cv.addEventListener('wheel', e => { e.preventDefault(); zoomFlat(Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
     document.addEventListener('keydown', e => {

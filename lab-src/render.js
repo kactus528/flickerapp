@@ -87,7 +87,7 @@ const CymRender = (() => {
       vec3 film = 0.5 + 0.5 * cos(6.2832 * (th * (1.3 + ct) + vec3(0.0, 0.33, 0.67)));
       col = mix(under * 0.5, film * (0.4 + refl * 0.6), 0.55 + 0.45 * fres) + spec * uLightCol;
     } else if (uMat == 3) {                // bioluminescent: glows where the surface moves fastest
-      emis = smoothstep(0.05, 0.9, abs(vel)) + 0.25 * smoothstep(0.2, 1.4, env2);
+      emis = 0.5 * smoothstep(0.15, 0.8, abs(vel)) + 0.6 * smoothstep(0.1, 0.55, env2) + 0.3 * smoothstep(0.2, 0.7, h);
       col = vec3(0.01, 0.02, 0.04) + refl * fres * 0.4 * uRefl + uTint * emis * 1.6 * uEmis;
     } else if (uMat == 4) {                // liquid gold
       col = refl * vec3(1.0, 0.76, 0.33) * (0.5 + 0.5 * uRefl) + spec * vec3(1.0, 0.9, 0.6) * 1.4 + vec3(0.06, 0.04, 0.0) * diff;
