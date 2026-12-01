@@ -184,11 +184,15 @@ const CymRender = (() => {
         vec2 f = field(p);
         if (uVis == 1) {   // isosurfaces of instantaneous pressure at +iso (warm) and -iso (cool)
           float s = f.x;
-          if (!first && (sign(prev - uIso) != sign(s - uIso) || sign(prev + uIso) != sign(s + uIso))) {
-            float e = 0.03;
-            vec3 g = vec3(field(p + vec3(e,0,0)).x - field(p - vec3(e,0,0)).x, field(p + vec3(0,e,0)).x - field(p - vec3(0,e,0)).x, field(p + vec3(0,0,e)).x - field(p - vec3(0,0,e)).x);
+          bool cp = sign(prev - uIso) != sign(s - uIso), cn = sign(prev + uIso) != sign(s + uIso);
+          if (!first && (cp || cn)) {
+            // refine where the surface is with a few bisection steps: crisp surfaces from few march steps
+            float lv = cp ? uIso : -uIso, a0 = tt - dt, a1 = tt, sa = prev - lv;
+            for (int k = 0; k < 4; k++) { float m = 0.5 * (a0 + a1), sm = field(ro + rd * m).x - lv; if (sign(sm) == sign(sa)) { a0 = m; sa = sm; } else a1 = m; }
+            vec3 q = ro + rd * (0.5 * (a0 + a1)); float e = 0.04, fq = field(q).x;
+            vec3 g = vec3(field(q + vec3(e,0,0)).x - fq, field(q + vec3(0,e,0)).x - fq, field(q + vec3(0,0,e)).x - fq);
             vec3 n = normalize(g + 1e-6); float l = 0.35 + 0.65 * abs(dot(n, normalize(vec3(0.4, 0.8, 0.3)))), rim = pow(1.0 - abs(dot(n, rd)), 2.0);
-            vec3 c = (s > 0.0 ? uTint : uTint2) * l + rim * 0.5;
+            vec3 c = (lv > 0.0 ? uTint : uTint2) * l + rim * 0.5;
             float a = uAlpha * (0.45 + 0.4 * rim);
             acc.rgb += (1.0 - acc.a) * c * a; acc.a += (1.0 - acc.a) * a;
           }
@@ -219,6 +223,9 @@ const CymRender = (() => {
     o = vec4(col * uLightMul, (0.12 + line * 0.75 + node * 0.4) * uAlpha);
   }`;
 
+  // ---- composite: the half-resolution volume pass, scaled up over the scene (premultiplied alpha) ----
+  const COMP_FS = `#version 300 es
+  precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uT; void main() { o = texture(uT, vUv); }`;
   // ---- HUD: a small canvas panel (VR wrist panel) ----
   const HUD_VS = `#version 300 es
   layout(location = 0) in vec3 aP; uniform mat4 uVP, uM; out vec2 vUv; void main() { vUv = aP.xy * 0.5 + 0.5; gl_Position = uVP * uM * vec4(aP, 1.0); }`;
@@ -272,7 +279,7 @@ const CymRender = (() => {
       this.gl = gl;
       this.p = {
         bg: program(gl, BG_VS, BG_FS), surf: program(gl, SURF_VS, SURF_FS), pts: program(gl, PTS_VS, PTS_FS),
-        solid: program(gl, SOLID_VS, SOLID_FS), line: program(gl, LINE_VS, LINE_FS), hud: program(gl, HUD_VS, HUD_FS)
+        solid: program(gl, SOLID_VS, SOLID_FS), line: program(gl, LINE_VS, LINE_FS), hud: program(gl, HUD_VS, HUD_FS), comp: program(gl, CymGL.FULL_VS, COMP_FS)
       };
       this.volProg = null;   // compiled on first use (volume shaders are the heaviest)
       this.empty = gl.createVertexArray();
@@ -388,6 +395,13 @@ const CymRender = (() => {
           CymSim.fieldUniforms(gl, u, V.field, V.cph, 3);
           gl.bindVertexArray(this.slices.vao); gl.drawArrays(gl.TRIANGLES, 0, 18); gl.depthMask(true);
         } else {
+          // Ray marching is the heaviest thing the lab draws, so it runs at a reduced resolution in its own buffer
+          // and is scaled up over the scene: a quarter of the pixels at half scale.
+          const vp = gl.getParameter(gl.VIEWPORT), fbo = gl.getParameter(gl.FRAMEBUFFER_BINDING), sc = V.volScale || 0.5;
+          const lw = Math.max(8, Math.ceil(vp[2] * sc)), lh = Math.max(8, Math.ceil(vp[3] * sc));
+          if (!this.low || this.low.w !== lw || this.low.h !== lh) { if (this.low) CymGL.free(gl, this.low); this.low = CymGL.target(gl, lw, lh, 'rgba8', null, gl.LINEAR); }
+          gl.bindFramebuffer(gl.FRAMEBUFFER, this.low.fb); gl.viewport(0, 0, lw, lh); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+          gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
           const pr = this.vol.march; gl.useProgram(pr.p); const u = pr.u;
           gl.enable(gl.CULL_FACE); gl.cullFace(gl.FRONT);   // draw the far faces so it still works from inside the volume
           gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, Mm);
@@ -395,8 +409,13 @@ const CymRender = (() => {
           gl.uniform1f(u.uIso, V.iso); gl.uniform1f(u.uLightMul, V.lightMul); gl.uniform1f(u.uAlpha, V.alpha); gl.uniform1f(u.uGlow, V.glow);
           gl.uniform3fv(u.uTint, V.tint); gl.uniform3fv(u.uTint2, V.tint2);
           CymSim.fieldUniforms(gl, u, V.field, V.cph, 3);
-          gl.depthMask(false); gl.bindVertexArray(this.cube.vao); gl.drawArrays(gl.TRIANGLES, 0, 36); gl.depthMask(true);
+          gl.bindVertexArray(this.cube.vao); gl.drawArrays(gl.TRIANGLES, 0, 36);
           gl.disable(gl.CULL_FACE);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(vp[0], vp[1], vp[2], vp[3]);
+          gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+          gl.useProgram(P.comp.p); CymGL.bindTex(gl, 0, this.low.t); gl.uniform1i(P.comp.u.uT, 0);
+          gl.bindVertexArray(this.empty); gl.drawArrays(gl.TRIANGLES, 0, 3);
+          gl.depthMask(true); gl.enable(gl.DEPTH_TEST); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         }
       }
       // controllers and HUD (VR)
