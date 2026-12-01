@@ -402,7 +402,7 @@ const CymLab = (() => {
     if (!vr.placed) resetVR(pose);
     const refresh = xr.frameRate || 72;
     handleInput(frame, pose, dt);
-    if (L.view.spin && !live.paused && !vr.grabs.size) vr.rot = Q.norm(Q.mul(Q.axis([0, 1, 0], -L.view.spin * dt), vr.rot));
+    // No automatic rotation in the headset: a turning world is a motion-sickness trigger. Orbit is flat-screen only.
     simFrame(now, dt, refresh);
     const light = lightFor(refresh);
     const layer = xr.renderState.baseLayer;
@@ -631,7 +631,7 @@ const CymLab = (() => {
     ]],
     ['View', [
       { s: 'view.mag', l: 'Magnification', min: 0.5, max: 400, step: 0.1, f: 'x', log: true, note: 'Only the view changes; the physics stays the same.' },
-      { s: 'view.spin', l: 'Slow orbit', min: 0, max: 0.4, step: 0.01, f: 'n' },
+      { s: 'view.spin', l: 'Slow orbit (flat screen only, never in VR)', min: 0, max: 0.4, step: 0.01, f: 'n' },
       { s: 'view.speed', l: 'Speed', min: 0.02, max: 1, step: 0.01, f: 'x', log: true },
       { btn: 'Pause / resume', act: () => { live.paused = !live.paused; render(); } },
       { btn: 'Reset view', act: () => { L.view.mag = 1; L.view.yaw = 0.7; L.view.pitch = 0.62; cam.tx = cam.ty = cam.tz = 0; render(); } },
