@@ -1,0 +1,767 @@
+// ================= Cymatic Laboratory: controller =================
+const CymLab = (() => {
+  const { M, Q } = CymGL, TAU = Math.PI * 2;
+  // ---------- settings (a preset is a complete copy of this) ----------
+  const DEF = {
+    env: 'liquid',
+    liquid: { fluid: 'water', rho: 1000, sigma: 72, nu: 1, gravity: 9.81, depth: 4, size: 90, shape: 'circle', sides: 7, accel: 1.5, diss: 0.6, wall: 0.03, nl: 0.8, scale: 0.25 },
+    plate: { material: 'steel', thick: 1, size: 240, shape: 'square', sides: 5, q: 60, grains: 16384, grain: 1, scale: 1 },
+    volume: { shape: 'sphere', size: 0.5, sound: 343, q: 30, srcAt: 'off', vis: 'particles', count: 16384, iso: 0.35, scale: 1 },
+    couple: { mode: 'dominant', strength: 1, maxN: 6, mapLo: 80, mapHi: 1000, simLo: 12, simHi: 90 },
+    audio: { source: 'gen', pitch: 200, beat: 0, gmode: 'single', wave: 'sine', vol: 35, sens: 1, gateDb: -72, lo: 40, hi: 5000, smooth: 0.6, taps: true },
+    look: { mat: 0, tint: '#8fd3ff', tint2: '#ff8a5c', alpha: 1, refl: 1, emis: 1, glow: 0.4, bg: 'night', lightAz: 35, lightEl: 50, qty: 0, contours: false, height: 1, sand: '#f2e6c8', grain: 1 },
+    view: { mag: 1, yaw: 0.7, pitch: 0.62, speed: 1 },
+    illum: { mode: 'continuous', phase: 0, drift: 15, pat: 1, patAmt: 0.5 },
+    flick: { on: false, hz: 8, duty: 0.5, intensity: 0.35, phase: 0, target: 'scene' },
+    med: { sweep: 'off', lo: 160, hi: 320, period: 90, trans: 6, breath: false, mins: 15 },
+    perf: { res: 256, quality: 'auto', diag: false }
+  };
+  const clone = o => JSON.parse(JSON.stringify(o));
+  const merge = (a, b) => { for (const k in b) { if (b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && a[k] && typeof a[k] === 'object') merge(a[k], b[k]); else a[k] = b[k]; } return a; };
+  const L = merge(clone(DEF), store.get('gf-cym-last') || {});
+  if (!store.get('gf-cym-last')) { L.audio.pitch = state.pitch || 200; L.audio.vol = state.toneVol ?? 35; L.audio.gmode = state.bin ? 'bin' : state.mono ? 'mono' : state.iso ? 'iso' : 'single'; if (L.audio.gmode !== 'single' && L.audio.gmode !== 'iso') L.audio.beat = Math.min(40, state.hz || 10); }
+
+  // ---------- presets: parameters only, never canned pictures ----------
+  const PRESETS = [
+    { name: 'Liquid Mandala', note: 'Water in a round dish shaken at 60 Hz: Faraday waves settle into a ring-bound mandala.',
+      cfg: { env: 'liquid', liquid: { fluid: 'water', size: 90, depth: 4, shape: 'circle', accel: 1.6, wall: 0.08, nl: 0.7, scale: 0.25 }, audio: { source: 'gen', pitch: 240, gmode: 'single' }, look: { mat: 0, bg: 'night', tint: '#8fd3ff' }, illum: { mode: 'continuous' }, view: { mag: 1 } } },
+    { name: 'Harmonic Cathedral', note: 'A one-metre cube of air. The tone walks slowly through just-intonation steps and the standing-wave architecture rebuilds itself at each one.',
+      cfg: { env: 'volume', volume: { shape: 'cube', size: 0.6, vis: 'iso', iso: 0.35, q: 25 }, audio: { source: 'gen', pitch: 140, gmode: 'single' }, couple: { mode: 'polyphonic' }, look: { tint: '#ffcf6b', tint2: '#6bc6ff', alpha: 0.8, bg: 'night' }, med: { sweep: 'harmonic', lo: 140, period: 140, trans: 8 } } },
+    { name: 'Mercury Ocean', note: 'A wide hexagonal pool of mercury at low frequency, magnified so the waves read as an ocean.',
+      cfg: { env: 'liquid', liquid: { fluid: 'mercury', size: 220, depth: 6, shape: 'hexagon', accel: 1.2, scale: 0.25 }, audio: { source: 'gen', pitch: 96 }, look: { mat: 1, bg: 'dawn', height: 1.6 }, view: { mag: 5, pitch: 0.28 } } },
+    { name: 'Resonant Sphere', note: 'A sphere of air half a metre across, driven at its first resonance. Glowing particles gather on the pressure nodes.',
+      cfg: { env: 'volume', volume: { shape: 'sphere', size: 0.5, vis: 'particles', q: 40 }, audio: { source: 'gen', pitch: 227.3 }, couple: { mode: 'dominant' }, look: { tint: '#7fe8ff', glow: 0.6, bg: 'void' } } },
+    { name: 'Harmonic Interference', note: 'Two tones a fifth apart (200 and 300 Hz) shake a square dish at once. Their patterns interfere instead of taking turns.',
+      cfg: { env: 'liquid', liquid: { fluid: 'water', size: 110, shape: 'square', accel: 1.8, scale: 0.25 }, audio: { source: 'gen', pitch: 200, beat: 100, gmode: 'mono' }, couple: { mode: 'polyphonic' }, look: { mat: 8, qty: 0, contours: true, bg: 'lab' } } },
+    { name: 'Bioluminescent Waters', note: 'A dark pool that glows where the water moves fastest. The tone glides slowly; breathe with the light.',
+      cfg: { env: 'liquid', liquid: { fluid: 'water', size: 150, depth: 5, shape: 'circle', accel: 1.4, scale: 0.25 }, audio: { source: 'gen', pitch: 180 }, look: { mat: 3, tint: '#3dffcf', glow: 0.8, bg: 'void' }, med: { sweep: 'glide', lo: 150, hi: 260, period: 120, breath: true } } },
+    { name: 'Microscopic Universe', note: 'Fine capillary ripples on a small dish, magnified forty times and slowed: the surface becomes a landscape.',
+      cfg: { env: 'liquid', liquid: { fluid: 'water', size: 40, depth: 3, shape: 'circle', accel: 1.8, scale: 0.4 }, audio: { source: 'gen', pitch: 260 }, look: { mat: 2, height: 1.4, bg: 'night' }, view: { mag: 40, pitch: 0.35, speed: 0.25 } } },
+    { name: 'Voice of Geometry', note: 'Hum, sing or speak: your voice\'s strongest frequency shakes the dish. Hold a note steady and watch it settle.',
+      cfg: { env: 'liquid', liquid: { fluid: 'water', size: 90, shape: 'circle', accel: 1.6, scale: 0.3 }, audio: { source: 'mic' }, couple: { mode: 'dominant' }, look: { mat: 5, tint: '#ff9be8', glow: 0.7, bg: 'void' } } },
+    { name: 'Frozen Waves', note: 'Strobe sampling at one phase of the drive freezes the moving waves in place. Slide the phase drift to make them crawl or run backward.',
+      cfg: { env: 'liquid', liquid: { fluid: 'water', size: 100, shape: 'hexagon', accel: 1.7, scale: 0.25 }, audio: { source: 'gen', pitch: 220 }, look: { mat: 6, tint: '#b8e2ff', bg: 'night' }, illum: { mode: 'strobe', drift: 0 } } },
+    { name: 'Chladni Sand', note: 'A steel plate driven from its center. Sand bounces off the moving parts and collects on the lines that stay still.',
+      cfg: { env: 'plate', plate: { material: 'steel', size: 240, thick: 1, shape: 'square', q: 60 }, audio: { source: 'gen', pitch: 520 }, look: { mat: 9, bg: 'lab' } } }
+  ];
+  function applyPreset(p) {
+    const keepPerf = clone(L.perf), keepFlick = { on: false };
+    Object.assign(L, merge(clone(DEF), clone(p.cfg)));
+    L.perf = keepPerf; L.flick.on = keepFlick.on;
+    if (p.cfg.liquid?.fluid) setFluid(p.cfg.liquid.fluid, true);
+    L.preset = p.name; changed('preset');
+  }
+  function setFluid(f, keep) {
+    const d = CymSim.LIQUIDS[f]; if (!d) return; L.liquid.fluid = f;
+    L.liquid.rho = d.rho; L.liquid.sigma = d.sigma; L.liquid.nu = d.nu;
+    if (!keep) changed('liquid.fluid');
+  }
+
+  // ---------- runtime ----------
+  let gl = null, canvas = null, R = null, grid = null, sand = null, vparts = null, caps = null, err = '';
+  let running = false, raf = 0, lastNow = 0, frameN = 0, stepAcc = 0;
+  let xr = null, xrRef = null, xrMode = false;
+  const live = { slowmo: 1, steps: 0, fit: null, comps: [], modes: [], fps: 0, ftime: 0, quality: 1, gain: 1, envMax: 1, sandScale: 1,
+    medStart: 0, medOn: false, phaseAt: 0, cph: [0, 0, 0, 0], tick: 0, fadeOut: 0, ended: false };
+  const QUAL = [   // adaptive quality levels, best first
+    { budget: 40, mesh: 256, parts: 32768, steps: 64 }, { budget: 28, mesh: 192, parts: 16384, steps: 48 },
+    { budget: 20, mesh: 160, parts: 12288, steps: 36 }, { budget: 14, mesh: 128, parts: 8192, steps: 28 }, { budget: 9, mesh: 96, parts: 4096, steps: 20 }];
+  let qi = 1, slowT = 0, fastT = 0;
+
+  function initGL() {
+    if (gl) return true;
+    canvas = $('#cyCanvas');
+    gl = canvas.getContext('webgl2', { antialias: true, xrCompatible: true, alpha: false, premultipliedAlpha: false });
+    if (!gl) { err = 'This browser has no WebGL2, which the lab needs.'; return false; }
+    caps = CymGL.caps(gl);
+    if (!caps.f16) { err = 'This device can\'t render to float textures, which the simulations need.'; return false; }
+    CymSim.fmt = caps.f32 ? 'rgba32f' : 'rgba16f';
+    if (!caps.lin && CymSim.fmt === 'rgba32f') CymSim.fmt = caps.f16 ? 'rgba16f' : 'rgba32f';   // half floats filter linearly everywhere
+    try { R = new CymRender.Renderer(gl); } catch (e) { err = e.message; return false; }
+    return true;
+  }
+  function ensureSim() {
+    if (L.env === 'liquid' || L.env === 'plate') {
+      const kind = L.env === 'plate' ? 'plate' : 'liquid';
+      const N = kind === 'plate' ? (live.plateN || 64) : L.perf.res;
+      if (!grid || grid.N !== N || grid.kind !== kind) { grid?.dispose(); grid = new CymSim.Grid(gl, N, kind); setLinear(grid); }
+      const sh = L.env === 'plate' ? L.plate : L.liquid;
+      grid.setShape(sh.shape, sh.sides);
+      if (L.env === 'plate') {
+        const key = L.plate.shape + L.plate.sides;
+        if (fineMask.key !== key) { if (fineMask.t) gl.deleteTexture(fineMask.t); fineMask.t = CymGL.tex(gl, 256, 256, 'rgba8', CymSim.maskData(256, L.plate.shape, L.plate.sides), gl.LINEAR); fineMask.key = key; }
+        const want = L.plate.grains; if (!sand) sand = new CymSim.Sand(gl, want); else if (Math.abs(sand.count - want) > 1024) sand.resize(want); }
+    }
+    if (L.env === 'volume') { const want = Math.min(L.volume.count, QUAL[qi].parts); if (!vparts) vparts = new CymSim.VolParticles(gl, want); else if (Math.abs(vparts.count - want) > 2048) vparts.resize(want); }
+  }
+  const fineMask = { t: null, key: '' };
+  function setLinear(g) {   // smooth surfaces need filtered height lookups
+    const lin = CymSim.fmt === 'rgba16f' || caps.lin;
+    for (const r of [...g.S, g.H]) { gl.bindTexture(gl.TEXTURE_2D, r.t); const f = lin ? gl.LINEAR : gl.NEAREST; gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, f); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, f); }
+  }
+
+  // ---------- audio settings -> engine ----------
+  function syncAudio() {
+    const P = CymAudio.P, a = L.audio;
+    P.sens = a.sens; P.gateDb = a.gateDb; P.lo = a.lo; P.hi = a.hi; P.smooth = a.smooth; P.genWave = a.wave;
+    P.pitch = live.sweepPitch || a.pitch; P.beat = a.beat; P.gmode = a.gmode; P.vol = a.vol; P.isoHz = Math.min(40, state.hz || 10);
+    CymAudio.applyFilters();
+    Object.assign(CymCouple.P, L.couple);
+    CymCouple.P.scale = (L[L.env] || {}).scale || 1;
+  }
+  async function applySource() {
+    syncAudio();
+    try {
+      await CymAudio.setSource(L.audio.source);
+      $('#cyMicNote').textContent = L.audio.source === 'mic' ? 'Listening. The microphone is analyzed on this device only: nothing is recorded, sent or played back.' : '';
+    } catch (e) {
+      $('#cyMicNote').textContent = 'The microphone isn\'t available: ' + (e.message || e.name) + (xrMode ? '. Allow it outside VR first.' : '');
+    }
+  }
+
+  // ---------- one simulation frame ----------
+  function simFrame(now, dt, refresh) {
+    const A = CymAudio.analyze(now), src = L.audio.source, speed = live.paused ? 0 : L.view.speed;
+    // Meditation: sweeps move the generator, breath shapes the drive.
+    let breath = 1;
+    if (live.medOn) {
+      const t = Math.max(0, (now - live.medStart) / 1000), m = L.med;
+      if (src === 'gen' && m.sweep !== 'off' && m.period > 0) {
+        let f;
+        if (m.sweep === 'glide') f = m.lo * Math.pow(m.hi / m.lo, 0.5 - 0.5 * Math.cos(TAU * t / m.period));
+        else { const R8 = [1, 9 / 8, 5 / 4, 4 / 3, 3 / 2, 5 / 3, 15 / 8, 2, 15 / 8, 5 / 3, 3 / 2, 4 / 3, 5 / 4, 9 / 8], st = m.period / R8.length, i = Math.floor(t / st) % R8.length; f = m.lo * R8[i]; }
+        if (!isFinite(f)) f = m.lo;
+        live.sweepPitch = live.sweepPitch ? live.sweepPitch * Math.pow(f / live.sweepPitch, Math.min(1, dt / Math.max(0.2, m.trans))) : f;
+        CymAudio.P.pitch = live.sweepPitch; CymAudio.retuneGen();
+      }
+      if (m.breath) { const ph = breathPhases(state), cyc = ph.reduce((a, b) => a + b, 0) || 11; let u = t % cyc, k = 0;
+        for (; k < 4; k++) { if (u < ph[k]) break; u -= ph[k]; }
+        const x = ph[k] ? u / ph[k] : 0, ease = 0.5 - 0.5 * Math.cos(Math.PI * x);
+        breath = k === 0 ? 0.35 + 0.65 * ease : k === 1 ? 1 : k === 2 ? 1 - 0.65 * ease : 0.35; live.breath = breath; }
+      if (t > m.mins * 60 && !live.ended) { live.ended = true; live.fadeOut = now; }
+    }
+    if (live.ended) { const f = Math.max(0, 1 - (now - live.fadeOut) / 8000); breath *= f; if (f === 0 && !live.paused) { live.paused = true; endMeditation(true); } }
+    let comps = CymCouple.components(A, src);
+    comps.forEach(c => c.a *= breath);
+    comps = comps.filter(c => c.f > 0.5 && c.a > 0.002).sort((a, b) => b.a - a.a);
+    live.comps = comps;
+    const prim = comps[0];
+    if (L.env === 'liquid' || L.env === 'plate') {
+      const isL = L.env === 'liquid', fd = prim ? prim.f : (live.lastF || 40);
+      live.lastF = fd;
+      if (!isL) {   // plates show only a few bending waves across: size the grid to about 12 cells per wave
+        const m = CymSim.PLATES[L.plate.material] || CymSim.PLATES.steel, t = L.plate.thick / 1000;
+        const beta = Math.sqrt(m.E * 1e9 * t ** 3 / (12 * 0.91) / (m.rho * t)), lam = TAU / Math.sqrt(TAU * fd / beta) * 1000;
+        const ideal = 12 * L.plate.size / (lam * 0.96), opts = [32, 48, 64, 96, 128, 192, 256].filter(v => v <= Math.max(64, L.perf.res));
+        const pick = opts.find(v => v >= ideal) || opts[opts.length - 1];
+        if (!live.plateN || pick / live.plateN > 1.4 || live.plateN / pick > 1.9) { live.plateN = pick; ensureSim(); live.fitKey = ''; }
+      }
+      const key = isL ? JSON.stringify(L.liquid) + fd.toFixed(2) + grid.N : JSON.stringify(L.plate) + fd.toFixed(1) + grid.N;
+      if (key !== live.fitKey) { live.fit = isL ? CymSim.fitLiquid(L.liquid, fd, grid.N) : CymSim.fitPlate(L.plate, fd, grid.N); live.fitKey = key; }
+      const fit = live.fit;
+      const budget = QUAL[qi].budget * (xrMode ? 0.7 : 1);
+      const want = fit.stepsPerSec * dt * speed;
+      stepAcc += want;
+      let n = Math.floor(stepAcc); stepAcc -= n;
+      live.slowmo = n > budget ? n / budget : 1;
+      if (n > budget) { n = Math.round(budget); stepAcc = 0; }
+      live.steps = n;
+      const dcomps = comps.slice(0, 8).map(c => ({ w: TAU * c.f * fit.dtr, a: c.a }));
+      let strobe = null;
+      if (L.illum.mode === 'strobe' || L.illum.mode === 'drift') {
+        if (L.illum.mode === 'drift') live.phaseAt += L.illum.drift * Math.PI / 180 * dt * speed;
+        strobe = { period: isL ? 2 * TAU : TAU, at: L.illum.phase * Math.PI / 180 + (L.illum.mode === 'drift' ? live.phaseAt : 0) };
+      }
+      const tap = L.audio.taps && A.transient && src !== 'gen' && isL ? [0.2 + Math.random() * 0.6, 0.2 + Math.random() * 0.6, 3, 0.15 * fit.c2] : null;
+      if (n > 0) grid.run(n, dcomps, fit, isL ? { mu: Math.max(0.002, fit.A * fit.gf * TAU / fit.P * 0.8), A: fit.A, wall: L.liquid.wall * 0.02, nl: L.liquid.nl ?? 0, noise: 2e-4, env: 1 - 1 / (3 * fit.P), tap }
+        : { mu: 0, A: 0.0008 * 30 / fit.P, noise: 0, env: 1 - 1 / (2 * fit.P), drv: 1800 }, strobe);
+      if (L.env === 'plate' && sand && speed > 0) sand.update(grid, Math.min(0.05, dt * speed) * 60, 0.004 * (L.plate.kick || 1), 0.6, live.sandScale, fineMask.t);
+      // display gain: keep the picture readable whatever the amplitude (read back a few times a second)
+      if (++live.tick % 20 === 0) measure();
+    } else if (L.env === 'volume') {
+      const V = L.volume;
+      V.src = V.srcAt === 'center' ? [0.02, 0.03, 0.01] : [0.31, 0.17, 0.43];
+      live.modes = comps.length ? CymSim.volumeModes(V, comps) : [];
+      // Sound in air oscillates hundreds of times a second: the moving pressure is shown slowed to 0.4 Hz.
+      for (let i = 0; i < 4; i++) live.cph[i] = (live.cph[i] + TAU * 0.4 * dt * speed) % TAU;
+      if (L.illum.mode === 'strobe' || L.illum.mode === 'drift') {
+        if (L.illum.mode === 'drift') live.phaseAt += L.illum.drift * Math.PI / 180 * dt * speed;
+        const p = L.illum.phase * Math.PI / 180 + (L.illum.mode === 'drift' ? live.phaseAt : 0); live.cph = [p, p, p, p];
+      }
+      if (V.vis === 'particles' && vparts && live.modes.length && speed > 0) vparts.update(live.modes, live.cph, V.shape, Math.min(0.05, dt * speed), 4, 0.08);
+      live.slowmo = 1; live.steps = 0;
+    }
+  }
+  function measure() {
+    try {
+      const N = grid.N, buf = new Float32Array(N * 4), st = grid.display;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, st.fb);
+      let mx = 1e-6, me = 1e-6;
+      for (const row of [N >> 2, N >> 1, (3 * N) >> 2]) { gl.readPixels(0, row, N, 1, gl.RGBA, gl.FLOAT, buf); for (let i = 0; i < N; i++) { mx = Math.max(mx, Math.abs(buf[i * 4])); me = Math.max(me, buf[i * 4 + 2]); } }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      const g = 1 / Math.max(me, 0.02);
+      live.gain += (Math.min(400, g) - live.gain) * 0.3; live.envMax = me;
+      live.envPeak = Math.max(me, (live.envPeak || 0) * 0.97); live.sandScale = 1 / Math.max(live.envPeak, 1e-5);
+    } catch {}
+  }
+
+  // ---------- light: illumination modes and the frame-locked flicker ----------
+  let flickFrame = 0;
+  function lightFor(refresh) {
+    const F = L.flick; let mul = 1, local = 0, localMul = 1;
+    if (L.illum.mode === 'local') local = 1;
+    if (F.on && !live.flickStopped) {
+      const hz = safeHz(F.hz), e = exact(hz, refresh), n = e.n, on = Math.max(1, Math.min(n - 1, Math.round(n * F.duty)));
+      const k = (flickFrame + Math.round(F.phase / 360 * n)) % n, lit = k < on;
+      const dim = 1 - Math.min(0.6, F.intensity);
+      if (F.target === 'geometry' && local) localMul = lit ? 1 : dim; else mul = lit ? 1 : dim;
+      live.flickHz = e.hz;
+    }
+    flickFrame++;
+    if (live.medOn && L.med.breath) mul *= 0.85 + 0.15 * (live.breath ?? 1);
+    if (live.ended) mul *= Math.max(0.15, 1 - (performance.now() - live.fadeOut) / 8000);
+    return { mul, local, localMul };
+  }
+  // Same limits as the rest of the app: 3-16 Hz, or one of the frame-exact gamma rates. Never 16-30 Hz.
+  const safeHz = hz => [40, 45, 60].includes(+hz) ? +hz : Math.max(3, Math.min(16, +hz || 8));
+
+  // ---------- frame description for the renderer ----------
+  const BGS = { void: [[0, 0, 0], [0.02, 0.02, 0.03], 0], night: [[0.004, 0.006, 0.02], [0.05, 0.06, 0.12], 0.9], dawn: [[0.06, 0.04, 0.06], [0.55, 0.35, 0.28], 0], lab: [[0.32, 0.33, 0.36], [0.78, 0.8, 0.84], 0], deep: [[0.0, 0.01, 0.03], [0.0, 0.12, 0.2], 0.4] };
+  const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+  function frameDesc(model, scale, light) {
+    const lk = L.look, bg = BGS[lk.bg] || BGS.night, az = lk.lightAz * Math.PI / 180, el = lk.lightEl * Math.PI / 180;
+    const env = L.env, isPlate = env === 'plate';
+    const plateCol = { steel: [0.55, 0.57, 0.6], aluminum: [0.7, 0.72, 0.75], brass: [0.72, 0.55, 0.25], glass: [0.3, 0.38, 0.4], wood: [0.45, 0.3, 0.17] }[L.plate.material] || [0.5, 0.5, 0.5];
+    const fit = live.fit || { P: 16 };
+    return {
+      env, model, scale, shape: isPlate ? L.plate.shape : L.liquid.shape, sides: isPlate ? L.plate.sides : L.liquid.sides,
+      bg0: bg[0], bg1: bg[1], stars: bg[2], lightDir: [Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az)],
+      lightCol: lk.bg === 'lab' ? [1, 1, 1] : [1, 0.96, 0.9], lightMul: light.mul, local: light.local, localMul: light.localMul,
+      bgPat: L.illum.mode === 'pattern' ? L.illum.pat : 0, patT: performance.now() / 1000, patAmt: L.illum.patAmt,
+      grid, maskTex: isPlate ? fineMask.t : null, meshRes: isPlate ? 128 : Math.min(QUAL[qi].mesh, grid ? grid.N : 256), hVis: (isPlate ? 0.004 : 0.05) * lk.height * Math.min(live.gain, 60),
+      hScale: Math.min(live.gain, 400) * 0.5, vScale: fit.P / TAU, alpha: lk.alpha, refl: lk.refl, emis: lk.emis, glow: lk.glow,
+      tint: isPlate && lk.mat !== 8 ? plateCol : hex(lk.tint), tint2: hex(lk.tint2), mat: isPlate && lk.mat !== 8 ? 9 : lk.mat, qty: lk.qty, contours: lk.contours,
+      plateCol, sand: isPlate ? sand : null, sandCol: hex(lk.sand), grain: lk.grain,
+      vshape: L.volume.shape, vis: L.volume.vis, vparts, modes: live.modes, cph: live.cph, iso: L.volume.iso, steps: QUAL[qi].steps
+    };
+  }
+
+  // ---------- flat view: orbit camera ----------
+  const cam = { tx: 0, ty: 0, tz: 0, drag: null };
+  function flatFrame(now) {
+    raf = requestAnimationFrame(flatFrame);
+    const dt = Math.min(0.1, (now - (lastNow || now)) / 1000); lastNow = now;
+    const refresh = est(now);
+    resizeCanvas();
+    simFrame(now, dt, refresh);
+    const light = lightFor(refresh);
+    const w = canvas.width, h = canvas.height, mag = L.view.mag, dist = (L.env === 'volume' ? 4.8 : 3.1) / mag;
+    const cy = Math.cos(L.view.pitch), eye = [cam.tx + dist * cy * Math.sin(L.view.yaw), cam.ty + dist * Math.sin(L.view.pitch) + 0.02 / mag, cam.tz + dist * cy * Math.cos(L.view.yaw)];
+    const view = { view: M.look(eye, [cam.tx, cam.ty, cam.tz], [0, 1, 0]), proj: M.persp(0.75, w / h, Math.max(1e-4, dist * 0.02), 60), eye, pxScale: h / (2 * Math.tan(0.375)) };
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    R.draw(view, frameDesc(M.ident(), 1, light));
+    adapt(dt, refresh); diag(now);
+  }
+  let rT = [], refreshEst = 60;
+  function est(now) { rT.push(now); if (rT.length > 30) rT.shift(); if (rT.length > 10) { const d = (rT[rT.length - 1] - rT[0]) / (rT.length - 1); const r = 1000 / d; refreshEst = [60, 72, 75, 80, 90, 100, 120, 144, 165].reduce((a, b) => Math.abs(b - r) < Math.abs(a - r) ? b : a); } return refreshEst; }
+  function resizeCanvas() {
+    const dpr = Math.min(2, window.devicePixelRatio || 1), r = canvas.getBoundingClientRect();
+    const w = Math.max(64, Math.round(r.width * dpr)), h = Math.max(64, Math.round(r.height * dpr));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  }
+  function adapt(dt, refresh) {
+    const ft = dt * 1000; live.ftime += (ft - live.ftime) * 0.05; live.fps = 1000 / live.ftime;
+    if (L.perf.quality !== 'auto') { qi = { high: 0, medium: 1, low: 3 }[L.perf.quality] ?? 1; return; }
+    const target = 1000 / refresh;
+    if (live.ftime > target * 1.25) { slowT += dt; fastT = 0; if (slowT > 1 && qi < QUAL.length - 1) { qi++; slowT = 0; ensureSim(); } }
+    else if (live.ftime < target * 1.05) { fastT += dt; slowT = 0; if (fastT > 4 && qi > 0) { qi--; fastT = 0; ensureSim(); } }
+    else { slowT = 0; fastT = 0; }
+  }
+  function diag(now) {
+    if (now - (live.diagAt || 0) < 250) return; live.diagAt = now;
+    const A = CymAudio.A, fit = live.fit, d = $('#cyDiag'), r = $('#cyRead');
+    const f = n => n >= 100 ? n.toFixed(0) : n >= 10 ? n.toFixed(1) : n.toFixed(2);
+    if (r) {
+      const parts = [];
+      parts.push(`<b>${L.audio.source === 'gen' ? 'Tone' : L.audio.source === 'mic' ? 'Mic' : 'File'}</b> ${A.active || L.audio.source === 'gen' ? '' : '(quiet)'}`);
+      if (L.audio.source !== 'gen') parts.push(`level ${A.db.toFixed(0)} dB`, A.dom ? `strongest ${f(A.dom)} Hz` : '', A.f0 ? `pitch ${f(A.f0)} Hz` : '', A.harmonics.length > 1 ? `harmonics ${A.harmonics.map(h => h.n).join(' ')}` : '');
+      else parts.push(CymAudio.gen ? CymAudio.gen.freqs.map(x => f(x) + ' Hz').join(' + ') : '');
+      parts.push(live.comps.length ? `drive ${live.comps.slice(0, 4).map(c => f(c.f)).join(', ')} Hz${live.comps[0].phys === false ? ' (artistic mapping)' : ''}` : 'no drive');
+      if (fit && L.env === 'liquid') parts.push(`waves ${fit.wavelength.toFixed(1)} mm (${fit.regime}) at ${f(fit.fr)} Hz`, `threshold ≈ ${fit.aThr.toFixed(2)} g`);
+      if (fit && L.env === 'plate') parts.push(`bending waves ${fit.wavelength.toFixed(0)} mm`);
+      if (fit && !fit.resolved && L.env !== 'volume') parts.push('<span class="warnc">finer than the grid can show: drawn at the resolution limit</span>');
+      if (live.slowmo > 1.05 && L.env === 'liquid') parts.push(`<span class="warnc">slow motion ×${live.slowmo.toFixed(1)}</span>`);
+      if (L.env === 'plate') parts.push('the vibration is shown slowed; the sand pattern is its real steady state');
+      if (L.env === 'volume' && live.modes.length) parts.push(`${live.modes.length} modes, strongest near ${f(live.modes[0].f)} Hz`);
+      r.innerHTML = parts.filter(Boolean).join(' · ');
+    }
+    if (d) { d.hidden = !L.perf.diag; if (L.perf.diag) d.textContent = `${live.fps.toFixed(0)} fps · ${live.ftime.toFixed(1)} ms · quality ${qi} · grid ${grid ? grid.N : '-'} · steps/frame ${live.steps} · ${fit ? (fit.stepsPerSec | 0) + ' steps/s' : ''}${live.flickHz ? ' · flicker ' + live.flickHz.toFixed(1) + ' Hz' : ''}`; }
+    if (xrMode) drawHud();
+  }
+
+  // ---------- VR ----------
+  const vr = { anchor: [0, 1.0, -0.55], rot: [0, 0, 0, 1], size: 0.18, grabs: new Map(), hudOn: true, btn: {}, hudTex: null, hudCv: null, hudDirty: true };
+  async function enterVR() {
+    if (!initGL()) { toast(err); return; }
+    if (!navigator.xr || !(await navigator.xr.isSessionSupported('immersive-vr').catch(() => false))) { toast('VR isn\'t available in this browser.'); return; }
+    await CymAudio.resume();
+    try {
+      await gl.makeXRCompatible();
+      xr = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor'] });
+    } catch (e) { toast('VR didn\'t start: ' + e.message); return; }
+    xrMode = true; cancelAnimationFrame(raf);
+    xr.updateRenderState({ baseLayer: new XRWebGLLayer(xr, gl, { antialias: true }) });
+    try { xrRef = await xr.requestReferenceSpace('local-floor'); } catch { xrRef = await xr.requestReferenceSpace('local'); }
+    try { const rates = [...(xr.supportedFrameRates || [])]; if (rates.length) xr.updateTargetFrameRate(Math.max(...rates)).catch(() => {}); } catch {}
+    vr.placed = false; vr.hudCv = document.createElement('canvas'); vr.hudCv.width = 512; vr.hudCv.height = 256;
+    vr.hudTex = CymGL.tex(gl, 512, 256, 'rgba8', null, gl.LINEAR);
+    xr.addEventListener('end', () => { xrMode = false; xr = null; lastNow = 0; if (running) raf = requestAnimationFrame(flatFrame); });
+    xr.requestAnimationFrame(xrFrame);
+  }
+  function resetVR(pose) {
+    const p = pose.transform.position, o = pose.transform.orientation;
+    const f = Q.rot([o.x, o.y, o.z, o.w], [0, 0, -1]), yaw = Math.atan2(f[0], f[2]) + Math.PI;
+    vr.anchor = [p.x + Math.sin(yaw + Math.PI) * 0.5, p.y - 0.32, p.z + Math.cos(yaw + Math.PI) * 0.5];
+    vr.rot = Q.axis([0, 1, 0], yaw); vr.size = 0.18 * Math.max(1, L.view.mag) ** 0.5; vr.placed = true;
+  }
+  function xrFrame(now, frame) {
+    if (!xr) return;
+    xr.requestAnimationFrame(xrFrame);
+    const dt = Math.min(0.1, (now - (lastNow || now)) / 1000); lastNow = now;
+    const pose = frame.getViewerPose(xrRef); if (!pose) return;
+    if (!vr.placed) resetVR(pose);
+    const refresh = xr.frameRate || 72;
+    handleInput(frame, pose, dt);
+    simFrame(now, dt, refresh);
+    const light = lightFor(refresh);
+    const layer = xr.renderState.baseLayer;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    const model = M.trs(vr.anchor, vr.rot, vr.size);
+    const desc = frameDesc(model, vr.size, light);
+    desc.rays = vr.rays; desc.hud = vr.hudOn && !live.medHide && vr.hudM ? { m: vr.hudM, tex: vr.hudTex } : null;
+    for (const v of pose.views) {
+      const vp = layer.getViewport(v); gl.viewport(vp.x, vp.y, vp.width, vp.height);
+      const p = v.transform.position;
+      R.draw({ view: v.transform.inverse.matrix, proj: v.projectionMatrix, eye: [p.x, p.y, p.z], pxScale: vp.height * v.projectionMatrix[5] / 2 }, desc);
+    }
+    adapt(dt, refresh); diag(now);
+  }
+  function handleInput(frame, pose, dt) {
+    vr.rays = []; let hands = [];
+    for (const src of xr.inputSources) {
+      if (!src.gripSpace || !src.gamepad) continue;
+      const gp = frame.getPose(src.gripSpace, xrRef); if (!gp) continue;
+      const t = gp.transform, pos = [t.position.x, t.position.y, t.position.z], q = [t.orientation.x, t.orientation.y, t.orientation.z, t.orientation.w];
+      const fw = Q.rot(q, [0, 0, -1]); vr.rays.push([pos, pos.map((v, i) => v + fw[i] * 0.06)]);
+      const g = src.gamepad, side = src.handedness, b = g.buttons, ax = g.axes;
+      const press = i => { const k = side + i, on = !!b[i]?.pressed, was = vr.btn[k]; vr.btn[k] = on; return on && !was; };
+      if (side === 'left') vr.hudM = M.mul(M.trs(pos, q, 1), M.mul(M.trs([0, 0.045, 0.02], Q.axis([1, 0, 0], -1.0), 1), scaleM(0.085, 0.0425)));
+      if (b[1]?.pressed) hands.push({ side, pos, q }); else vr.grabs.delete(side);
+      // thumbstick click on either hand: stop any flashing at once
+      if (press(3)) { live.flickStopped = true; L.flick.on = false; changed('flick.on'); toastVR('Flicker off'); }
+      if (side === 'right') {
+        const zy = -(ax[3] || 0), zx = ax[2] || 0;
+        if (Math.abs(zy) > 0.15) zoomAt(pose, Math.exp(zy * dt * 1.6));
+        if (Math.abs(zx) > 0.3) vr.rot = Q.mul(Q.axis([0, 1, 0], -zx * dt * 1.2), vr.rot);
+        if (press(4)) { live.paused = !live.paused; toastVR(live.paused ? 'Paused' : 'Running'); }
+        if (press(5)) { resetVR(pose); toastVR('View reset'); }
+        if (press(0)) { const mats = L.env === 'volume' ? ['particles', 'iso', 'fog', 'wire'] : [0, 1, 2, 3, 4, 5, 6, 7, 8];
+          if (L.env === 'volume') { const i = mats.indexOf(L.volume.vis); L.volume.vis = mats[(i + 1) % mats.length]; toastVR(VIS_NAMES[L.volume.vis]); }
+          else { L.look.mat = (L.look.mat + 1) % 9; toastVR(MAT_NAMES[L.look.mat]); } changed('look.mat'); }
+      } else if (side === 'left') {
+        const fy = -(ax[3] || 0), fx = ax[2] || 0;
+        if (Math.abs(fy) > 0.15 && L.audio.source === 'gen') { L.audio.pitch = Math.max(30, Math.min(2000, L.audio.pitch * Math.exp(fy * dt * 0.5))); live.sweepPitch = 0; syncAudio(); CymAudio.retuneGen(); vr.hudDirty = true; }
+        if (Math.abs(fx) > 0.3) { const k = L.env === 'liquid' ? 'liquid' : null; if (k) { L.liquid.accel = Math.max(0, Math.min(4, L.liquid.accel + fx * dt * 0.6)); } else CymCouple.P.strength = L.couple.strength = Math.max(0, Math.min(3, L.couple.strength + fx * dt * 0.6)); }
+        if (press(4)) { const sp = [1, 0.5, 0.25, 0.1], i = sp.indexOf(L.view.speed); L.view.speed = sp[(i + 1) % sp.length]; toastVR('Speed ×' + L.view.speed); }
+        if (press(5)) { vr.hudOn = !vr.hudOn; }
+        if (press(0)) { const i = PRESETS.findIndex(p => p.name === L.preset); applyPreset(PRESETS[(i + 1) % PRESETS.length]); toastVR(PRESETS[(i + 1) % PRESETS.length].name); }
+      }
+    }
+    // grab: one hand moves and turns the experiment; two hands scale it about their midpoint
+    if (hands.length === 1) {
+      const h = hands[0], g = vr.grabs.get(h.side);
+      if (!g || vr.grabs.size > 1) { vr.grabs.clear(); vr.grabs.set(h.side, { pos: h.pos, q: h.q, anchor: vr.anchor.slice(), rot: vr.rot.slice() }); }
+      else {
+        const dq = Q.mul(h.q, Q.conj(g.q)), rel = g.anchor.map((v, i) => v - g.pos[i]), rr = Q.rot(dq, rel);
+        vr.anchor = h.pos.map((v, i) => v + rr[i]); vr.rot = Q.norm(Q.mul(dq, g.rot));
+      }
+    } else if (hands.length === 2) {
+      const [a, b] = hands, mid = a.pos.map((v, i) => (v + b.pos[i]) / 2), d = Math.hypot(...a.pos.map((v, i) => v - b.pos[i]));
+      const g = vr.grabs.get('both');
+      if (!g) { vr.grabs.clear(); vr.grabs.set('both', { d, mid, size: vr.size, anchor: vr.anchor.slice(), yaw: Math.atan2(b.pos[0] - a.pos[0], b.pos[2] - a.pos[2]), rot: vr.rot.slice() }); }
+      else {
+        const k = Math.max(0.02, Math.min(2000, g.size * d / g.d)) / g.size;
+        const yaw = Math.atan2(b.pos[0] - a.pos[0], b.pos[2] - a.pos[2]) - g.yaw, qy = Q.axis([0, 1, 0], yaw);
+        const rel = Q.rot(qy, g.anchor.map((v, i) => (v - g.mid[i]) * k));
+        vr.anchor = mid.map((v, i) => v + rel[i]); vr.size = g.size * k; vr.rot = Q.norm(Q.mul(qy, g.rot));
+      }
+    }
+  }
+  function scaleM(sx, sy) { const m = M.ident(); m[0] = sx; m[5] = sy; return m; }
+  // Zoom about the point you're looking at on the experiment (where the gaze meets its surface plane).
+  function zoomAt(pose, k) {
+    const o = pose.transform.orientation, p = pose.transform.position, eye = [p.x, p.y, p.z], dir = Q.rot([o.x, o.y, o.z, o.w], [0, 0, -1]);
+    const inv = M.inv(M.trs(vr.anchor, vr.rot, vr.size)), eo = M.xf(inv, eye), d2 = M.xf(inv, eye.map((v, i) => v + dir[i])), rd = d2.map((v, i) => v - eo[i]);
+    let pivot = vr.anchor;
+    if (Math.abs(rd[1]) > 1e-4) { const t = -eo[1] / rd[1]; if (t > 0) { const hit = eo.map((v, i) => v + rd[i] * t); if (Math.abs(hit[0]) < 1.2 && Math.abs(hit[2]) < 1.2) pivot = M.xf(M.trs(vr.anchor, vr.rot, vr.size), hit); } }
+    const ns = Math.max(0.02, Math.min(2000, vr.size * k)), kk = ns / vr.size;
+    vr.anchor = vr.anchor.map((v, i) => pivot[i] + (v - pivot[i]) * kk); vr.size = ns;
+  }
+  let vrToast = '', vrToastAt = 0;
+  function toastVR(s) { vrToast = s; vrToastAt = performance.now(); vr.hudDirty = true; }
+  function drawHud() {
+    const c = vr.hudCv.getContext('2d'), W = 512, H = 256;
+    c.clearRect(0, 0, W, H); c.fillStyle = 'rgba(8,10,16,0.82)'; c.beginPath(); c.roundRect(4, 4, W - 8, H - 8, 22); c.fill();
+    c.strokeStyle = 'rgba(160,190,255,0.35)'; c.lineWidth = 2; c.stroke();
+    c.fillStyle = '#e9e4f2'; c.font = '600 30px system-ui'; c.fillText(L.preset || 'Cymatic Laboratory', 24, 50);
+    c.font = '22px system-ui'; c.fillStyle = '#b9b3c9';
+    const comps = live.comps, f = n => n >= 100 ? n.toFixed(0) : n.toFixed(1);
+    const lines = [
+      `${L.env === 'liquid' ? 'Liquid' : L.env === 'plate' ? 'Chladni plate' : 'Volume'} · ${L.audio.source === 'gen' ? 'tone ' + f(L.audio.pitch) + ' Hz' : L.audio.source === 'mic' ? 'microphone' : 'audio file'}`,
+      comps.length ? `drive ${comps.slice(0, 3).map(c => f(c.f)).join(', ')} Hz${live.slowmo > 1.05 ? ' · slow ×' + live.slowmo.toFixed(1) : ''}` : 'no drive (quiet)',
+      `${live.paused ? 'PAUSED · ' : ''}speed ×${L.view.speed} · ${L.flick.on ? 'flicker ' + (live.flickHz || L.flick.hz).toFixed(1) + ' Hz' : 'no flicker'}`,
+      L.perf.diag ? `${live.fps.toFixed(0)} fps · q${qi} · ${live.steps} steps` : 'grip: move · both grips: scale · L-trigger: preset'
+    ];
+    lines.forEach((s, i) => c.fillText(s, 24, 92 + i * 36));
+    if (vrToast && performance.now() - vrToastAt < 2000) { c.fillStyle = '#ffcf6b'; c.font = '600 26px system-ui'; c.fillText(vrToast, 300, 50); }
+    gl.bindTexture(gl.TEXTURE_2D, vr.hudTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, vr.hudCv);
+  }
+  const MAT_NAMES = ['Clear water', 'Mercury', 'Iridescent', 'Bioluminescent', 'Liquid gold', 'Emissive geometry', 'Translucent crystal', 'Luminous particles', 'Scientific'];
+  const VIS_NAMES = { particles: 'Luminous particles', iso: 'Translucent isosurfaces', fog: 'Volumetric glow', wire: 'Wireframe slices' };
+
+  // ---------- meditation ----------
+  function startMeditation() {
+    live.medOn = true; live.medStart = performance.now(); live.ended = false; live.paused = false; live.sweepPitch = 0;
+    live.medHide = true;
+    const st = $('#cyStage'); st.classList.add('full');
+    try { st.requestFullscreen?.().catch(() => {}); } catch {}
+    toast('Tap twice, or press Esc, to come back.');
+  }
+  function endMeditation(done) {
+    live.medOn = false; live.medHide = false; live.sweepPitch = 0;
+    if (!done) { live.ended = false; } else toast('Session complete.');
+    $('#cyStage').classList.remove('full'); if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+    syncAudio(); CymAudio.retuneGen();
+  }
+
+  // ---------- lifecycle ----------
+  async function open() {
+    if (!initGL()) { $('#cyErr').textContent = err; $('#cyErr').hidden = false; return; }
+    running = true; ensureSim(); syncAudio(); buildPresetCards(); render();
+    lastNow = 0; raf = requestAnimationFrame(flatFrame);
+    try { await CymAudio.resume(); await applySource(); } catch {}
+    $('#cyStart').hidden = !!CymAudio.ctx && CymAudio.ctx.state === 'running';
+  }
+  function close() {
+    running = false; cancelAnimationFrame(raf); try { xr?.end(); } catch {}
+    CymAudio.stopAll();
+    if (live.medOn) endMeditation(false);
+    store.set('gf-cym-last', L);
+  }
+  // Settings changed: rebuild what depends on them.
+  function changed(path) {
+    if (!gl) return;
+    if (path === 'preset' || path.startsWith('env') || path.startsWith('perf.res') || path.includes('shape') || path.includes('sides') || path.startsWith('volume.count') || path.startsWith('plate.grains')) {
+      ensureSim(); if (path === 'preset' || path.startsWith('env')) { grid?.reset(); sand?.scatter(); live.gain = 1; }
+    }
+    if (path === 'liquid.fluid') setFluid(L.liquid.fluid, true);
+    if (path.startsWith('audio') || path.startsWith('couple') || path === 'preset' || path.startsWith('env') || path.endsWith('.scale')) {
+      syncAudio();
+      if (path === 'audio.source' || path === 'preset') applySource();
+      else if (L.audio.source === 'gen') { live.sweepPitch = 0; syncAudio(); CymAudio.retuneGen(); }
+    }
+    if (path === 'flick.on' && L.flick.on) live.flickStopped = false;
+    clearTimeout(changed._t); changed._t = setTimeout(() => store.set('gf-cym-last', L), 400);
+    render();
+  }
+
+  // ---------- controls (built from a small spec) ----------
+  const get = p => p.split('.').reduce((o, k) => o?.[k], L);
+  const set = (p, v) => { const ks = p.split('.'), last = ks.pop(); ks.reduce((o, k) => o[k], L)[last] = v; };
+  const FMT = {
+    hz: v => (v >= 100 ? v.toFixed(0) : v.toFixed(1)) + ' Hz', mm: v => v + ' mm', g: v => v.toFixed(2) + ' g', pct: v => Math.round(v * 100) + '%',
+    x: v => '×' + v, db: v => v + ' dB', deg: v => v + '°', s: v => v + ' s', m: v => v + ' m', ms2: v => v.toFixed(2) + ' m/s²', cst: v => v + ' mm²/s', mnm: v => v + ' mN/m', n: v => String(v), min: v => v + ' min', dps: v => v + '°/s'
+  };
+  // [section, [rows]] rows: {s: slider path, l, min, max, step, f, note, when} | {c: chips path, l, o: [[value,label]], when} | {t: toggle path, l, when}
+  const SPEC = [
+    ['Simulation', [
+      { c: 'env', l: 'Environment', o: [['liquid', 'Liquid'], ['volume', 'Volumetric'], ['plate', 'Chladni plate']] },
+      { html: '<p class="note">Liquid: Faraday waves in a shaken dish. Volumetric: standing sound waves inside a space. Chladni: sand on a vibrating plate. Patterns come out of the physics; none are drawn from templates.</p>' }
+    ]],
+    ['Liquid', [
+      { c: 'liquid.fluid', l: 'Liquid', o: [['water', 'Water'], ['oil', 'Oil'], ['glycerin', 'Glycerin mix'], ['mercury', 'Mercury'], ['ferro', 'Light oil']] },
+      { s: 'liquid.accel', l: 'Vibration amplitude', min: 0, max: 4, step: 0.05, f: 'g', note: 'Shaking acceleration of the dish. Patterns appear above the Faraday threshold shown under the picture.' },
+      { s: 'liquid.scale', l: 'Frequency scale', min: 0.05, max: 1, step: 0.01, f: 'x', note: 'Dish drive = sound frequency × this. Ratios between notes are kept exactly.' },
+      { s: 'liquid.nu', l: 'Viscosity', min: 0.1, max: 500, step: 0.1, f: 'cst', log: true },
+      { s: 'liquid.sigma', l: 'Surface tension', min: 5, max: 500, step: 1, f: 'mnm', log: true },
+      { s: 'liquid.depth', l: 'Depth', min: 1, max: 50, step: 0.5, f: 'mm' },
+      { s: 'liquid.gravity', l: 'Gravity', min: 0.5, max: 30, step: 0.01, f: 'ms2', note: 'Earth 9.81 · Moon 1.62 · Mars 3.71 · Jupiter 24.8' },
+      { s: 'liquid.diss', l: 'Energy dissipation', min: 0, max: 5, step: 0.05, f: 'n', note: 'Extra losses (wall friction, contact line), per second.' },
+      { s: 'liquid.wall', l: 'Meniscus waves', min: 0, max: 0.5, step: 0.005, f: 'pct', note: 'Waves the moving wall sends inward. More of them pulls the pattern into rings that follow the container.' },
+      { s: 'liquid.nl', l: 'Nonlinearity', min: 0, max: 1.5, step: 0.05, f: 'x', note: 'How strongly waves interact. Higher: sharper crests and locked squares or hexagons. Zero: free stripes.' },
+      { s: 'liquid.size', l: 'Container size', min: 20, max: 300, step: 1, f: 'mm' },
+      { c: 'liquid.shape', l: 'Container shape', o: [['circle', 'Circle'], ['square', 'Square'], ['triangle', 'Triangle'], ['hexagon', 'Hexagon'], ['polygon', 'Polygon']] },
+      { s: 'liquid.sides', l: 'Polygon sides', min: 3, max: 12, step: 1, f: 'n', when: () => L.liquid.shape === 'polygon' }
+    ], () => L.env === 'liquid'],
+    ['Volume', [
+      { c: 'volume.shape', l: 'Space', o: [['sphere', 'Sphere'], ['cube', 'Cube'], ['cylinder', 'Cylinder'], ['free', 'Open space']] },
+      { c: 'volume.vis', l: 'Show as', o: [['particles', 'Luminous particles'], ['iso', 'Isosurfaces'], ['fog', 'Volumetric glow'], ['wire', 'Wireframe slices']] },
+      { s: 'volume.size', l: 'Size (radius or half-side)', min: 0.05, max: 5, step: 0.01, f: 'm', log: true },
+      { c: 'volume.sound', l: 'Medium', o: [[343, 'Air'], [1007, 'Helium'], [1480, 'Water'], [5960, 'Steel']] },
+      { s: 'volume.q', l: 'Resonance sharpness (Q)', min: 3, max: 200, step: 1, f: 'n', log: true },
+      { c: 'volume.srcAt', l: 'Sound source', o: [['off', 'Off-center'], ['center', 'Center']], note: 'A centered source can only excite symmetric modes.' },
+      { s: 'volume.iso', l: 'Isosurface level', min: 0.05, max: 0.9, step: 0.01, f: 'pct', when: () => L.volume.vis === 'iso' },
+      { s: 'volume.count', l: 'Particles', min: 2048, max: 65536, step: 1024, f: 'n', when: () => L.volume.vis === 'particles' },
+      { s: 'volume.scale', l: 'Frequency scale', min: 0.05, max: 4, step: 0.01, f: 'x' }
+    ], () => L.env === 'volume'],
+    ['Plate', [
+      { c: 'plate.material', l: 'Material', o: [['steel', 'Steel'], ['aluminum', 'Aluminum'], ['brass', 'Brass'], ['glass', 'Glass'], ['wood', 'Wood']] },
+      { c: 'plate.shape', l: 'Shape', o: [['square', 'Square'], ['circle', 'Circle'], ['triangle', 'Triangle'], ['hexagon', 'Hexagon'], ['polygon', 'Polygon']] },
+      { s: 'plate.sides', l: 'Polygon sides', min: 3, max: 12, step: 1, f: 'n', when: () => L.plate.shape === 'polygon' },
+      { s: 'plate.size', l: 'Plate size', min: 80, max: 600, step: 5, f: 'mm' },
+      { s: 'plate.thick', l: 'Thickness', min: 0.3, max: 6, step: 0.1, f: 'mm' },
+      { s: 'plate.q', l: 'Resonance sharpness (Q)', min: 5, max: 300, step: 1, f: 'n', log: true },
+      { s: 'plate.grains', l: 'Sand grains', min: 2048, max: 65536, step: 1024, f: 'n' },
+      { s: 'plate.scale', l: 'Frequency scale', min: 0.1, max: 8, step: 0.05, f: 'x' },
+      { btn: 'Scatter the sand again', act: () => sand?.scatter() }
+    ], () => L.env === 'plate'],
+    ['Sound source', [
+      { c: 'audio.source', l: 'Source', o: [['gen', 'Tone generator'], ['mic', 'Microphone'], ['file', 'Audio file']] },
+      { html: '<p class="note" id="cyMicNote"></p>' },
+      { s: 'audio.pitch', l: 'Tone', min: 30, max: 2000, step: 0.1, f: 'hz', log: true, when: () => L.audio.source === 'gen' },
+      { c: 'audio.gmode', l: 'Second tone', o: [['single', 'None'], ['mono', 'Both ears'], ['bin', 'Binaural'], ['iso', 'Isochronic']], when: () => L.audio.source === 'gen', note: 'The app\'s own tone engine. Binaural puts the second tone in the other ear.' },
+      { s: 'audio.beat', l: 'Second tone offset', min: 0, max: 600, step: 0.5, f: 'hz', when: () => L.audio.source === 'gen' && L.audio.gmode !== 'single' && L.audio.gmode !== 'iso' },
+      { c: 'audio.wave', l: 'Waveform', o: [['sine', 'Sine'], ['triangle', 'Triangle'], ['square', 'Square'], ['sawtooth', 'Saw']], when: () => L.audio.source === 'gen' },
+      { s: 'audio.vol', l: 'Volume', min: 0, max: 100, step: 1, f: 'n', when: () => L.audio.source === 'gen' },
+      { html: '<div class="cyfile"><label class="chip" for="cyFile">Choose audio file</label><input type="file" id="cyFile" accept="audio/*,.mp3,.wav,.ogg,.flac,.m4a" hidden><span id="cyFileName" class="note">MP3, WAV, OGG or FLAC, played from this device only.</span></div><div id="cyFileCtl" class="cyfilectl" hidden><button class="chip" type="button" id="cyPlay">Play</button><label class="toggle"><input type="checkbox" id="cyLoop" checked> Loop</label><input type="range" id="cySeek" min="0" max="1000" value="0" aria-label="Position"><span class="note" id="cyTime"></span><label class="lblv">Volume <input type="range" id="cyFVol" min="0" max="100" value="80"></label></div>', when: () => L.audio.source === 'file' },
+      { s: 'audio.sens', l: 'Input sensitivity', min: 0.1, max: 8, step: 0.1, f: 'x', when: () => L.audio.source !== 'gen' },
+      { s: 'audio.gateDb', l: 'Noise gate', min: -100, max: -20, step: 1, f: 'db', when: () => L.audio.source !== 'gen' },
+      { s: 'audio.lo', l: 'Listen from', min: 20, max: 1000, step: 1, f: 'hz', log: true },
+      { s: 'audio.hi', l: 'Listen up to', min: 200, max: 12000, step: 10, f: 'hz', log: true },
+      { s: 'audio.smooth', l: 'Smoothing', min: 0, max: 0.98, step: 0.01, f: 'pct' },
+      { t: 'audio.taps', l: 'Sudden sounds tap the dish', when: () => L.audio.source !== 'gen' }
+    ]],
+    ['Coupling', [
+      { c: 'couple.mode', l: 'How sound drives it', o: [['direct', 'Direct'], ['dominant', 'Strongest frequency'], ['polyphonic', 'Several frequencies'], ['map', 'Frequency mapping']] },
+      { html: '<p class="note" id="cyCoupleNote"></p>' },
+      { s: 'couple.strength', l: 'Coupling strength', min: 0, max: 3, step: 0.05, f: 'x' },
+      { s: 'couple.maxN', l: 'Frequencies used', min: 2, max: 8, step: 1, f: 'n', when: () => L.couple.mode === 'polyphonic' },
+      { s: 'couple.mapLo', l: 'Audio range from', min: 20, max: 2000, step: 1, f: 'hz', log: true, when: () => L.couple.mode === 'map' },
+      { s: 'couple.mapHi', l: 'Audio range to', min: 100, max: 12000, step: 10, f: 'hz', log: true, when: () => L.couple.mode === 'map' },
+      { s: 'couple.simLo', l: 'Simulation range from', min: 2, max: 500, step: 0.5, f: 'hz', log: true, when: () => L.couple.mode === 'map' },
+      { s: 'couple.simHi', l: 'Simulation range to', min: 5, max: 2000, step: 1, f: 'hz', log: true, when: () => L.couple.mode === 'map' }
+    ]],
+    ['View', [
+      { s: 'view.mag', l: 'Magnification', min: 0.5, max: 400, step: 0.1, f: 'x', log: true, note: 'Only the view changes; the physics stays the same.' },
+      { s: 'view.speed', l: 'Speed', min: 0.02, max: 1, step: 0.01, f: 'x', log: true },
+      { btn: 'Pause / resume', act: () => { live.paused = !live.paused; render(); } },
+      { btn: 'Reset view', act: () => { L.view.mag = 1; L.view.yaw = 0.7; L.view.pitch = 0.62; cam.tx = cam.ty = cam.tz = 0; render(); } },
+      { html: '<p class="note">Drag to turn, scroll or pinch to magnify, right-drag or two fingers to move around. In VR: grip to grab, both grips to scale, right stick to zoom where you look, A pause, B reset view, X speed, Y panel, triggers change look and preset. Click a thumbstick to stop any flicker.</p>' }
+    ]],
+    ['Material and light', [
+      { c: 'look.mat', l: 'Material', o: MAT_NAMES.map((n, i) => [i, n]), when: () => L.env === 'liquid' },
+      { c: 'look.mat', l: 'Look', o: [[9, 'Plate and sand'], [8, 'Scientific'], [3, 'Glowing sand']], when: () => L.env === 'plate' },
+      { c: 'look.qty', l: 'Scientific view shows', o: [[0, 'Wave height'], [1, 'Velocity (pressure)'], [2, 'Displacement amplitude']], when: () => L.look.mat === 8 && L.env !== 'volume' },
+      { t: 'look.contours', l: 'Contour lines', when: () => L.look.mat === 8 },
+      { color: 'look.tint', l: 'Color' }, { color: 'look.tint2', l: 'Second color', when: () => L.env === 'volume' },
+      { color: 'look.sand', l: 'Sand color', when: () => L.env === 'plate' },
+      { s: 'look.alpha', l: 'Opacity', min: 0.1, max: 1, step: 0.01, f: 'pct' },
+      { s: 'look.refl', l: 'Reflectivity', min: 0, max: 1.5, step: 0.01, f: 'pct' },
+      { s: 'look.emis', l: 'Emissivity', min: 0, max: 3, step: 0.05, f: 'x' },
+      { s: 'look.glow', l: 'Bloom', min: 0, max: 2, step: 0.05, f: 'x' },
+      { s: 'look.height', l: 'Wave height (visual)', min: 0.2, max: 4, step: 0.05, f: 'x', when: () => L.env !== 'volume' },
+      { s: 'look.lightAz', l: 'Light direction', min: -180, max: 180, step: 1, f: 'deg' },
+      { s: 'look.lightEl', l: 'Light height', min: 5, max: 90, step: 1, f: 'deg' },
+      { c: 'look.bg', l: 'Background', o: [['night', 'Night'], ['void', 'Void'], ['deep', 'Deep water'], ['dawn', 'Dawn'], ['lab', 'Laboratory']] }
+    ]],
+    ['Illumination and flicker', [
+      { c: 'illum.mode', l: 'Illumination', o: [['continuous', 'Continuous'], ['local', 'Lit crests'], ['strobe', 'Strobe (phase-locked)'], ['drift', 'Drifting phase'], ['pattern', 'Light patterns']] },
+      { html: '<p class="note" id="cyIllumNote"></p>' },
+      { s: 'illum.phase', l: 'Strobe phase', min: 0, max: 360, step: 1, f: 'deg', when: () => L.illum.mode === 'strobe' || L.illum.mode === 'drift' },
+      { s: 'illum.drift', l: 'Phase drift', min: -90, max: 90, step: 1, f: 'dps', when: () => L.illum.mode === 'drift', note: 'Positive: waves crawl forward. Negative: they seem to run backward.' },
+      { c: 'illum.pat', l: 'Pattern', o: [[1, 'Ripples'], [2, 'Layered rings'], [3, 'Spiral']], when: () => L.illum.mode === 'pattern' },
+      { s: 'illum.patAmt', l: 'Pattern strength', min: 0.05, max: 0.8, step: 0.01, f: 'pct', when: () => L.illum.mode === 'pattern' },
+      { t: 'flick.on', l: 'Flashing light (off by default)' },
+      { html: '<p class="note warnc" id="cyFlickWarn">Flashing light can trigger seizures in people with photosensitive epilepsy, including people who don\'t know they have it. Stop at once if you feel unwell. Press Esc, double-tap, or click a thumbstick in VR to stop it instantly. The strobe and drifting-phase modes above look stroboscopic without any flashing.</p>', when: () => L.flick.on },
+      { s: 'flick.hz', l: 'Flicker rate', min: 3, max: 16, step: 0.5, f: 'hz', when: () => L.flick.on },
+      { c: 'flick.hz', l: 'Gamma', o: [[40, '40 Hz'], [45, '45 Hz'], [60, '60 Hz']], when: () => L.flick.on },
+      { s: 'flick.duty', l: 'Duty cycle', min: 0.1, max: 0.9, step: 0.05, f: 'pct', when: () => L.flick.on },
+      { s: 'flick.intensity', l: 'Intensity', min: 0.05, max: 0.6, step: 0.01, f: 'pct', when: () => L.flick.on, note: 'How far the light dims between flashes. Capped at 60%.' },
+      { s: 'flick.phase', l: 'Flicker phase', min: 0, max: 359, step: 1, f: 'deg', when: () => L.flick.on },
+      { c: 'flick.target', l: 'Flashes', o: [['scene', 'Whole scene'], ['geometry', 'Lit crests only']], when: () => L.flick.on && L.illum.mode === 'local' }
+    ]],
+    ['Meditation', [
+      { c: 'med.sweep', l: 'Frequency movement', o: [['off', 'Hold'], ['glide', 'Slow sweep'], ['harmonic', 'Harmonic steps']], note: 'Moves the tone generator.' },
+      { s: 'med.lo', l: 'From', min: 30, max: 1000, step: 1, f: 'hz', log: true, when: () => L.med.sweep !== 'off' },
+      { s: 'med.hi', l: 'To', min: 40, max: 2000, step: 1, f: 'hz', log: true, when: () => L.med.sweep === 'glide' },
+      { s: 'med.period', l: 'Cycle length', min: 20, max: 600, step: 5, f: 's', when: () => L.med.sweep !== 'off' },
+      { s: 'med.trans', l: 'Transition time', min: 0.5, max: 30, step: 0.5, f: 's', when: () => L.med.sweep !== 'off' },
+      { t: 'med.breath', l: 'Breathe with it (your breath pattern from Basic settings shapes the drive and light)' },
+      { s: 'med.mins', l: 'Session length', min: 1, max: 90, step: 1, f: 'min' },
+      { btn: 'Begin meditation (hides the interface)', act: () => startMeditation(), cls: 'go' }
+    ]],
+    ['Presets', [
+      { html: '<div class="rsets" id="cyPresets"></div><div class="cysave"><input type="text" id="cyName" placeholder="Name this setup" maxlength="40"><button class="chip" id="cySave" type="button">Save</button></div><div id="cyMine" class="presets"></div>' }
+    ]],
+    ['Performance', [
+      { c: 'perf.res', l: 'Simulation resolution', o: [[128, '128'], [192, '192'], [256, '256'], [384, '384']] },
+      { c: 'perf.quality', l: 'Quality', o: [['auto', 'Adaptive'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low']] },
+      { t: 'perf.diag', l: 'Show diagnostics' },
+      { html: '<p class="note">Experimental full 3D fluid (droplets, splashing) isn\'t in this version. The height-field solver above is the core.</p>' }
+    ]]
+  ];
+  let built = false;
+  function build() {
+    if (built) return; built = true;
+    const root = $('#cyControls');
+    SPEC.forEach(([title, rows, when], si) => {
+      const d = document.createElement('details'); d.className = 'cysec'; d.dataset.si = si; if (si <= 1 || title === 'Sound source') d.open = true;
+      d.innerHTML = `<summary>${title}</summary>`;
+      const box = document.createElement('div'); box.className = 'controls'; d.append(box);
+      rows.forEach((r, ri) => {
+        const el = document.createElement('div'); el.className = 'row'; el.dataset.ri = ri;
+        const id = 'cy_' + si + '_' + ri;
+        if (r.s) el.innerHTML = `<label for="${id}">${r.l} <output id="${id}o"></output></label><input type="range" id="${id}" min="0" max="1000" step="1">${r.note ? `<p class="note">${r.note}</p>` : ''}`;
+        else if (r.c) el.innerHTML = `<span class="lbl">${r.l}</span><div class="presets" role="group">${r.o.map(([v, n]) => `<button class="chip" type="button" data-cyv="${v}">${n}</button>`).join('')}</div>${r.note ? `<p class="note">${r.note}</p>` : ''}`;
+        else if (r.t) el.innerHTML = `<label class="toggle"><input type="checkbox" id="${id}"> ${r.l}</label>`;
+        else if (r.color) el.innerHTML = `<label for="${id}">${r.l}</label><input type="color" id="${id}">`;
+        else if (r.btn) el.innerHTML = `<button class="${r.cls || 'chip'}" type="button" id="${id}">${r.btn}</button>`;
+        else el.innerHTML = r.html;
+        el._r = r; box.append(el);
+        const inp = el.querySelector('input[type=range]');
+        if (inp) inp.addEventListener('input', () => { set(r.s, fromSlider(r, +inp.value)); changed(r.s); });
+        el.querySelectorAll('[data-cyv]').forEach(b => b.addEventListener('click', () => {
+          let v = b.dataset.cyv; v = isNaN(+v) ? v : +v;
+          if (r.c === 'flick.hz' && !flickerOK()) return;
+          if (r.c === 'liquid.fluid') setFluid(v, true);
+          set(r.c, v); changed(r.c);
+        }));
+        const cb = el.querySelector('input[type=checkbox]');
+        if (cb) cb.addEventListener('change', () => { if (r.t === 'flick.on' && cb.checked && !flickerOK()) { cb.checked = false; return; } set(r.t, cb.checked); changed(r.t); });
+        const col = el.querySelector('input[type=color]'); if (col) col.addEventListener('input', () => { set(r.color, col.value); changed(r.color); });
+        if (r.btn) el.querySelector('button').addEventListener('click', r.act);
+      });
+      root.append(d);
+    });
+    $('#cyFile')?.addEventListener('change', e => {
+      const f = e.target.files[0]; if (!f) return;
+      const el = CymAudio.loadFile(f); $('#cyFileName').textContent = f.name; el.volume = $('#cyFVol').value / 100;
+      applySource().then(() => el.play().catch(() => {})); renderFile();
+    });
+    $('#cySave').addEventListener('click', () => {
+      const name = $('#cyName').value.trim() || 'My setup ' + new Date().toLocaleDateString();
+      const mine = store.get('gf-cym-mine') || []; const c = clone(L); delete c.perf; c.flick.on = false;
+      mine.push({ name, cfg: c }); store.set('gf-cym-mine', mine); $('#cyName').value = ''; renderMine(); toast('Saved: ' + name);
+    });
+    $('#cyEnterVR').addEventListener('click', enterVR);
+    $('#cyStart').addEventListener('click', async () => { await CymAudio.resume(); await applySource(); $('#cyStart').hidden = true; });
+    // orbit / zoom / pan on the canvas
+    const cv = $('#cyCanvas'), pts = new Map();
+    cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY, b: e.button, sh: e.shiftKey });
+      const now = performance.now(); if (live.medOn && now - (cam.lastTap || 0) < 350) endMeditation(false); cam.lastTap = now; });
+    cv.addEventListener('pointermove', e => {
+      const p = pts.get(e.pointerId); if (!p) return;
+      const dx = e.clientX - p.x, dy = e.clientY - p.y;
+      if (pts.size === 2) {
+        const [a, b] = [...pts.values()], before = Math.hypot(a.x - b.x, a.y - b.y); p.x = e.clientX; p.y = e.clientY;
+        const after = Math.hypot(a.x - b.x, a.y - b.y); if (before > 0) zoomFlat(after / before);
+        pan(dx / 2, dy / 2); return;
+      }
+      p.x = e.clientX; p.y = e.clientY;
+      if (p.b === 2 || p.sh) pan(dx, dy);
+      else { L.view.yaw -= dx * 0.008; L.view.pitch = Math.max(-1.45, Math.min(1.5, L.view.pitch + dy * 0.008)); }
+    });
+    const up = e => pts.delete(e.pointerId); cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+    cv.addEventListener('contextmenu', e => e.preventDefault());
+    cv.addEventListener('wheel', e => { e.preventDefault(); zoomFlat(Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+    document.addEventListener('keydown', e => {
+      if (!running) return;
+      if (e.key === 'Escape') { if (L.flick.on) { L.flick.on = false; changed('flick.on'); toast('Flicker off'); } if (live.medOn) endMeditation(false); }
+      if (e.key === ' ' && e.target === document.body) { e.preventDefault(); live.paused = !live.paused; }
+    });
+    document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && live.medOn) endMeditation(false); });
+  }
+  function zoomFlat(k) { L.view.mag = Math.max(0.5, Math.min(400, L.view.mag * k)); renderVals(); }
+  function pan(dx, dy) {
+    const s = 3.1 / L.view.mag / 600, c = Math.cos(L.view.yaw), sn = Math.sin(L.view.yaw);
+    cam.tx = Math.max(-1.2, Math.min(1.2, cam.tx - (dx * c - dy * sn * Math.sin(L.view.pitch)) * s));
+    cam.tz = Math.max(-1.2, Math.min(1.2, cam.tz + (dx * sn + dy * c * Math.sin(L.view.pitch)) * s));
+  }
+  // flicker in the lab asks the same question as the rest of the app, once
+  function flickerOK() {
+    if (store.get('gf-cym-flick-ok')) return true;
+    if (!confirm('Flashing light can trigger seizures in people with photosensitive epilepsy, including people who don\'t know they have it.\n\nUse it only if you have no history of seizures or epilepsy, and stop at once if you feel unwell.\n\nTurn on flashing light?')) return false;
+    store.set('gf-cym-flick-ok', Date.now()); return true;
+  }
+  const toSlider = (r, v) => r.log ? Math.round(Math.log(v / r.min) / Math.log(r.max / r.min) * 1000) : Math.round((v - r.min) / (r.max - r.min) * 1000);
+  const fromSlider = (r, x) => { let v = r.log ? r.min * Math.pow(r.max / r.min, x / 1000) : r.min + (r.max - r.min) * x / 1000; return Math.round(v / r.step) * r.step; };
+  function renderVals() {
+    $$('#cyControls .row').forEach(el => {
+      const r = el._r; if (!r || !r.s) return;
+      const inp = el.querySelector('input'), v = get(r.s);
+      if (document.activeElement !== inp) inp.value = toSlider(r, v);
+      el.querySelector('output').textContent = (FMT[r.f] || String)(+(+v).toFixed(4));
+    });
+  }
+  function render() {
+    if (!built) return;
+    $$('#cyControls .cysec').forEach(d => { const sec = SPEC[+d.dataset.si]; d.hidden = !!(sec[2] && !sec[2]()); });
+    $$('#cyControls .row').forEach(el => {
+      const r = el._r; if (!r) return;
+      el.hidden = !!(r.when && !r.when());
+      if (r.c) el.querySelectorAll('[data-cyv]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.cyv) === String(get(r.c))));
+      if (r.t) el.querySelector('input').checked = !!get(r.t);
+      if (r.color) el.querySelector('input').value = get(r.color);
+    });
+    renderVals();
+    const cn = $('#cyCoupleNote'); if (cn) cn.textContent = {
+      direct: 'Physically modeled: the medium is shaken by the whole sound (its strongest 8 partials), every frequency scaled by the same factor so the waveform\'s shape is kept.',
+      dominant: 'Physically modeled: the strongest frequency alone shakes the medium (scaled).', polyphonic: 'Physically modeled: several detected frequencies shake the medium at once and interfere.',
+      map: 'Artistic mapping: the audio range is squeezed onto the simulation range on a log scale. Musical ratios survive only when both ranges span the same number of octaves.' }[L.couple.mode];
+    const iN = $('#cyIllumNote'); if (iN) iN.textContent = {
+      continuous: 'Steady light.', local: 'The highest crests light up from within.',
+      strobe: 'The screen can\'t truly strobe at the wave\'s frequency, so the lab samples the simulation at one phase of every drive cycle instead. Moving waves appear to stand still. No flashing.',
+      drift: 'Sampling phase moves slowly, so the frozen waves crawl forward or backward. No flashing.',
+      pattern: 'The app\'s light patterns play on the space around the experiment.' }[L.illum.mode];
+    $('#cyPause') && ($('#cyPause').textContent = live.paused ? 'Resume' : 'Pause');
+    renderFile();
+  }
+  function renderFile() { const c = $('#cyFileCtl'); if (c) c.hidden = !(CymAudio.file && L.audio.source === 'file'); }
+  function buildPresetCards() {
+    const box = $('#cyPresets'); if (!box || box.childElementCount) { renderMine(); return; }
+    PRESETS.forEach(p => { const b = document.createElement('button'); b.type = 'button'; b.className = 'rset'; b.innerHTML = `<strong>${p.name}</strong><span>${p.note}</span>`;
+      b.addEventListener('click', () => { applyPreset(p); toast(p.name); }); box.append(b); });
+    renderMine();
+  }
+  function renderMine() {
+    const box = $('#cyMine'); if (!box) return; box.innerHTML = '';
+    (store.get('gf-cym-mine') || []).forEach((m, i) => {
+      const w = document.createElement('span'); w.className = 'cymine';
+      w.innerHTML = `<button class="chip" type="button">${m.name.replace(/</g, '&lt;')}</button><button class="chip" type="button" aria-label="Delete ${m.name.replace(/"/g, '')}">×</button>`;
+      w.children[0].addEventListener('click', () => applyPreset({ name: m.name, cfg: m.cfg }));
+      w.children[1].addEventListener('click', () => { const mine = store.get('gf-cym-mine') || []; mine.splice(i, 1); store.set('gf-cym-mine', mine); renderMine(); });
+      box.append(w);
+    });
+  }
+  // file transport controls (play/pause, loop, seek, volume)
+  function fileCtl() {
+    const el = () => CymAudio.file;
+    $('#cyPlay').addEventListener('click', () => { const f = el(); if (!f) return; f.paused ? f.play() : f.pause(); });
+    $('#cyLoop').addEventListener('change', e => { const f = el(); if (f) f.loop = e.target.checked; });
+    $('#cySeek').addEventListener('input', e => { const f = el(); if (f && f.duration) f.currentTime = f.duration * e.target.value / 1000; });
+    $('#cyFVol').addEventListener('input', e => { const f = el(); if (f) f.volume = e.target.value / 100; });
+    setInterval(() => { const f = el(); if (!f || !running) return; $('#cyPlay').textContent = f.paused ? 'Play' : 'Pause';
+      if (f.duration && document.activeElement !== $('#cySeek')) $('#cySeek').value = f.currentTime / f.duration * 1000;
+      $('#cyTime').textContent = f.duration ? `${fmtT(f.currentTime)} / ${fmtT(f.duration)}` : ''; }, 250);
+  }
+  const fmtT = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+
+  function setup() {
+    build(); fileCtl();
+    const scr = $('.screen[data-screen="lab"]');
+    new MutationObserver(() => { if (scr.hidden && running) close(); else if (!scr.hidden && !running) open(); }).observe(scr, { attributes: true, attributeFilter: ['hidden'] });
+    $('#cyPause')?.addEventListener('click', () => { live.paused = !live.paused; render(); });
+    $('#cyMeditate')?.addEventListener('click', startMeditation);
+  }
+  return { setup, L, PRESETS, applyPreset, live, open, close, get gl() { return gl; }, enterVR, startMeditation, endMeditation, _test: { vr, xrFrame, mockXR(sess, ref) { xr = sess; xrRef = ref; xrMode = true; cancelAnimationFrame(raf); vr.placed = false; vr.hudCv = document.createElement('canvas'); vr.hudCv.width = 512; vr.hudCv.height = 256; vr.hudTex = CymGL.tex(gl, 512, 256, 'rgba8', null, gl.LINEAR); }, simFrame, frameDesc, get R() { return R; }, get grid() { return grid; }, ensureSim, measure, QUAL, setQ: v => qi = v } };
+})();

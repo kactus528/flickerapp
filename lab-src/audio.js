@@ -1,0 +1,220 @@
+// ================= Cymatic Laboratory: audio input and analysis =================
+// Three interchangeable sources feed one analysis chain:
+//   microphone (never monitored, never recorded or sent anywhere), a local audio file, and the app's own tone
+//   generator (carrier pitch, volume and binaural/monaural/isochronic beats from the Sound settings).
+// The chain: source -> high-pass (lo) -> low-pass (hi) -> sensitivity gain -> analyser. Only the file and the
+// generator are heard; the microphone goes to the analyser alone, so it can't feed back.
+const CymAudio = (() => {
+  const FFT = 8192;
+  let ctx = null, inBus = null, hp = null, lp = null, sens = null, an = null, out = null;
+  let td = null, mag = null, prevMag = null;
+  let micStream = null, micNode = null, fileEl = null, fileNode = null, gen = null;
+  let source = 'gen';
+  const P = { sens: 1, gateDb: -72, lo: 40, hi: 5000, smooth: 0.6, genWave: 'sine', pitch: 200, beat: 0, gmode: 'single', vol: 35, isoHz: 10 };
+  // Smoothed analysis results, read by the coupling stage every frame.
+  const A = { rms: 0, db: -120, peaks: [], dom: 0, domAmp: 0, f0: 0, harmonics: [], flux: 0, transient: false,
+    transientAt: -1e9, active: false, rate: 48000, td: null };
+  let fluxAvg = 0, lastT = 0;
+
+  function ensure() {
+    if (ctx) return ctx;
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null;
+    ctx = new AC(); A.rate = ctx.sampleRate;
+    inBus = ctx.createGain();
+    hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.Q.value = 0.7;
+    lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 0.7;
+    sens = ctx.createGain();
+    an = ctx.createAnalyser(); an.fftSize = FFT; an.smoothingTimeConstant = 0; an.minDecibels = -130; an.maxDecibels = 0;
+    inBus.connect(hp); hp.connect(lp); lp.connect(sens); sens.connect(an);
+    out = ctx.createGain(); out.gain.value = 1; out.connect(ctx.destination);   // what you hear (file, generator)
+    td = new Float32Array(FFT); mag = new Float32Array(FFT / 2); prevMag = new Float32Array(FFT / 2); A.td = td;
+    applyFilters();
+    return ctx;
+  }
+  function applyFilters() {
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    hp.frequency.setTargetAtTime(Math.max(10, P.lo), t, 0.05);
+    lp.frequency.setTargetAtTime(Math.min(ctx.sampleRate / 2 - 100, P.hi), t, 0.05);
+    sens.gain.setTargetAtTime(P.sens, t, 0.05);
+  }
+
+  // ---- generator: the app's tone modes (single, both-ears / monaural, binaural, isochronic) ----
+  // The lab starts from your Sound settings (pitch, volume, beat type) and then keeps its own copy, so changing a
+  // lab tone never changes your flicker sessions.
+  function genFreqs() {
+    const c = P.pitch, b = P.beat;
+    return (P.gmode === 'mono' || P.gmode === 'bin') && b > 0 ? [c, c + b] : [c];
+  }
+  function startGen() {
+    stopGen(); if (!ensure()) return;
+    const t = ctx.currentTime, vol = P.vol / 100 * 0.25;
+    const g = ctx.createGain(); g.gain.value = 0; g.gain.setTargetAtTime(vol, t, 0.1);
+    const fs = genFreqs(), oscs = fs.map(f => { const o = ctx.createOscillator(); o.type = P.genWave; o.frequency.value = f; return o; });
+    let iso = null;
+    if (P.gmode === 'bin' && oscs.length === 2) {   // left ear: tone; right ear: tone + offset
+      const merger = ctx.createChannelMerger(2), gl = ctx.createGain(), gr = ctx.createGain(); oscs[0].connect(gl); oscs[1].connect(gr);
+      gl.connect(merger, 0, 0); gr.connect(merger, 0, 1); merger.connect(g);
+    } else {
+      const sum = ctx.createGain(); sum.gain.value = 1 / oscs.length; oscs.forEach(o => o.connect(sum));
+      if (P.gmode === 'iso') {   // isochronic: the tone pulses at the app's beat rate
+        iso = ctx.createGain(); iso.gain.value = 0.5;
+        const lfo = ctx.createOscillator(); lfo.frequency.value = Math.min(40, P.isoHz || 10);
+        const lg = ctx.createGain(); lg.gain.value = 0.5; lfo.connect(lg); lg.connect(iso.gain); lfo.start(); iso._lfo = lfo;
+        sum.connect(iso); iso.connect(g);
+      } else sum.connect(g);
+    }
+    g.connect(out); g.connect(inBus);
+    oscs.forEach(o => o.start());
+    gen = { g, oscs, iso, freqs: fs, mode: P.gmode };
+  }
+  function retuneGen() {   // follow live changes without restarting the oscillators
+    if (!gen) return;
+    const fs = genFreqs();
+    if (fs.length !== gen.oscs.length || gen.mode !== P.gmode) return startGen();
+    gen.oscs.forEach((o, i) => { o.type = P.genWave; o.frequency.setTargetAtTime(fs[i], ctx.currentTime, 0.03); });
+    gen.g.gain.setTargetAtTime(P.vol / 100 * 0.25, ctx.currentTime, 0.05);
+    gen.freqs = fs;
+  }
+  function stopGen() {
+    if (!gen) return;
+    const g = gen; gen = null;
+    try { g.g.gain.setTargetAtTime(0, ctx.currentTime, 0.05); } catch {}
+    setTimeout(() => { try { g.oscs.forEach(o => o.stop()); g.iso?._lfo.stop(); g.g.disconnect(); } catch {} }, 300);
+  }
+
+  // ---- microphone ----
+  async function startMic() {
+    if (!ensure()) throw new Error('No audio support');
+    if (!micStream) micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    micNode = ctx.createMediaStreamSource(micStream);
+    micNode.connect(inBus);   // analysis only: never connected to the speakers
+  }
+  function stopMic() {
+    try { micNode?.disconnect(); } catch {} micNode = null;
+    micStream?.getTracks().forEach(t => t.stop()); micStream = null;
+  }
+
+  // ---- audio file ----
+  function loadFile(file) {
+    ensure();
+    if (!fileEl) {
+      fileEl = new Audio(); fileEl.crossOrigin = 'anonymous'; fileEl.loop = true; fileEl.preload = 'auto';
+      fileNode = ctx.createMediaElementSource(fileEl);
+      fileNode.connect(out);   // heard at its own pitch: simulation scaling never changes playback
+    }
+    if (fileEl._url) URL.revokeObjectURL(fileEl._url);
+    fileEl._url = URL.createObjectURL(file); fileEl.src = fileEl._url; fileEl._name = file.name;
+    return fileEl;
+  }
+  function fileConnect(on) { if (!fileNode) return; try { fileNode.disconnect(inBus); } catch {} if (on) fileNode.connect(inBus); }
+
+  async function setSource(s) {
+    ensure(); await ctx.resume();
+    source = s;
+    if (s !== 'mic') stopMic();
+    if (s !== 'gen') stopGen();
+    fileConnect(s === 'file');
+    if (s !== 'file' && fileEl && !fileEl.paused) fileEl.pause();
+    if (s === 'gen') startGen();
+    if (s === 'mic') await startMic();
+  }
+  function stopAll() { stopGen(); stopMic(); if (fileEl) fileEl.pause(); try { ctx?.suspend(); } catch {} }
+
+  // ---- analysis (once per frame) ----
+  const binHz = () => A.rate / FFT;
+  function analyze(now) {
+    if (!an) return A;
+    const dt = Math.min(0.1, Math.max(0.001, (now - (lastT || now)) / 1000)); lastT = now;
+    an.getFloatTimeDomainData(td);
+    let s = 0; for (let i = 0; i < FFT; i += 2) s += td[i] * td[i];
+    const rms = Math.sqrt(s / (FFT / 2)), db = 20 * Math.log10(rms + 1e-9);
+    const k = 1 - Math.pow(1 - Math.min(0.95, Math.max(0, 1 - P.smooth)), dt * 60);   // smoothing per frame, frame-rate independent
+    A.rms += (rms - A.rms) * k; A.db = 20 * Math.log10(A.rms + 1e-9);
+    A.active = db > P.gateDb;
+    an.getFloatFrequencyData(mag);   // dB
+    // Spectral flux (positive changes, linear magnitude) for transients.
+    let flux = 0;
+    const lo = Math.max(2, Math.floor(P.lo / binHz())), hi = Math.min(FFT / 2 - 2, Math.ceil(P.hi / binHz()));
+    for (let i = lo; i < hi; i++) { const m = Math.pow(10, mag[i] / 20), d = m - prevMag[i]; if (d > 0) flux += d; prevMag[i] = m; }
+    fluxAvg += (flux - fluxAvg) * Math.min(1, dt * 3);
+    A.flux = flux;
+    if (A.active && flux > fluxAvg * 2.2 + 0.02 && now - A.transientAt > 120) { A.transient = true; A.transientAt = now; } else A.transient = false;
+    // Peaks: local maxima above the gate, refined by parabolic interpolation, strongest first, at least 3 bins apart.
+    const floor = P.gateDb - 10, cand = [];
+    for (let i = lo + 1; i < hi - 1; i++) {
+      const m = mag[i];
+      if (m > floor && m > mag[i - 1] && m >= mag[i + 1] && m > mag[i - 2] && m >= mag[i + 2]) {
+        const a = mag[i - 1], c = mag[i + 1], p = 0.5 * (a - c) / (a - 2 * m + c || 1e-9);
+        cand.push({ f: (i + p) * binHz(), db: m - 0.25 * (a - c) * p });
+      }
+    }
+    cand.sort((x, y) => y.db - x.db);
+    const peaks = [];
+    for (const c of cand) { if (peaks.length >= 12) break; if (peaks.every(q => Math.abs(q.f - c.f) > 3 * binHz())) peaks.push(c); }
+    const top = peaks.length ? peaks[0].db : -200;
+    const live = A.active ? peaks.filter(q => q.db > top - 30) : [];
+    live.forEach(q => q.a = Math.pow(10, (q.db - top) / 20));   // relative amplitude 0..1
+    A.peaks = live;
+    // Dominant frequency (smoothed in log-frequency so small jitter doesn't wobble the pattern).
+    if (live.length) {
+      const f = live[0].f;
+      A.dom = !A.dom || Math.abs(Math.log2(f / A.dom)) > 0.5 ? f : A.dom * Math.pow(f / A.dom, k);
+      A.domAmp += (1 - A.domAmp) * k;
+    } else A.domAmp += (0 - A.domAmp) * k;
+    // Fundamental: the candidate (a peak or a peak divided by 2-4) whose harmonic series explains the most energy.
+    let best = 0, bestScore = 0;
+    const cands = []; live.slice(0, 6).forEach(q => { for (let d = 1; d <= 4; d++) if (q.f / d >= Math.max(30, P.lo)) cands.push(q.f / d); });
+    for (const f0 of cands) {
+      let sc = 0;
+      for (const q of live) { const h = q.f / f0, n = Math.round(h); if (n >= 1 && n <= 16 && Math.abs(h - n) < 0.03 * n) sc += q.a / Math.sqrt(n); }
+      sc *= 1 + 0.02 * Math.log2(f0);   // slight preference against octave-too-low answers
+      if (sc > bestScore * 1.02) { bestScore = sc; best = f0; }
+    }
+    A.f0 = best ? (!A.f0 || Math.abs(Math.log2(best / A.f0)) > 0.3 ? best : A.f0 * Math.pow(best / A.f0, k)) : A.f0 * 0.98;
+    A.harmonics = best ? live.filter(q => { const h = q.f / best, n = Math.round(h); return n >= 1 && Math.abs(h - n) < 0.03 * n; })
+      .map(q => ({ n: Math.round(q.f / best), f: q.f, a: q.a })).sort((x, y) => x.n - y.n) : [];
+    return A;
+  }
+  // Band level in dB between two frequencies (frequency-band isolation for the readout and band coupling).
+  function band(f1, f2) {
+    if (!an) return -120;
+    let s = 0, n = 0; for (let i = Math.max(1, Math.floor(f1 / binHz())); i <= Math.min(FFT / 2 - 1, Math.ceil(f2 / binHz())); i++) { s += Math.pow(10, mag[i] / 10); n++; }
+    return n ? 10 * Math.log10(s / n + 1e-20) : -120;
+  }
+  return {
+    P, A, analyze, band, setSource, stopAll, loadFile, applyFilters, retuneGen, genFreqs,
+    get ctx() { return ctx; }, get source() { return source; }, get file() { return fileEl; }, get gen() { return gen; },
+    resume() { ensure(); return ctx?.resume(); }
+  };
+})();
+
+// ================= Coupling: analysis -> simulation drive =================
+// Every simulation is driven by a list of components { f (dish Hz), a (0..1), phys } built here from the source.
+// Physically modeled: the medium is shaken at the source's own frequencies times one scale factor, so the ratios
+// between partials are exact (direct, dominant, polyphonic). Artistic: frequency mapping squeezes a chosen audio
+// range into a chosen dish range on a log scale (ratios become powers of themselves unless the ranges match).
+const CymCouple = {
+  P: { mode: 'dominant', strength: 1, scale: 0.25, maxN: 6, mapLo: 80, mapHi: 1000, simLo: 12, simHi: 90 },
+  components(A, src) {
+    const P = this.P, out = [];
+    // The generator's frequencies are known exactly: use them instead of the FFT estimates.
+    let parts = src === 'gen' && CymAudio.gen ? CymAudio.gen.freqs.map((f, i) => ({ f, a: i ? 0.8 : 1 })) : A.peaks.map(q => ({ f: q.f, a: q.a }));
+    if (src !== 'gen' && !A.active) parts = [];
+    const lvl = src === 'gen' ? 1 : Math.min(1, Math.max(0, (A.db - CymAudio.P.gateDb) / 40));
+    const map = f => {
+      if (P.mode !== 'map') return f * P.scale;
+      const p = Math.log(P.simHi / P.simLo) / Math.log(P.mapHi / P.mapLo);
+      return P.simLo * Math.pow(Math.max(P.mapLo * 0.5, f) / P.mapLo, p);
+    };
+    if (P.mode === 'dominant') {
+      const f = src === 'gen' ? parts[0]?.f : A.dom;
+      if (f && (src === 'gen' || A.domAmp > 0.05)) out.push({ f: map(f), a: (src === 'gen' ? 1 : A.domAmp) * lvl, phys: true });
+    } else {
+      const n = P.mode === 'direct' ? 8 : P.maxN;
+      parts.slice(0, n).forEach(q => out.push({ f: map(q.f), a: q.a * lvl, phys: P.mode !== 'map' }));
+    }
+    out.forEach(c => c.a *= P.strength);
+    return out;
+  }
+};

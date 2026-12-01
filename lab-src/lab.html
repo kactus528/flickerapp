@@ -1,0 +1,23 @@
+  <section class="screen" data-screen="lab" hidden aria-labelledby="h-lab">
+    <div class="screen-head">
+      <p class="eyebrow">Lab</p>
+      <h2 id="h-lab">Cymatic Laboratory</h2>
+      <p class="note">Sound shakes a dish of liquid, a plate of sand or a volume of air, and the geometry that appears comes out of the physics as it runs. Nothing flashes unless you turn flashing on.</p>
+    </div>
+    <div class="cystage" id="cyStage">
+      <canvas id="cyCanvas" aria-label="Live cymatics simulation"></canvas>
+      <div class="cydiag" id="cyDiag" hidden></div>
+      <div class="cybar">
+        <button class="chip" type="button" id="cyPause">Pause</button>
+        <button class="chip" type="button" id="cyMeditate">Meditate</button>
+        <button class="chip" type="button" id="cyEnterVR">Enter VR</button>
+        <button class="chip" type="button" id="cyStart" hidden>Start sound</button>
+      </div>
+    </div>
+    <p class="cyread" id="cyRead" aria-live="off"></p>
+    <p class="note warnc" id="cyErr" hidden></p>
+    <div id="cyControls"></div>
+    <div class="foot">
+      <button class="go secondary" data-go="home" type="button">Back</button>
+    </div>
+  </section>

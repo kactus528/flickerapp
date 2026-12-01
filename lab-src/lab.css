@@ -1,0 +1,24 @@
+/* Cymatic Laboratory */
+.cystage { position: sticky; top: 0; z-index: 5; aspect-ratio: 4 / 3; background: #000; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); }
+.cystage canvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+.cystage.full { position: fixed; inset: 0; aspect-ratio: auto; border-radius: 0; z-index: 200; border: 0; }
+.cystage.full .cybar, .cystage.full .cydiag { display: none; }
+.cybar { position: absolute; left: 8px; bottom: 8px; right: 8px; display: flex; gap: 6px; flex-wrap: wrap; pointer-events: none; }
+.cybar .chip { pointer-events: auto; background: rgba(21,19,28,0.82); padding: 6px 12px; font-size: 0.85rem; }
+.cydiag { position: absolute; left: 8px; top: 8px; right: 8px; font-family: var(--mono); font-size: 11px; color: #cfe8ff; background: rgba(0,0,0,0.55); padding: 4px 8px; border-radius: 6px; pointer-events: none; }
+.cyread { font-family: var(--mono); font-size: 0.78rem; color: var(--muted); margin: -8px 0 0; min-height: 2.6em; overflow-wrap: anywhere; }
+.cyread b { color: var(--fg); font-weight: 500; }
+.warnc { color: var(--warn); }
+.cysec { border: 1px solid var(--line); border-radius: 12px; padding: 2px 14px 14px; background: var(--panel); margin-bottom: 10px; }
+.cysec > summary { font-family: var(--display); font-weight: 700; padding: 10px 0; cursor: pointer; }
+.cysec .controls { padding-top: 4px; }
+.cysave { display: flex; gap: 8px; margin-top: 12px; }
+.cysave input { flex: 1; min-width: 0; font: inherit; background: var(--panel2); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.cymine { display: inline-flex; gap: 2px; }
+.cyfile, .cyfilectl { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.cyfilectl input[type=range] { flex: 1; min-width: 120px; }
+.cyfilectl .lblv { display: flex; gap: 8px; align-items: center; font-size: 0.85rem; color: var(--muted); }
+#cyControls input[type=color] { width: 56px; height: 34px; border: 1px solid var(--line); background: var(--panel2); border-radius: 8px; padding: 2px; }
+#cyControls .go { width: 100%; }
+.seg.tabs { grid-template-columns: repeat(5, 1fr); }
+.seg.tabs button { padding: 10px 2px; font-size: clamp(0.82rem, 3.4vw, 1rem); }

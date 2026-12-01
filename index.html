@@ -238,6 +238,33 @@ textarea:focus-visible, input[type=text]:focus-visible { outline: 2px solid var(
 @media (max-width: 520px) { #boot { font-size: 9.5px; line-height: 1.85; } #boot .bl { flex-wrap: wrap; } #boot .bl .v { max-width: none; white-space: normal; flex: 1 0 auto; text-align: right; } }
 @media (prefers-reduced-motion: reduce) { #boot .press, #boot .cursor::after { animation: none; } }
 </style>
+<!--CYM:css--><style>
+/* Cymatic Laboratory */
+.cystage { position: sticky; top: 0; z-index: 5; aspect-ratio: 4 / 3; background: #000; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); }
+.cystage canvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+.cystage.full { position: fixed; inset: 0; aspect-ratio: auto; border-radius: 0; z-index: 200; border: 0; }
+.cystage.full .cybar, .cystage.full .cydiag { display: none; }
+.cybar { position: absolute; left: 8px; bottom: 8px; right: 8px; display: flex; gap: 6px; flex-wrap: wrap; pointer-events: none; }
+.cybar .chip { pointer-events: auto; background: rgba(21,19,28,0.82); padding: 6px 12px; font-size: 0.85rem; }
+.cydiag { position: absolute; left: 8px; top: 8px; right: 8px; font-family: var(--mono); font-size: 11px; color: #cfe8ff; background: rgba(0,0,0,0.55); padding: 4px 8px; border-radius: 6px; pointer-events: none; }
+.cyread { font-family: var(--mono); font-size: 0.78rem; color: var(--muted); margin: -8px 0 0; min-height: 2.6em; overflow-wrap: anywhere; }
+.cyread b { color: var(--fg); font-weight: 500; }
+.warnc { color: var(--warn); }
+.cysec { border: 1px solid var(--line); border-radius: 12px; padding: 2px 14px 14px; background: var(--panel); margin-bottom: 10px; }
+.cysec > summary { font-family: var(--display); font-weight: 700; padding: 10px 0; cursor: pointer; }
+.cysec .controls { padding-top: 4px; }
+.cysave { display: flex; gap: 8px; margin-top: 12px; }
+.cysave input { flex: 1; min-width: 0; font: inherit; background: var(--panel2); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.cymine { display: inline-flex; gap: 2px; }
+.cyfile, .cyfilectl { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.cyfilectl input[type=range] { flex: 1; min-width: 120px; }
+.cyfilectl .lblv { display: flex; gap: 8px; align-items: center; font-size: 0.85rem; color: var(--muted); }
+#cyControls input[type=color] { width: 56px; height: 34px; border: 1px solid var(--line); background: var(--panel2); border-radius: 8px; padding: 2px; }
+#cyControls .go { width: 100%; }
+.seg.tabs { grid-template-columns: repeat(5, 1fr); }
+.seg.tabs button { padding: 10px 2px; font-size: clamp(0.82rem, 3.4vw, 1rem); }
+</style><!--/CYM:css-->
+
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Syne:wght@700;800&family=IBM+Plex+Sans:wght@400;500&family=IBM+Plex+Mono&display=swap">
 
 <div id="boot" role="dialog" aria-modal="true" aria-label="System check">
@@ -292,7 +319,16 @@ textarea:focus-visible, input[type=text]:focus-visible { outline: 2px solid var(
       <button type="button" role="tab" data-hometab="breath">Breath</button>
       <button type="button" role="tab" data-hometab="field">Field</button>
       <button type="button" role="tab" data-hometab="train">Train</button>
+<!--CYM:tab-->
+      <button type="button" role="tab" data-hometab="lab">Lab</button>
+<!--/CYM:tab-->
     </div>
+<!--CYM:home-->
+    <div id="homeLab" class="controls" style="padding-top:0" hidden>
+      <p class="note">The Cymatic Laboratory: watch sound shape liquid, sand and air in real time, from the whole dish down to ripples the size of hills. Works on screen and in VR. No flashing unless you ask for it.</p>
+      <button class="go" type="button" data-go="lab">Open the laboratory</button>
+    </div>
+<!--/CYM:home-->
     <div id="homeTrain" class="controls" style="padding-top:0" hidden>
       <p class="note">Focused meditation exercises. No flashing: steady targets for training attention.</p>
       <div class="rsets" id="trainCards"></div>
@@ -1069,6 +1105,31 @@ textarea:focus-visible, input[type=text]:focus-visible { outline: 2px solid var(
       <button class="go" id="trVR" type="button">Start in VR</button>
     </div>
   </section>
+<!--CYM:screen-->
+  <section class="screen" data-screen="lab" hidden aria-labelledby="h-lab">
+    <div class="screen-head">
+      <p class="eyebrow">Lab</p>
+      <h2 id="h-lab">Cymatic Laboratory</h2>
+      <p class="note">Sound shakes a dish of liquid, a plate of sand or a volume of air, and the geometry that appears comes out of the physics as it runs. Nothing flashes unless you turn flashing on.</p>
+    </div>
+    <div class="cystage" id="cyStage">
+      <canvas id="cyCanvas" aria-label="Live cymatics simulation"></canvas>
+      <div class="cydiag" id="cyDiag" hidden></div>
+      <div class="cybar">
+        <button class="chip" type="button" id="cyPause">Pause</button>
+        <button class="chip" type="button" id="cyMeditate">Meditate</button>
+        <button class="chip" type="button" id="cyEnterVR">Enter VR</button>
+        <button class="chip" type="button" id="cyStart" hidden>Start sound</button>
+      </div>
+    </div>
+    <p class="cyread" id="cyRead" aria-live="off"></p>
+    <p class="note warnc" id="cyErr" hidden></p>
+    <div id="cyControls"></div>
+    <div class="foot">
+      <button class="go secondary" data-go="home" type="button">Back</button>
+    </div>
+  </section>
+<!--/CYM:screen-->
   <section class="screen" data-screen="journal" hidden aria-labelledby="h-journal">
     <div class="screen-head">
       <h2 id="h-journal">Session journal</h2>
@@ -3405,7 +3466,7 @@ $('#trVR').addEventListener('click', () => startVR(trainCfg()));
 // Home: Flicker, Breath, Field and Train tabs
 function setHomeTab(tab) {
   $$('[data-hometab]').forEach(b => b.setAttribute('aria-pressed', b.dataset.hometab === tab));
-  $('#homeFlicker').hidden = tab !== 'flicker'; $('#homeBreath').hidden = tab !== 'breath'; $('#homeField').hidden = tab !== 'field'; $('#homeTrain').hidden = tab !== 'train';
+  $('#homeFlicker').hidden = tab !== 'flicker'; $('#homeBreath').hidden = tab !== 'breath'; $('#homeField').hidden = tab !== 'field'; $('#homeTrain').hidden = tab !== 'train'; $('#homeLab').hidden = tab !== 'lab';
   $('#buildOwn').hidden = tab !== 'flicker';
   try { localStorage.setItem('gf-hometab', tab); } catch {}
 }
@@ -4649,3 +4710,1958 @@ void main(){ float r = length(vQ); float glow = exp(-r*r*5.0)*0.55 + smoothstep(
   run();
 })();
 </script>
+<!--CYM:js--><script>
+// ================= Cymatic Laboratory: audio input and analysis =================
+// Three interchangeable sources feed one analysis chain:
+//   microphone (never monitored, never recorded or sent anywhere), a local audio file, and the app's own tone
+//   generator (carrier pitch, volume and binaural/monaural/isochronic beats from the Sound settings).
+// The chain: source -> high-pass (lo) -> low-pass (hi) -> sensitivity gain -> analyser. Only the file and the
+// generator are heard; the microphone goes to the analyser alone, so it can't feed back.
+const CymAudio = (() => {
+  const FFT = 8192;
+  let ctx = null, inBus = null, hp = null, lp = null, sens = null, an = null, out = null;
+  let td = null, mag = null, prevMag = null;
+  let micStream = null, micNode = null, fileEl = null, fileNode = null, gen = null;
+  let source = 'gen';
+  const P = { sens: 1, gateDb: -72, lo: 40, hi: 5000, smooth: 0.6, genWave: 'sine', pitch: 200, beat: 0, gmode: 'single', vol: 35, isoHz: 10 };
+  // Smoothed analysis results, read by the coupling stage every frame.
+  const A = { rms: 0, db: -120, peaks: [], dom: 0, domAmp: 0, f0: 0, harmonics: [], flux: 0, transient: false,
+    transientAt: -1e9, active: false, rate: 48000, td: null };
+  let fluxAvg = 0, lastT = 0;
+
+  function ensure() {
+    if (ctx) return ctx;
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null;
+    ctx = new AC(); A.rate = ctx.sampleRate;
+    inBus = ctx.createGain();
+    hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.Q.value = 0.7;
+    lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 0.7;
+    sens = ctx.createGain();
+    an = ctx.createAnalyser(); an.fftSize = FFT; an.smoothingTimeConstant = 0; an.minDecibels = -130; an.maxDecibels = 0;
+    inBus.connect(hp); hp.connect(lp); lp.connect(sens); sens.connect(an);
+    out = ctx.createGain(); out.gain.value = 1; out.connect(ctx.destination);   // what you hear (file, generator)
+    td = new Float32Array(FFT); mag = new Float32Array(FFT / 2); prevMag = new Float32Array(FFT / 2); A.td = td;
+    applyFilters();
+    return ctx;
+  }
+  function applyFilters() {
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    hp.frequency.setTargetAtTime(Math.max(10, P.lo), t, 0.05);
+    lp.frequency.setTargetAtTime(Math.min(ctx.sampleRate / 2 - 100, P.hi), t, 0.05);
+    sens.gain.setTargetAtTime(P.sens, t, 0.05);
+  }
+
+  // ---- generator: the app's tone modes (single, both-ears / monaural, binaural, isochronic) ----
+  // The lab starts from your Sound settings (pitch, volume, beat type) and then keeps its own copy, so changing a
+  // lab tone never changes your flicker sessions.
+  function genFreqs() {
+    const c = P.pitch, b = P.beat;
+    return (P.gmode === 'mono' || P.gmode === 'bin') && b > 0 ? [c, c + b] : [c];
+  }
+  function startGen() {
+    stopGen(); if (!ensure()) return;
+    const t = ctx.currentTime, vol = P.vol / 100 * 0.25;
+    const g = ctx.createGain(); g.gain.value = 0; g.gain.setTargetAtTime(vol, t, 0.1);
+    const fs = genFreqs(), oscs = fs.map(f => { const o = ctx.createOscillator(); o.type = P.genWave; o.frequency.value = f; return o; });
+    let iso = null;
+    if (P.gmode === 'bin' && oscs.length === 2) {   // left ear: tone; right ear: tone + offset
+      const merger = ctx.createChannelMerger(2), gl = ctx.createGain(), gr = ctx.createGain(); oscs[0].connect(gl); oscs[1].connect(gr);
+      gl.connect(merger, 0, 0); gr.connect(merger, 0, 1); merger.connect(g);
+    } else {
+      const sum = ctx.createGain(); sum.gain.value = 1 / oscs.length; oscs.forEach(o => o.connect(sum));
+      if (P.gmode === 'iso') {   // isochronic: the tone pulses at the app's beat rate
+        iso = ctx.createGain(); iso.gain.value = 0.5;
+        const lfo = ctx.createOscillator(); lfo.frequency.value = Math.min(40, P.isoHz || 10);
+        const lg = ctx.createGain(); lg.gain.value = 0.5; lfo.connect(lg); lg.connect(iso.gain); lfo.start(); iso._lfo = lfo;
+        sum.connect(iso); iso.connect(g);
+      } else sum.connect(g);
+    }
+    g.connect(out); g.connect(inBus);
+    oscs.forEach(o => o.start());
+    gen = { g, oscs, iso, freqs: fs, mode: P.gmode };
+  }
+  function retuneGen() {   // follow live changes without restarting the oscillators
+    if (!gen) return;
+    const fs = genFreqs();
+    if (fs.length !== gen.oscs.length || gen.mode !== P.gmode) return startGen();
+    gen.oscs.forEach((o, i) => { o.type = P.genWave; o.frequency.setTargetAtTime(fs[i], ctx.currentTime, 0.03); });
+    gen.g.gain.setTargetAtTime(P.vol / 100 * 0.25, ctx.currentTime, 0.05);
+    gen.freqs = fs;
+  }
+  function stopGen() {
+    if (!gen) return;
+    const g = gen; gen = null;
+    try { g.g.gain.setTargetAtTime(0, ctx.currentTime, 0.05); } catch {}
+    setTimeout(() => { try { g.oscs.forEach(o => o.stop()); g.iso?._lfo.stop(); g.g.disconnect(); } catch {} }, 300);
+  }
+
+  // ---- microphone ----
+  async function startMic() {
+    if (!ensure()) throw new Error('No audio support');
+    if (!micStream) micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    micNode = ctx.createMediaStreamSource(micStream);
+    micNode.connect(inBus);   // analysis only: never connected to the speakers
+  }
+  function stopMic() {
+    try { micNode?.disconnect(); } catch {} micNode = null;
+    micStream?.getTracks().forEach(t => t.stop()); micStream = null;
+  }
+
+  // ---- audio file ----
+  function loadFile(file) {
+    ensure();
+    if (!fileEl) {
+      fileEl = new Audio(); fileEl.crossOrigin = 'anonymous'; fileEl.loop = true; fileEl.preload = 'auto';
+      fileNode = ctx.createMediaElementSource(fileEl);
+      fileNode.connect(out);   // heard at its own pitch: simulation scaling never changes playback
+    }
+    if (fileEl._url) URL.revokeObjectURL(fileEl._url);
+    fileEl._url = URL.createObjectURL(file); fileEl.src = fileEl._url; fileEl._name = file.name;
+    return fileEl;
+  }
+  function fileConnect(on) { if (!fileNode) return; try { fileNode.disconnect(inBus); } catch {} if (on) fileNode.connect(inBus); }
+
+  async function setSource(s) {
+    ensure(); await ctx.resume();
+    source = s;
+    if (s !== 'mic') stopMic();
+    if (s !== 'gen') stopGen();
+    fileConnect(s === 'file');
+    if (s !== 'file' && fileEl && !fileEl.paused) fileEl.pause();
+    if (s === 'gen') startGen();
+    if (s === 'mic') await startMic();
+  }
+  function stopAll() { stopGen(); stopMic(); if (fileEl) fileEl.pause(); try { ctx?.suspend(); } catch {} }
+
+  // ---- analysis (once per frame) ----
+  const binHz = () => A.rate / FFT;
+  function analyze(now) {
+    if (!an) return A;
+    const dt = Math.min(0.1, Math.max(0.001, (now - (lastT || now)) / 1000)); lastT = now;
+    an.getFloatTimeDomainData(td);
+    let s = 0; for (let i = 0; i < FFT; i += 2) s += td[i] * td[i];
+    const rms = Math.sqrt(s / (FFT / 2)), db = 20 * Math.log10(rms + 1e-9);
+    const k = 1 - Math.pow(1 - Math.min(0.95, Math.max(0, 1 - P.smooth)), dt * 60);   // smoothing per frame, frame-rate independent
+    A.rms += (rms - A.rms) * k; A.db = 20 * Math.log10(A.rms + 1e-9);
+    A.active = db > P.gateDb;
+    an.getFloatFrequencyData(mag);   // dB
+    // Spectral flux (positive changes, linear magnitude) for transients.
+    let flux = 0;
+    const lo = Math.max(2, Math.floor(P.lo / binHz())), hi = Math.min(FFT / 2 - 2, Math.ceil(P.hi / binHz()));
+    for (let i = lo; i < hi; i++) { const m = Math.pow(10, mag[i] / 20), d = m - prevMag[i]; if (d > 0) flux += d; prevMag[i] = m; }
+    fluxAvg += (flux - fluxAvg) * Math.min(1, dt * 3);
+    A.flux = flux;
+    if (A.active && flux > fluxAvg * 2.2 + 0.02 && now - A.transientAt > 120) { A.transient = true; A.transientAt = now; } else A.transient = false;
+    // Peaks: local maxima above the gate, refined by parabolic interpolation, strongest first, at least 3 bins apart.
+    const floor = P.gateDb - 10, cand = [];
+    for (let i = lo + 1; i < hi - 1; i++) {
+      const m = mag[i];
+      if (m > floor && m > mag[i - 1] && m >= mag[i + 1] && m > mag[i - 2] && m >= mag[i + 2]) {
+        const a = mag[i - 1], c = mag[i + 1], p = 0.5 * (a - c) / (a - 2 * m + c || 1e-9);
+        cand.push({ f: (i + p) * binHz(), db: m - 0.25 * (a - c) * p });
+      }
+    }
+    cand.sort((x, y) => y.db - x.db);
+    const peaks = [];
+    for (const c of cand) { if (peaks.length >= 12) break; if (peaks.every(q => Math.abs(q.f - c.f) > 3 * binHz())) peaks.push(c); }
+    const top = peaks.length ? peaks[0].db : -200;
+    const live = A.active ? peaks.filter(q => q.db > top - 30) : [];
+    live.forEach(q => q.a = Math.pow(10, (q.db - top) / 20));   // relative amplitude 0..1
+    A.peaks = live;
+    // Dominant frequency (smoothed in log-frequency so small jitter doesn't wobble the pattern).
+    if (live.length) {
+      const f = live[0].f;
+      A.dom = !A.dom || Math.abs(Math.log2(f / A.dom)) > 0.5 ? f : A.dom * Math.pow(f / A.dom, k);
+      A.domAmp += (1 - A.domAmp) * k;
+    } else A.domAmp += (0 - A.domAmp) * k;
+    // Fundamental: the candidate (a peak or a peak divided by 2-4) whose harmonic series explains the most energy.
+    let best = 0, bestScore = 0;
+    const cands = []; live.slice(0, 6).forEach(q => { for (let d = 1; d <= 4; d++) if (q.f / d >= Math.max(30, P.lo)) cands.push(q.f / d); });
+    for (const f0 of cands) {
+      let sc = 0;
+      for (const q of live) { const h = q.f / f0, n = Math.round(h); if (n >= 1 && n <= 16 && Math.abs(h - n) < 0.03 * n) sc += q.a / Math.sqrt(n); }
+      sc *= 1 + 0.02 * Math.log2(f0);   // slight preference against octave-too-low answers
+      if (sc > bestScore * 1.02) { bestScore = sc; best = f0; }
+    }
+    A.f0 = best ? (!A.f0 || Math.abs(Math.log2(best / A.f0)) > 0.3 ? best : A.f0 * Math.pow(best / A.f0, k)) : A.f0 * 0.98;
+    A.harmonics = best ? live.filter(q => { const h = q.f / best, n = Math.round(h); return n >= 1 && Math.abs(h - n) < 0.03 * n; })
+      .map(q => ({ n: Math.round(q.f / best), f: q.f, a: q.a })).sort((x, y) => x.n - y.n) : [];
+    return A;
+  }
+  // Band level in dB between two frequencies (frequency-band isolation for the readout and band coupling).
+  function band(f1, f2) {
+    if (!an) return -120;
+    let s = 0, n = 0; for (let i = Math.max(1, Math.floor(f1 / binHz())); i <= Math.min(FFT / 2 - 1, Math.ceil(f2 / binHz())); i++) { s += Math.pow(10, mag[i] / 10); n++; }
+    return n ? 10 * Math.log10(s / n + 1e-20) : -120;
+  }
+  return {
+    P, A, analyze, band, setSource, stopAll, loadFile, applyFilters, retuneGen, genFreqs,
+    get ctx() { return ctx; }, get source() { return source; }, get file() { return fileEl; }, get gen() { return gen; },
+    resume() { ensure(); return ctx?.resume(); }
+  };
+})();
+
+// ================= Coupling: analysis -> simulation drive =================
+// Every simulation is driven by a list of components { f (dish Hz), a (0..1), phys } built here from the source.
+// Physically modeled: the medium is shaken at the source's own frequencies times one scale factor, so the ratios
+// between partials are exact (direct, dominant, polyphonic). Artistic: frequency mapping squeezes a chosen audio
+// range into a chosen dish range on a log scale (ratios become powers of themselves unless the ranges match).
+const CymCouple = {
+  P: { mode: 'dominant', strength: 1, scale: 0.25, maxN: 6, mapLo: 80, mapHi: 1000, simLo: 12, simHi: 90 },
+  components(A, src) {
+    const P = this.P, out = [];
+    // The generator's frequencies are known exactly: use them instead of the FFT estimates.
+    let parts = src === 'gen' && CymAudio.gen ? CymAudio.gen.freqs.map((f, i) => ({ f, a: i ? 0.8 : 1 })) : A.peaks.map(q => ({ f: q.f, a: q.a }));
+    if (src !== 'gen' && !A.active) parts = [];
+    const lvl = src === 'gen' ? 1 : Math.min(1, Math.max(0, (A.db - CymAudio.P.gateDb) / 40));
+    const map = f => {
+      if (P.mode !== 'map') return f * P.scale;
+      const p = Math.log(P.simHi / P.simLo) / Math.log(P.mapHi / P.mapLo);
+      return P.simLo * Math.pow(Math.max(P.mapLo * 0.5, f) / P.mapLo, p);
+    };
+    if (P.mode === 'dominant') {
+      const f = src === 'gen' ? parts[0]?.f : A.dom;
+      if (f && (src === 'gen' || A.domAmp > 0.05)) out.push({ f: map(f), a: (src === 'gen' ? 1 : A.domAmp) * lvl, phys: true });
+    } else {
+      const n = P.mode === 'direct' ? 8 : P.maxN;
+      parts.slice(0, n).forEach(q => out.push({ f: map(q.f), a: q.a * lvl, phys: P.mode !== 'map' }));
+    }
+    out.forEach(c => c.a *= P.strength);
+    return out;
+  }
+};
+
+// ================= Cymatic Laboratory: WebGL2 helpers and small matrix math =================
+const CymGL = (() => {
+  function shader(gl, type, src) {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      const log = gl.getShaderInfoLog(s), lines = src.split('\n');
+      const m = /ERROR: \d+:(\d+)/.exec(log || ''), ln = m ? +m[1] : 0;
+      throw new Error('Shader: ' + log + (ln ? '\n> ' + lines[ln - 1] : ''));
+    }
+    return s;
+  }
+  // program(gl, vs, fs) -> { p, u: { name: location } } with every active uniform looked up once.
+  function program(gl, vs, fs) {
+    const p = gl.createProgram();
+    gl.attachShader(p, shader(gl, gl.VERTEX_SHADER, vs)); gl.attachShader(p, shader(gl, gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('Link: ' + gl.getProgramInfoLog(p));
+    const u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+    for (let i = 0; i < n; i++) { const a = gl.getActiveUniform(p, i), nm = a.name.replace(/\[0\]$/, ''); u[nm] = gl.getUniformLocation(p, a.name); }
+    return { p, u };
+  }
+  const FULL_VS = `#version 300 es
+  out vec2 vUv; void main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); vUv = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
+  // Float render targets: RGBA16F needs EXT_color_buffer_half_float or EXT_color_buffer_float; prefer full float.
+  function caps(gl) {
+    const f32 = !!gl.getExtension('EXT_color_buffer_float'), f16 = f32 || !!gl.getExtension('EXT_color_buffer_half_float');
+    const lin = !!gl.getExtension('OES_texture_float_linear');
+    return { f32, f16, lin, maxTex: gl.getParameter(gl.MAX_TEXTURE_SIZE) };
+  }
+  function tex(gl, w, h, fmt, data, filter) {
+    const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+    const F = { rgba32f: [gl.RGBA32F, gl.RGBA, gl.FLOAT], rgba16f: [gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT], r8: [gl.R8, gl.RED, gl.UNSIGNED_BYTE], rgba8: [gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE] }[fmt];
+    if (fmt === 'rgba16f' && data instanceof Float32Array) F[2] = gl.FLOAT;   // upload float data into a half texture
+    gl.texImage2D(gl.TEXTURE_2D, 0, F[0], w, h, 0, F[1], F[2], data || null);
+    const fl = filter || gl.NEAREST;
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, fl); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, fl);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return t;
+  }
+  function target(gl, w, h, fmt, data, filter) {
+    const t = tex(gl, w, h, fmt, data, filter), fb = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+    const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (!ok) throw new Error('This device cannot render to ' + fmt + ' textures');
+    return { t, fb, w, h };
+  }
+  function free(gl, r) { if (!r) return; if (r.fb) gl.deleteFramebuffer(r.fb); if (r.t) gl.deleteTexture(r.t); }
+  function bindTex(gl, unit, t) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); }
+
+  // ---- mat4 (column-major Float32Array(16)) ----
+  const M = {
+    ident() { const m = new Float32Array(16); m[0] = m[5] = m[10] = m[15] = 1; return m; },
+    mul(a, b) { const o = new Float32Array(16);
+      for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k]; o[c * 4 + r] = s; } return o; },
+    persp(fovy, asp, n, f) { const t = 1 / Math.tan(fovy / 2), o = new Float32Array(16);
+      o[0] = t / asp; o[5] = t; o[10] = (f + n) / (n - f); o[11] = -1; o[14] = 2 * f * n / (n - f); return o; },
+    look(e, c, up) {
+      let zx = e[0] - c[0], zy = e[1] - c[1], zz = e[2] - c[2]; let l = Math.hypot(zx, zy, zz); zx /= l; zy /= l; zz /= l;
+      let xx = up[1] * zz - up[2] * zy, xy = up[2] * zx - up[0] * zz, xz = up[0] * zy - up[1] * zx; l = Math.hypot(xx, xy, xz); xx /= l; xy /= l; xz /= l;
+      const yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+      return new Float32Array([xx, yx, zx, 0, xy, yy, zy, 0, xz, yz, zz, 0, -(xx * e[0] + xy * e[1] + xz * e[2]), -(yx * e[0] + yy * e[1] + yz * e[2]), -(zx * e[0] + zy * e[1] + zz * e[2]), 1]);
+    },
+    // translation * rotation(quaternion) * uniform scale
+    trs(p, q, s) { const [x, y, z, w] = q, o = new Float32Array(16);
+      o[0] = (1 - 2 * (y * y + z * z)) * s; o[1] = 2 * (x * y + z * w) * s; o[2] = 2 * (x * z - y * w) * s;
+      o[4] = 2 * (x * y - z * w) * s; o[5] = (1 - 2 * (x * x + z * z)) * s; o[6] = 2 * (y * z + x * w) * s;
+      o[8] = 2 * (x * z + y * w) * s; o[9] = 2 * (y * z - x * w) * s; o[10] = (1 - 2 * (x * x + y * y)) * s;
+      o[12] = p[0]; o[13] = p[1]; o[14] = p[2]; o[15] = 1; return o; },
+    inv(m) {
+      const a = m, o = new Float32Array(16);
+      const b00 = a[0] * a[5] - a[1] * a[4], b01 = a[0] * a[6] - a[2] * a[4], b02 = a[0] * a[7] - a[3] * a[4], b03 = a[1] * a[6] - a[2] * a[5];
+      const b04 = a[1] * a[7] - a[3] * a[5], b05 = a[2] * a[7] - a[3] * a[6], b06 = a[8] * a[13] - a[9] * a[12], b07 = a[8] * a[14] - a[10] * a[12];
+      const b08 = a[8] * a[15] - a[11] * a[12], b09 = a[9] * a[14] - a[10] * a[13], b10 = a[9] * a[15] - a[11] * a[13], b11 = a[10] * a[15] - a[11] * a[14];
+      let d = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06; if (!d) return M.ident(); d = 1 / d;
+      o[0] = (a[5] * b11 - a[6] * b10 + a[7] * b09) * d; o[1] = (a[2] * b10 - a[1] * b11 - a[3] * b09) * d; o[2] = (a[13] * b05 - a[14] * b04 + a[15] * b03) * d; o[3] = (a[10] * b04 - a[9] * b05 - a[11] * b03) * d;
+      o[4] = (a[6] * b08 - a[4] * b11 - a[7] * b07) * d; o[5] = (a[0] * b11 - a[2] * b08 + a[3] * b07) * d; o[6] = (a[14] * b02 - a[12] * b05 - a[15] * b01) * d; o[7] = (a[8] * b05 - a[10] * b02 + a[11] * b01) * d;
+      o[8] = (a[4] * b10 - a[5] * b08 + a[7] * b06) * d; o[9] = (a[1] * b08 - a[0] * b10 - a[3] * b06) * d; o[10] = (a[12] * b04 - a[13] * b02 + a[15] * b00) * d; o[11] = (a[9] * b02 - a[8] * b04 - a[11] * b00) * d;
+      o[12] = (a[5] * b07 - a[4] * b09 - a[6] * b06) * d; o[13] = (a[0] * b09 - a[1] * b07 + a[2] * b06) * d; o[14] = (a[13] * b01 - a[12] * b03 - a[14] * b00) * d; o[15] = (a[8] * b03 - a[9] * b01 + a[10] * b00) * d;
+      return o;
+    },
+    xf(m, v) { return [m[0] * v[0] + m[4] * v[1] + m[8] * v[2] + m[12], m[1] * v[0] + m[5] * v[1] + m[9] * v[2] + m[13], m[2] * v[0] + m[6] * v[1] + m[10] * v[2] + m[14]]; }
+  };
+  // quaternion helpers [x,y,z,w]
+  const Q = {
+    mul(a, b) { return [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]]; },
+    conj(a) { return [-a[0], -a[1], -a[2], a[3]]; },
+    axis(ax, ang) { const s = Math.sin(ang / 2); return [ax[0] * s, ax[1] * s, ax[2] * s, Math.cos(ang / 2)]; },
+    rot(q, v) { const p = Q.mul(Q.mul(q, [v[0], v[1], v[2], 0]), Q.conj(q)); return [p[0], p[1], p[2]]; },
+    norm(q) { const l = Math.hypot(...q) || 1; return q.map(v => v / l); }
+  };
+  return { program, FULL_VS, caps, tex, target, free, bindTex, M, Q };
+})();
+
+// ================= Cymatic Laboratory: physics =================
+// Liquid and plate are solved on the GPU as height fields on a square grid (one texel per cell), with the container
+// shape as a mask. Real-world parameters (gravity, surface tension, depth, viscosity, plate stiffness, sizes, Hz)
+// are mapped onto the grid each time they change:
+//   1. the real dispersion relation gives the wavelength the medium would show at the response frequency;
+//   2. the grid equation's own dispersion is fitted to it (value and slope) at that wavelength;
+//   3. sim time is tied to real time by a fixed number of steps per response period.
+// So pattern scale, which modes compete, damping and the excitation threshold all follow the physics, while the
+// solver stays stable at any setting. When the Quest can't run enough steps per second it runs in slow motion and
+// says so (`slowmo`), instead of quietly changing the physics.
+const CymSim = (() => {
+  const { program, FULL_VS, target, free, bindTex } = CymGL;
+  const TAU = Math.PI * 2, G0 = 9.80665;
+
+  // ---------- shape masks ----------
+  // Container/plate outline in normalized coords (-1..1). n sides for polygons; circle when n = 0.
+  function insideShape(x, y, shape, sides) {
+    if (shape === 'circle') return x * x + y * y <= 1;
+    const n = { square: 4, triangle: 3, hexagon: 6, polygon: Math.max(3, sides | 0) }[shape] || 4;
+    const rot = shape === 'square' ? Math.PI / 4 : shape === 'triangle' ? -Math.PI / 2 : shape === 'hexagon' ? 0 : -Math.PI / 2;
+    const apo = Math.cos(Math.PI / n);   // polygon inscribed in the unit circle
+    for (let i = 0; i < n; i++) {
+      const a = rot + (i + 0.5) * TAU / n;
+      if (x * Math.cos(a) + y * Math.sin(a) > apo) return false;
+    }
+    return true;
+  }
+  function maskData(N, shape, sides) {
+    const d = new Uint8Array(N * N * 4), R = 0.96;   // leave a one-cell rim outside the wall
+    const ins = (i, j) => i >= 0 && j >= 0 && i < N && j < N && insideShape(((i + 0.5) / N * 2 - 1) / R, ((j + 0.5) / N * 2 - 1) / R, shape, sides);
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const o = (j * N + i) * 4, a = ins(i, j);
+      d[o] = a ? 255 : 0;
+      d[o + 1] = a && (!ins(i + 1, j) || !ins(i - 1, j) || !ins(i, j + 1) || !ins(i, j - 1)) ? 255 : 0;   // wall cell
+      d[o + 3] = 255;
+    }
+    return d;
+  }
+
+  // ---------- shaders ----------
+  // State texture: r = h(now), g = h(previous step), b = envelope (recent peak |h|), a = unused.
+  const LAP_FS = `#version 300 es
+  precision highp float;
+  uniform sampler2D uS, uM; out vec4 o;
+  void main() {
+    ivec2 p = ivec2(gl_FragCoord.xy), n = textureSize(uS, 0);
+    vec4 c = texelFetch(uS, p, 0);
+    if (texelFetch(uM, p, 0).r < 0.5) { o = vec4(0); return; }
+    vec2 s = vec2(0);
+    ivec2 d[4] = ivec2[4](ivec2(1,0), ivec2(-1,0), ivec2(0,1), ivec2(0,-1));
+    for (int i = 0; i < 4; i++) {
+      ivec2 q = clamp(p + d[i], ivec2(0), n - 1);
+      vec4 v = texelFetch(uM, q, 0).r > 0.5 ? texelFetch(uS, q, 0) : c;   // reflecting wall: mirror the cell itself
+      s += v.rg;
+    }
+    o = vec4(s - 4.0 * c.rg, 0, 0);
+  }`;
+  // One explicit leapfrog step of
+  //   h_tt = (1 + A F(t) gf) (c2 lap h - s lap^2 h) + nu lap(h_t) - (gam + mu h^2) h_t + wall forcing + noise
+  // for the liquid (Faraday: shaking the dish modulates effective gravity, gf = gravity's share of the restoring
+  // force), and   w_tt = -D lap^2 w - gam w_t + F(t) at the driver   for the plate.
+  const STEP_FS = `#version 300 es
+  precision highp float;
+  uniform sampler2D uS, uL, uM;
+  uniform int uKind;                // 0 liquid, 1 plate
+  uniform float uC2, uSv, uNu, uGam, uMu, uA, uGf, uWall, uNoise, uEnv, uSeed, uDrv, uNl;
+  uniform float uPh[8], uAmp[8]; uniform int uNc;
+  uniform vec4 uTap;                // x, y (0..1), radius (cells), strength
+  out vec4 o;
+  float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233)) + uSeed) * 43758.5453) - 0.5; }
+  void main() {
+    ivec2 p = ivec2(gl_FragCoord.xy), n = textureSize(uS, 0);
+    vec4 m = texelFetch(uM, p, 0);
+    if (m.r < 0.5) { o = vec4(0); return; }
+    vec4 c = texelFetch(uS, p, 0);
+    vec2 L = texelFetch(uL, p, 0).rg;
+    float l2 = 0.0;
+    ivec2 d[4] = ivec2[4](ivec2(1,0), ivec2(-1,0), ivec2(0,1), ivec2(0,-1));
+    float hq = 0.0, hc = clamp(c.r, -1.0, 1.0);
+    for (int i = 0; i < 4; i++) {
+      ivec2 q = clamp(p + d[i], ivec2(0), n - 1);
+      bool in_ = texelFetch(uM, q, 0).r > 0.5;
+      l2 += in_ ? texelFetch(uL, q, 0).r : L.r;
+      float hn = in_ ? clamp(texelFetch(uS, q, 0).r, -1.0, 1.0) : hc; hq += hn * hn;
+    }
+    l2 -= 4.0 * L.r;                // lap^2 h
+    hq = 0.5 * (hq - 4.0 * hc * hc); // div(h grad h) = lap(h^2)/2: conserves the liquid's volume
+    float F = 0.0;
+    for (int i = 0; i < 8; i++) { if (i >= uNc) break; F += uAmp[i] * cos(uPh[i]); }
+    float h = c.r, v = c.r - c.g, acc;
+    vec2 uv = (vec2(p) + 0.5) / vec2(n);
+    if (uKind == 0) {
+      // at very strong shaking effective gravity would turn negative (the liquid leaves the dish floor): hold it just above zero
+      acc = max(0.05, 1.0 + uA * clamp(F, -1.5, 1.5) * uGf) * (uC2 * L.r - uSv * l2) + uNu * (L.r - L.g) + uWall * m.g * F * uA
+          + uNl * uC2 * hq;   // quadratic nonlinearity (part of div(h grad h)): couples wave trains, favors hexagons and stars
+      v *= max(0.0, 1.0 - (uGam + uMu * h * h));   // amplitude-dependent loss: the waves saturate instead of growing forever
+    } else {
+      float drv = exp(-dot(uv - 0.5, uv - 0.5) * uDrv);   // the shaker at the plate's center
+      acc = -uSv * l2 + uA * F * drv;
+      v *= 1.0 - uGam;
+    }
+    acc += uNoise * hash(uv * 977.0);
+    float tr = length((uv - uTap.xy) * vec2(n)) / max(uTap.z, 1.0);
+    acc += uTap.w * exp(-tr * tr);
+    float hn = clamp(h + v + acc, -6.0, 6.0);
+    o = vec4(hn, h, max(abs(hn), c.b * uEnv), 0.0);
+  }`;
+  const COPY_FS = `#version 300 es
+  precision highp float; uniform sampler2D uS; out vec4 o; void main() { o = texelFetch(uS, ivec2(gl_FragCoord.xy), 0); }`;
+
+  // Sand on the plate: each grain hops in a random direction by an amount set by how strongly the plate moves
+  // under it, and slides down the slope of that motion. Where the plate is still (nodal lines) grains stop.
+  const SAND_FS = `#version 300 es
+  precision highp float;
+  uniform sampler2D uP, uS, uM; uniform float uSeed, uKick, uDrift, uScale, uDt; out vec4 o;
+  float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233)) + uSeed) * 43758.5453); }
+  float envAt(vec2 uv) {
+    vec2 n = vec2(textureSize(uS, 0)), f = uv * n - 0.5; ivec2 i = ivec2(floor(f)); vec2 t = fract(f);
+    float a = texelFetch(uS, clamp(i, ivec2(0), ivec2(n) - 1), 0).b, b = texelFetch(uS, clamp(i + ivec2(1,0), ivec2(0), ivec2(n) - 1), 0).b;
+    float c = texelFetch(uS, clamp(i + ivec2(0,1), ivec2(0), ivec2(n) - 1), 0).b, d = texelFetch(uS, clamp(i + ivec2(1,1), ivec2(0), ivec2(n) - 1), 0).b;
+    return mix(mix(a, b, t.x), mix(c, d, t.x), t.y) * uScale;
+  }
+  bool inside(vec2 uv) { return texelFetch(uM, ivec2(uv * vec2(textureSize(uM, 0))), 0).r > 0.5 && all(greaterThan(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0))); }
+  void main() {
+    vec4 q = texelFetch(uP, ivec2(gl_FragCoord.xy), 0);
+    vec2 uv = q.xy, id = gl_FragCoord.xy;
+    if (!inside(uv)) {   // fell off (or first frame): put it back somewhere on the plate
+      for (int k = 0; k < 12; k++) { vec2 r = vec2(hash(id + float(k) * 1.7), hash(id.yx + float(k) * 3.1)); if (inside(r)) { uv = r; break; } }
+      o = vec4(uv, 0.0, q.w); return;
+    }
+    float e = envAt(uv), px = 1.0 / float(textureSize(uS, 0).x);
+    vec2 g = vec2(envAt(uv + vec2(px, 0)) - envAt(uv - vec2(px, 0)), envAt(uv + vec2(0, px)) - envAt(uv - vec2(0, px))) / (2.0 * px);
+    float a = hash(id + uSeed * 0.37) * 6.2832;
+    float hop = min(e, 1.5) * uKick * uDt;
+    vec2 nu = uv + vec2(cos(a), sin(a)) * hop * (0.5 + hash(id.yx + uSeed)) - g * uDrift * uDt * px * 40.0;
+    if (!inside(nu)) nu = uv;
+    o = vec4(nu, min(e, 2.0), q.w);
+  }`;
+
+  // ---------- physics mapping ----------
+  // Liquid: solve (g k + s k^3) tanh(k d) = w^2 for k (s = surface tension / density).
+  function liquidK(w, g, s, d) {
+    const G = k => (g * k + s * k * k * k) * Math.tanh(k * d);
+    let lo = 1e-3, hi = 1e7;
+    for (let i = 0; i < 80; i++) { const m = Math.sqrt(lo * hi); if (G(m) < w * w) lo = m; else hi = m; }
+    return Math.sqrt(lo * hi);
+  }
+  const LIQUIDS = {   // density kg/m3, surface tension mN/m, viscosity mm2/s (cSt)
+    water: { rho: 1000, sigma: 72, nu: 1.0 }, oil: { rho: 920, sigma: 32, nu: 50 }, mercury: { rho: 13534, sigma: 485, nu: 0.115 },
+    glycerin: { rho: 1200, sigma: 66, nu: 30 }, ferro: { rho: 1200, sigma: 30, nu: 8 }
+  };
+  const PLATES = {   // Young's modulus GPa, density kg/m3
+    steel: { E: 200, rho: 7850 }, aluminum: { E: 69, rho: 2700 }, brass: { E: 100, rho: 8500 }, glass: { E: 70, rho: 2500 }, wood: { E: 11, rho: 600 }
+  };
+
+  // Fit the grid equation to the medium at the strongest driving frequency. Returns everything the step needs.
+  function fitLiquid(L, fd, N) {
+    const g = L.gravity, s = L.sigma / 1000 / L.rho, d = L.depth / 1000, D = L.size / 1000, nu = L.nu * 1e-6;
+    const fr = Math.max(0.5, fd / 2), wr = TAU * fr;                         // Faraday waves answer at half the drive frequency
+    const k = liquidK(wr, g, s, d), Gk = x => (g * x + s * x * x * x) * Math.tanh(x * d);
+    const n = (Math.log(Gk(k * 1.01)) - Math.log(Gk(k / 1.01))) / (2 * Math.log(1.01));   // local slope of w^2(k)
+    let fc = Math.max(0, Math.min(1, (4 - n) / 2)), fs = Math.max(0, Math.min(1, (n - 2) / 2));
+    const sum = fc + fs || 1; fc /= sum; fs /= sum;
+    const cells = N * 0.96, dx = D / cells;
+    let kap = k * dx, resolved = true;
+    if (kap > 1.1) { kap = 1.1; resolved = false; }                         // finer than 6 cells per wave: show at the limit
+    // The surface-tension term (lap^2) is stiff: resolved exactly it can need hundreds of steps per wave period.
+    // Keep at most ~25% more steps than pure gravity waves would need; the wavelength at the drive frequency stays
+    // exact, only how strongly other wavelengths disperse is simplified.
+    const gf = g * k * Math.tanh(k * d) / Gk(k), Amod = 1 + Math.min(1.5 * L.accel * G0 / g * gf, 8);   // peak boost of the restoring force while shaking
+    const a8 = 8 / (kap * kap), b64 = 64 / kap ** 4, Pmax = Math.max(24, 1.25 * TAU / Math.sqrt(3.0 / (a8 * Amod))), Lm = 3.0 / (TAU / Pmax) ** 2 / Amod;
+    const fsMax = Math.max(0, (Lm - a8) / (b64 - a8)), simplified = fs > fsMax + 1e-6;
+    if (simplified) { fs = fsMax; fc = 1 - fs; }
+    const load = fc * a8 + fs * b64;
+    const P = Math.max(14, TAU / Math.sqrt(3.0 / (load * Amod)));                    // steps per response period (stability)
+    const W = (TAU / P) ** 2, dtr = 1 / (fr * P);
+    const kReal = kap / dx;                                                   // the wavenumber actually shown
+    let nuG = Math.min(0.1, 2 * nu * dtr / (dx * dx));
+    const gam = Math.min(0.2, 2 * L.diss * dtr + 2 * Math.sqrt(nu * wr / 2) / Math.max(d, 1e-4) * dtr * 0.5);   // extra loss + bottom boundary layer
+    // Mathieu estimate of the Faraday threshold: amplitude growth needs  eps * w / 4 > decay rate.
+    const decay = (gam / 2 + nuG * kap * kap / 2) / dtr, aThr = 4 * decay / (wr * gf) * g / G0;
+    return { c2: W * fc / (kap * kap), sv: W * fs / (kap ** 4), nu: nuG, gam, gf, dtr, stepsPerSec: fr * P, P,
+      wavelength: TAU / kReal * 1000, kap, resolved, aThr, fr, simplified, A: L.accel * G0 / g, regime: n < 1.6 ? 'gravity' : n > 2.4 ? 'capillary' : 'mixed' };
+  }
+  function fitPlate(Pl, fd, N) {
+    const m = PLATES[Pl.material] || PLATES.steel, t = Pl.thick / 1000, Lm = Pl.size / 1000;
+    const Dflex = m.E * 1e9 * t ** 3 / (12 * (1 - 0.09)), beta = Math.sqrt(Dflex / (m.rho * t));
+    const w = TAU * Math.max(1, fd), k = Math.sqrt(w / beta);
+    const cells = N * 0.96, dx = Lm / cells; let kap = k * dx, resolved = true;
+    if (kap > 1.0) { kap = 1.0; resolved = false; }
+    const P = Math.max(12, TAU / (kap * kap * Math.sqrt(3.0 / 64)));
+    const ws = TAU / P;
+    return { sv: (ws / (kap * kap)) ** 2, gam: Math.min(0.3, ws / Math.max(2, Pl.q)), dtr: 1 / (Math.max(1, fd) * P), stepsPerSec: Math.max(1, fd) * P, P,
+      wavelength: TAU / (kap / dx) * 1000, resolved, kap };
+  }
+
+  // ---------- grid simulator (liquid or plate) ----------
+  class Grid {
+    constructor(gl, N, kind) {
+      this.gl = gl; this.kind = kind; this.N = N;
+      if (!Grid.progs) Grid.progs = {
+        lap: program(gl, FULL_VS, LAP_FS), step: program(gl, FULL_VS, STEP_FS), copy: program(gl, FULL_VS, COPY_FS), sand: program(gl, FULL_VS, SAND_FS)
+      };
+      const fmt = CymSim.fmt;
+      const seed = new Float32Array(N * N * 4);
+      for (let i = 0; i < N * N; i++) { const r = (Math.random() - 0.5) * 1e-3; seed[i * 4] = r; seed[i * 4 + 1] = r; }
+      this.S = [target(gl, N, N, fmt, seed), target(gl, N, N, fmt, seed)];
+      this.L = target(gl, N, N, fmt); this.H = target(gl, N, N, fmt, seed);
+      this.mask = null; this.shapeKey = '';
+      this.phase = new Float64Array(8); this.t = 0; this.cur = 0; this.held = false; this.fit = null;
+      this.vao = gl.createVertexArray();
+    }
+    setShape(shape, sides) {
+      const key = shape + sides; if (key === this.shapeKey) return; this.shapeKey = key;
+      const gl = this.gl; if (this.mask) gl.deleteTexture(this.mask);
+      this.mask = CymGL.tex(gl, this.N, this.N, 'rgba8', maskData(this.N, shape, sides));
+    }
+    reset() {
+      const gl = this.gl, N = this.N, seed = new Float32Array(N * N * 4);
+      for (let i = 0; i < N * N; i++) { const r = (Math.random() - 0.5) * 1e-3; seed[i * 4] = r; seed[i * 4 + 1] = r; }
+      for (const r of [...this.S, this.H]) { gl.bindTexture(gl.TEXTURE_2D, r.t); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, N, N, gl.RGBA, gl.FLOAT, seed); }
+    }
+    get state() { return this.S[this.cur]; }
+    dispose() { const gl = this.gl; [...this.S, this.L, this.H].forEach(r => free(gl, r)); if (this.mask) gl.deleteTexture(this.mask); }
+    // Run n steps with drive components [{ w (rad per step), a }]. strobe: { period (rad), at (rad) } or null.
+    run(n, comps, fit, opt, strobe) {
+      const gl = this.gl, N = this.N, Pg = Grid.progs;
+      gl.bindVertexArray(this.vao); gl.viewport(0, 0, N, N); gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
+      const amps = new Float32Array(8), ph = new Float32Array(8), nc = Math.min(8, comps.length);
+      for (let i = 0; i < nc; i++) amps[i] = comps[i].a;
+      gl.useProgram(Pg.step.p);
+      const u = Pg.step.u;
+      gl.uniform1i(u.uKind, this.kind === 'plate' ? 1 : 0);
+      gl.uniform1f(u.uC2, fit.c2 || 0); gl.uniform1f(u.uSv, fit.sv); gl.uniform1f(u.uNu, fit.nu || 0); gl.uniform1f(u.uGam, fit.gam);
+      gl.uniform1f(u.uMu, opt.mu); gl.uniform1f(u.uA, opt.A); gl.uniform1f(u.uGf, fit.gf || 0); gl.uniform1f(u.uWall, opt.wall || 0);
+      gl.uniform1f(u.uNoise, opt.noise); gl.uniform1f(u.uNl, opt.nl || 0); gl.uniform1f(u.uEnv, opt.env); gl.uniform1f(u.uDrv, opt.drv || 900);
+      gl.uniform1fv(u.uAmp, amps); gl.uniform1i(u.uNc, nc); gl.uniform1i(u.uS, 0); gl.uniform1i(u.uL, 1); gl.uniform1i(u.uM, 2);
+      let tap = opt.tap || [0, 0, 1, 0];
+      gl.useProgram(Pg.lap.p); gl.uniform1i(Pg.lap.u.uS, 0); gl.uniform1i(Pg.lap.u.uM, 2);
+      bindTex(gl, 2, this.mask);
+      for (let s = 0; s < n; s++) {
+        const src = this.S[this.cur], dst = this.S[1 - this.cur];
+        gl.useProgram(Pg.lap.p); gl.bindFramebuffer(gl.FRAMEBUFFER, this.L.fb); bindTex(gl, 0, src.t); gl.drawArrays(gl.TRIANGLES, 0, 3);
+        for (let i = 0; i < nc; i++) { this.phase[i] = (this.phase[i] + comps[i].w) % (TAU * 64); ph[i] = this.phase[i]; }
+        gl.useProgram(Pg.step.p); gl.uniform1fv(u.uPh, ph); gl.uniform1f(u.uSeed, Math.random() * 100);
+        gl.uniform4fv(u.uTap, s === 0 ? tap : [0, 0, 1, 0]);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fb); bindTex(gl, 0, src.t); bindTex(gl, 1, this.L.t); gl.drawArrays(gl.TRIANGLES, 0, 3);
+        this.cur = 1 - this.cur; this.t++;
+        if (strobe && nc) {   // phase-sampled illumination: keep a snapshot taken at the chosen drive phase
+          const k = Math.floor((this.phase[0] - strobe.at) / strobe.period);
+          if (this.lastK !== undefined && k !== this.lastK) {
+            gl.useProgram(Pg.copy.p); gl.uniform1i(Pg.copy.u.uS, 0); gl.bindFramebuffer(gl.FRAMEBUFFER, this.H.fb); bindTex(gl, 0, this.S[this.cur].t); gl.drawArrays(gl.TRIANGLES, 0, 3);
+            this.held = true;
+          }
+          this.lastK = k;
+        }
+      }
+      if (!strobe) this.held = false;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+    get display() { return this.held ? this.H : this.state; }
+  }
+
+  // ---------- sand particles for the plate ----------
+  class Sand {
+    constructor(gl, count) {
+      this.gl = gl; this.resize(count); this.vao = gl.createVertexArray();
+    }
+    resize(count) {
+      const gl = this.gl, W = 128, H = Math.max(1, Math.ceil(count / W));
+      if (this.P) this.P.forEach(r => free(gl, r));
+      const d = new Float32Array(W * H * 4);
+      for (let i = 0; i < W * H; i++) { d[i * 4] = -1; d[i * 4 + 1] = -1; d[i * 4 + 3] = Math.random(); }   // off the plate: placed on first update
+      this.P = [target(gl, W, H, 'rgba32f', d), target(gl, W, H, 'rgba32f', d)]; this.cur = 0; this.W = W; this.H = H; this.count = W * H;
+    }
+    scatter() { const d = new Float32Array(this.W * this.H * 4).fill(-1), gl = this.gl;
+      for (const r of this.P) { gl.bindTexture(gl.TEXTURE_2D, r.t); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, this.W, this.H, gl.RGBA, gl.FLOAT, d); } }
+    update(grid, dt, kick, drift, scale, mask) {
+      const gl = this.gl, pr = Grid.progs.sand;
+      gl.bindVertexArray(this.vao); gl.useProgram(pr.p); gl.viewport(0, 0, this.W, this.H);
+      gl.uniform1i(pr.u.uP, 0); gl.uniform1i(pr.u.uS, 1); gl.uniform1i(pr.u.uM, 2);
+      gl.uniform1f(pr.u.uSeed, Math.random() * 100); gl.uniform1f(pr.u.uKick, kick); gl.uniform1f(pr.u.uDrift, drift); gl.uniform1f(pr.u.uScale, scale); gl.uniform1f(pr.u.uDt, dt);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.P[1 - this.cur].fb);
+      bindTex(gl, 0, this.P[this.cur].t); bindTex(gl, 1, grid.state.t); bindTex(gl, 2, mask || grid.mask);
+      gl.drawArrays(gl.TRIANGLES, 0, 3); this.cur = 1 - this.cur;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+    get tex() { return this.P[this.cur]; }
+  }
+
+  // ---------- volumetric acoustics: modal superposition ----------
+  // Inside rigid walls the pressure field is a sum of the volume's standing-wave modes. Each mode responds to a
+  // driving frequency like a damped resonator, weighted by how strongly the source (a small speaker at srcPos)
+  // couples to it. Nothing about the shape of the result is chosen: it follows from which modes the drive excites.
+  const SPH_ROOTS = [[4.4934, 7.7253], [2.0816, 5.9404, 9.2058], [3.3421, 7.2899], [4.5141, 8.5838], [5.6467, 9.8404]];   // zeros of j_l'
+  const CYL_ROOTS = [[3.8317, 7.0156], [1.8412, 5.3314], [3.0542, 6.7061], [4.2012, 8.0152], [5.3176, 9.2824]];         // zeros of J_m'
+  function sphj(l, x) {
+    if (x < 1e-4) return l === 0 ? 1 : 0;
+    const s = Math.sin(x), c = Math.cos(x);
+    let j0 = s / x; if (l === 0) return j0;
+    let j1 = s / (x * x) - c / x; if (l === 1) return j1;
+    for (let i = 1; i < l; i++) { const j2 = (2 * i + 1) / x * j1 - j0; j0 = j1; j1 = j2; }
+    return j1;
+  }
+  function besJ(m, x) { let s = 0; const n = 24; for (let i = 0; i <= n; i++) { const t = Math.PI * i / n, w = i === 0 || i === n ? 0.5 : 1; s += w * Math.cos(m * t - x * Math.sin(t)); } return s / n; }
+  // Real spherical harmonics (unnormalized polynomials, scaled to similar size), m = -l..l mapped to index 0..2l.
+  function ylm(l, i, x, y, z) {
+    switch (l) {
+      case 0: return 1;
+      case 1: return [y, z, x][i] * 1.7;
+      case 2: return [x * y * 3.9, y * z * 3.9, (3 * z * z - 1) * 1.1, x * z * 3.9, (x * x - y * y) * 1.9][i];
+      case 3: return [y * (3 * x * x - y * y) * 1.2, x * y * z * 7, y * (5 * z * z - 1) * 0.9, z * (5 * z * z - 3) * 0.75, x * (5 * z * z - 1) * 0.9, z * (x * x - y * y) * 3.4, x * (x * x - 3 * y * y) * 1.2][i];
+      default: { const z2 = z * z;
+        return [x * y * (x * x - y * y) * 5, y * z * (3 * x * x - y * y) * 3.5, x * y * (7 * z2 - 1) * 1.9, y * z * (7 * z2 - 3) * 1.3, (35 * z2 * z2 - 30 * z2 + 3) * 0.13,
+          x * z * (7 * z2 - 3) * 1.3, (x * x - y * y) * (7 * z2 - 1) * 0.95, x * z * (x * x - 3 * y * y) * 3.5, (x * x * (x * x - 3 * y * y) - y * y * (3 * x * x - y * y)) * 0.6][i]; }
+    }
+  }
+  // Mode shape at a normalized point (-1..1 box, unit sphere/cylinder). Mirrors the GLSL psi() below.
+  function psi(md, x, y, z) {
+    const [a, b, c, d] = md.p;
+    switch (md.t) {
+      case 0: return Math.cos(a * Math.PI * (x + 1) / 2) * Math.cos(b * Math.PI * (y + 1) / 2) * Math.cos(c * Math.PI * (z + 1) / 2);
+      case 1: { const r = Math.hypot(x, y, z) || 1e-6; return sphj(a, c * r) / (a === 0 ? 1 : 0.3) * ylm(a, b, x / r, y / r, z / r); }
+      case 2: { const r = Math.hypot(x, z), th = Math.atan2(z, x); return besJ(a, b * r) * (d ? Math.sin(a * th) : Math.cos(a * th)) * Math.cos(c * Math.PI * (y + 1) / 2) * 2; }
+      case 3: return (Math.cos(a * x) + Math.cos(a * y) + Math.cos(a * z)) / 3;
+      default: { const r = Math.hypot(x, y, z); return a * r < 1e-4 ? 1 : Math.sin(a * r) / (a * r); }
+    }
+  }
+  const PSI_GLSL = `
+  float sphj(int l, float x) {
+    if (x < 1e-3) return l == 0 ? 1.0 : 0.0;
+    float s = sin(x), c = cos(x), j0 = s / x; if (l == 0) return j0;
+    float j1 = s / (x * x) - c / x;
+    for (int i = 1; i < 4; i++) { if (i >= l) break; float j2 = float(2 * i + 1) / x * j1 - j0; j0 = j1; j1 = j2; }
+    return j1;
+  }
+  float besJ(float m, float x) { float s = 0.0; for (int i = 0; i <= 12; i++) { float t = 3.14159265 * float(i) / 12.0, w = (i == 0 || i == 12) ? 0.5 : 1.0; s += w * cos(m * t - x * sin(t)); } return s / 12.0; }
+  float ylm(int l, int i, vec3 n) {
+    float x = n.x, y = n.y, z = n.z;
+    if (l == 0) return 1.0;
+    if (l == 1) return (i == 0 ? y : i == 1 ? z : x) * 1.7;
+    if (l == 2) return i == 0 ? x*y*3.9 : i == 1 ? y*z*3.9 : i == 2 ? (3.0*z*z - 1.0)*1.1 : i == 3 ? x*z*3.9 : (x*x - y*y)*1.9;
+    if (l == 3) return i == 0 ? y*(3.0*x*x - y*y)*1.2 : i == 1 ? x*y*z*7.0 : i == 2 ? y*(5.0*z*z - 1.0)*0.9 : i == 3 ? z*(5.0*z*z - 3.0)*0.75 : i == 4 ? x*(5.0*z*z - 1.0)*0.9 : i == 5 ? z*(x*x - y*y)*3.4 : x*(x*x - 3.0*y*y)*1.2;
+    float z2 = z * z;
+    return i == 0 ? x*y*(x*x - y*y)*5.0 : i == 1 ? y*z*(3.0*x*x - y*y)*3.5 : i == 2 ? x*y*(7.0*z2 - 1.0)*1.9 : i == 3 ? y*z*(7.0*z2 - 3.0)*1.3 : i == 4 ? (35.0*z2*z2 - 30.0*z2 + 3.0)*0.13
+      : i == 5 ? x*z*(7.0*z2 - 3.0)*1.3 : i == 6 ? (x*x - y*y)*(7.0*z2 - 1.0)*0.95 : i == 7 ? x*z*(x*x - 3.0*y*y)*3.5 : (x*x*(x*x - 3.0*y*y) - y*y*(3.0*x*x - y*y))*0.6;
+  }
+  uniform int uMt[12]; uniform vec4 uMa[12]; uniform vec4 uMb[12]; uniform int uNm; uniform float uCph[4];
+  float psi(int t, vec4 a, vec3 p) {
+    if (t == 0) return cos(a.x * 1.5707963 * (p.x + 1.0)) * cos(a.y * 1.5707963 * (p.y + 1.0)) * cos(a.z * 1.5707963 * (p.z + 1.0));
+    if (t == 1) { float r = max(length(p), 1e-4); int l = int(a.x + 0.5); return sphj(l, a.z * r) / (l == 0 ? 1.0 : 0.3) * ylm(l, int(a.y + 0.5), p / r); }
+    if (t == 2) { float r = length(p.xz), th = atan(p.z, p.x); return besJ(a.x, a.y * r) * (a.w > 0.5 ? sin(a.x * th) : cos(a.x * th)) * cos(a.z * 1.5707963 * (p.y + 1.0)) * 2.0; }
+    if (t == 3) return (cos(a.x * p.x) + cos(a.x * p.y) + cos(a.x * p.z)) / 3.0;
+    float r = length(p); return a.x * r < 1e-4 ? 1.0 : sin(a.x * r) / (a.x * r);
+  }
+  // Instantaneous pressure (x) and time-averaged pressure squared (y).
+  vec2 field(vec3 p) {
+    vec2 c[4]; c[0] = c[1] = c[2] = c[3] = vec2(0);
+    float inst = 0.0;
+    for (int i = 0; i < 12; i++) {
+      if (i >= uNm) break;
+      float v = psi(uMt[i], uMa[i], p) * uMb[i].x; int ci = int(uMb[i].z + 0.5);
+      c[ci] += v * vec2(cos(uMb[i].y), sin(uMb[i].y));
+      inst += v * cos(uCph[ci] - uMb[i].y);
+    }
+    return vec2(inst, 0.5 * (dot(c[0], c[0]) + dot(c[1], c[1]) + dot(c[2], c[2]) + dot(c[3], c[3])));
+  }`;
+  function inVolume(shape, x, y, z) {
+    if (shape === 'sphere' || shape === 'free') return x * x + y * y + z * z <= 1;
+    if (shape === 'cylinder') return x * x + z * z <= 1 && Math.abs(y) <= 1;
+    return Math.abs(x) <= 1 && Math.abs(y) <= 1 && Math.abs(z) <= 1;
+  }
+  // Pick the strongest 12 modes for the current drive. comps: [{ f (Hz), a }]
+  function volumeModes(V, comps) {
+    const c = V.sound, R = V.size, Q = V.q, src = V.src, all = [];
+    const cs = comps.slice(0, 4);
+    const list = [];
+    if (V.shape === 'cube') { for (let l = 0; l <= 7; l++) for (let m = 0; m <= 7; m++) for (let n = 0; n <= 7; n++) if (l + m + n) list.push({ t: 0, p: [l, m, n, 0], f: c / (2 * 2 * R) * Math.hypot(l, m, n) }); }
+    else if (V.shape === 'sphere') { SPH_ROOTS.forEach((rs, l) => rs.forEach(kr => { for (let i = 0; i <= 2 * l; i++) list.push({ t: 1, p: [l, i, kr, 0], f: c * kr / (TAU * R) }); })); }
+    else if (V.shape === 'cylinder') { CYL_ROOTS.forEach((rs, m) => [0, ...rs].forEach((kr, ri) => { if (m > 0 && ri === 0) return; for (let n = 0; n <= 6; n++) for (const sc of m ? [0, 1] : [0]) { if (!kr && !n) continue; list.push({ t: 2, p: [m, kr, n, sc], f: c / TAU * Math.hypot(kr / R, n * Math.PI / (2 * R)) }); } })); }
+    cs.forEach((cp, ci) => {
+      if (V.shape === 'free') {   // open space: standing waves between opposed sources, plus the spherical wave from the center
+        const k = TAU * cp.f / c * R;
+        all.push({ t: 3, p: [k, 0, 0, 0], amp: cp.a, ph: 0, ci, f: cp.f }, { t: 4, p: [k, 0, 0, 0], amp: cp.a * 0.8, ph: 0, ci, f: cp.f });
+        return;
+      }
+      for (const md of list) {
+        const coup = psi(md, src[0], src[1], src[2]);
+        if (Math.abs(coup) < 1e-3) continue;
+        const re = md.f * md.f - cp.f * cp.f, im = cp.f * md.f / Q, mag = Math.hypot(re, im) || 1;
+        all.push({ t: md.t, p: md.p, amp: cp.a * coup * md.f * md.f / Q / mag, ph: Math.atan2(im, re), ci, f: md.f });
+      }
+    });
+    all.sort((a, b) => Math.abs(b.amp) - Math.abs(a.amp));
+    const top = all.slice(0, 12), mx = Math.max(1e-6, ...top.map(m => Math.abs(m.amp)));
+    top.forEach(m => m.amp /= mx);
+    return top;
+  }
+  function modeUniforms(gl, u, modes, cph) {
+    const t = new Int32Array(12), a = new Float32Array(48), b = new Float32Array(48);
+    modes.forEach((m, i) => { t[i] = m.t; a.set(m.p, i * 4); b[i * 4] = m.amp; b[i * 4 + 1] = m.ph; b[i * 4 + 2] = m.ci; });
+    gl.uniform1iv(u.uMt, t); gl.uniform4fv(u.uMa, a); gl.uniform4fv(u.uMb, b); gl.uniform1i(u.uNm, modes.length);
+    gl.uniform1fv(u.uCph, new Float32Array([cph[0] || 0, cph[1] || 0, cph[2] || 0, cph[3] || 0]));
+  }
+  // Volume particles: drift toward low time-averaged pressure (the pressure nodes), the way small particles gather
+  // in an acoustic standing wave, plus a little random motion so they keep tracing the field.
+  const VOLP_FS = `#version 300 es
+  precision highp float;
+  uniform sampler2D uP; uniform float uSeed, uDt, uPull, uJit; uniform int uShape; out vec4 o;
+  ${PSI_GLSL}
+  float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233)) + uSeed) * 43758.5453); }
+  bool inside(vec3 p) { return uShape == 1 || uShape == 3 ? dot(p, p) <= 1.0 : uShape == 2 ? dot(p.xz, p.xz) <= 1.0 && abs(p.y) <= 1.0 : all(lessThanEqual(abs(p), vec3(1.0))); }
+  void main() {
+    vec2 id = gl_FragCoord.xy; vec4 q = texelFetch(uP, ivec2(id), 0); vec3 p = q.xyz;
+    if (q.w < 0.0 || !inside(p)) {
+      for (int k = 0; k < 8; k++) { vec3 r = vec3(hash(id + float(k)), hash(id.yx + float(k) * 2.3), hash(id * 1.7 + float(k))) * 2.0 - 1.0; if (inside(r)) { p = r; break; } }
+      o = vec4(p, 1.0); return;
+    }
+    float e = 0.02, U = field(p).y;
+    vec3 g = vec3(field(p + vec3(e,0,0)).y - field(p - vec3(e,0,0)).y, field(p + vec3(0,e,0)).y - field(p - vec3(0,e,0)).y, field(p + vec3(0,0,e)).y - field(p - vec3(0,0,e)).y) / (2.0 * e);
+    vec3 j = vec3(hash(id + 0.3), hash(id + 1.7), hash(id + 2.9)) - 0.5;
+    vec3 np = p - g * uPull * uDt / (1.0 + length(g) * uPull * uDt * 4.0) + j * uJit * uDt * (0.3 + sqrt(U));
+    if (!inside(np)) np = p;
+    o = vec4(np, U);
+  }`;
+  class VolParticles {
+    constructor(gl, count) { this.gl = gl; this.vao = gl.createVertexArray(); this.resize(count); }
+    resize(count) {
+      const gl = this.gl, W = 128, H = Math.max(1, Math.ceil(count / W));
+      if (this.P) this.P.forEach(r => free(gl, r));
+      const d = new Float32Array(W * H * 4); for (let i = 0; i < W * H; i++) d[i * 4 + 3] = -1;
+      this.P = [target(gl, W, H, 'rgba32f', d), target(gl, W, H, 'rgba32f', d)]; this.cur = 0; this.W = W; this.H = H; this.count = W * H;
+      if (!VolParticles.prog) VolParticles.prog = program(gl, FULL_VS, VOLP_FS);
+    }
+    update(modes, cph, shape, dt, pull, jit) {
+      const gl = this.gl, pr = VolParticles.prog;
+      gl.bindVertexArray(this.vao); gl.useProgram(pr.p); gl.viewport(0, 0, this.W, this.H);
+      modeUniforms(gl, pr.u, modes, cph);
+      gl.uniform1i(pr.u.uP, 0); gl.uniform1f(pr.u.uSeed, Math.random() * 100); gl.uniform1f(pr.u.uDt, dt); gl.uniform1f(pr.u.uPull, pull); gl.uniform1f(pr.u.uJit, jit);
+      gl.uniform1i(pr.u.uShape, { cube: 0, sphere: 1, cylinder: 2, free: 3 }[shape]);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.P[1 - this.cur].fb); CymGL.bindTex(gl, 0, this.P[this.cur].t);
+      gl.drawArrays(gl.TRIANGLES, 0, 3); this.cur = 1 - this.cur; gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+    get tex() { return this.P[this.cur]; }
+  }
+
+  return { maskData, Grid, Sand, VolParticles, fitLiquid, fitPlate, liquidK, LIQUIDS, PLATES, volumeModes, modeUniforms, PSI_GLSL, psi, insideShape, inVolume, fmt: 'rgba32f', TAU, G0 };
+})();
+
+// ================= Cymatic Laboratory: rendering =================
+// Everything is drawn in object space first (dish, plate and volume all fill -1..1), then placed in the world by
+// one model matrix, so magnification is purely a view change: the simulation never sees it.
+const CymRender = (() => {
+  const { program, M } = CymGL;
+  const TAU = Math.PI * 2;
+
+  const ENV = `
+  uniform vec3 uBg0, uBg1, uLightDir, uLightCol; uniform float uLightMul, uStars;
+  float h13(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }
+  vec3 env(vec3 d) {
+    float h = d.y;
+    vec3 c = mix(uBg0, uBg1, smoothstep(-0.35, 0.9, h));
+    c += uBg1 * 0.35 * exp(-abs(h) * 10.0);                       // a soft horizon band
+    float s = max(dot(d, uLightDir), 0.0);
+    c += uLightCol * (pow(s, 90.0) * 4.0 + pow(s, 8.0) * 0.3);     // the key light: a bright soft box and its halo
+    if (uStars > 0.0) { vec3 q = floor(d * 180.0); float st = step(0.9984, h13(q)); c += st * uStars * vec3(0.8, 0.85, 1.0) * (0.5 + 0.5 * h13(q + 3.0)); }
+    return c;
+  }`;
+  // ---- background: the room around the experiment ----
+  const BG_VS = `#version 300 es
+  uniform mat4 uInvVP; out vec3 vDir;
+  void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2) * 2.0 - 1.0; gl_Position = vec4(p, 0.9999, 1.0);
+    vec4 a = uInvVP * vec4(p, -1.0, 1.0), b = uInvVP * vec4(p, 1.0, 1.0); vDir = b.xyz / b.w - a.xyz / a.w; }`;
+  const BG_FS = `#version 300 es
+  precision highp float; in vec3 vDir; out vec4 o; ${ENV}
+  uniform int uPat; uniform float uPatT, uPatAmt;
+  void main() {
+    vec3 d = normalize(vDir), c = env(d);
+    if (uPat > 0) {   // the app's own light patterns, drawn on the walls of the room around you
+      float r = acos(clamp(d.z * -1.0, -1.0, 1.0)), a = atan(d.y, d.x), m = 1.0;
+      if (uPat == 1) m = 0.5 + 0.5 * sin(6.2832 * (r * 5.0 - uPatT * 0.6));
+      else if (uPat == 2) { float g = fract(r * 6.0 - uPatT * 0.41) , g2 = fract(r * 3.7 + uPatT * 0.45 + 0.37); m = 1.0 - 0.5 * (step(0.5, g) + step(0.5, g2)) * 0.5; }
+      else if (uPat == 3) m = 0.5 + 0.5 * sin(a * 3.0 + r * 8.0 - uPatT * 1.2);
+      c *= mix(1.0, m, uPatAmt);
+    }
+    o = vec4(c * uLightMul, 1.0);
+  }`;
+
+  // ---- liquid / plate surface ----
+  const SURF_VS = `#version 300 es
+  uniform mat4 uVP, uM; uniform sampler2D uS; uniform int uRes; uniform float uHVis, uBase;
+  out vec2 vUv; out vec3 vW; out float vH;
+  void main() {
+    int i = gl_VertexID % (uRes + 1), j = gl_VertexID / (uRes + 1);
+    vec2 uv = vec2(i, j) / float(uRes); vUv = uv;
+    float h = texture(uS, uv).r;
+    vH = h;
+    vec3 p = vec3(uv.x * 2.0 - 1.0, uBase + h * uHVis, uv.y * 2.0 - 1.0);
+    vec4 w = uM * vec4(p, 1.0); vW = w.xyz; gl_Position = uVP * w;
+    gl_PointSize = 2.0;
+  }`;
+  const SURF_FS = `#version 300 es
+  precision highp float;
+  in vec2 vUv; in vec3 vW; in float vH; out vec4 o;
+  uniform sampler2D uS, uMask; uniform mat4 uM; uniform vec3 uEye;
+  uniform float uHVis, uVScale, uAlpha, uRefl, uEmis, uGlow, uFloorY, uHScale, uLocal, uLocalMul;
+  uniform vec3 uTint; uniform int uMat, uQty, uKind, uContours;
+  ${ENV}
+  vec3 viridis(float t) { t = clamp(t, 0.0, 1.0);
+    vec3 c0 = vec3(0.2777, 0.0054, 0.334), c1 = vec3(0.105, 1.4046, 1.3845), c2 = vec3(-0.3309, 0.2148, 0.0951), c3 = vec3(-4.6342, -5.7991, -19.3324), c4 = vec3(6.2283, 14.1799, 56.6905), c5 = vec3(4.7764, -13.7451, -65.353), c6 = vec3(-5.4355, 4.6459, 26.3124);
+    return c0 + t * (c1 + t * (c2 + t * (c3 + t * (c4 + t * (c5 + t * c6))))); }
+  vec3 diverge(float t) { t = clamp(t, -1.0, 1.0); return t < 0.0 ? mix(vec3(0.93), vec3(0.15, 0.35, 0.95), -t) : mix(vec3(0.93), vec3(0.9, 0.18, 0.12), t); }
+  void main() {
+    vec2 n2 = vec2(textureSize(uS, 0));
+    if (texture(uMask, vUv).r < 0.5) discard;
+    float e = 1.0 / n2.x;
+    vec4 s = texture(uS, vUv);
+    float hx = texture(uS, vUv + vec2(e, 0)).r - texture(uS, vUv - vec2(e, 0)).r, hz = texture(uS, vUv + vec2(0, e)).r - texture(uS, vUv - vec2(0, e)).r;
+    vec3 nObj = normalize(vec3(-hx * uHVis / (2.0 * e * 2.0), 1.0, -hz * uHVis / (2.0 * e * 2.0)));
+    vec3 n = normalize(mat3(uM) * nObj), v = normalize(uEye - vW), r = reflect(-v, n);
+    float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+    float h = s.r * uHScale, vel = (s.r - s.g) * uVScale * uHScale, env2 = s.b * uHScale;
+    vec3 L = uLightDir, hv = normalize(L + v);
+    float spec = pow(max(dot(n, hv), 0.0), 240.0) * 6.0, diff = max(dot(n, L), 0.0);
+    vec3 refl = env(r), col; float alpha = 1.0, emis = 0.0;
+    // what lies under clear material: the dish floor with a faint grid, seen through the bent surface
+    vec2 fuv = vUv * 2.0 - 1.0 + nObj.xz * 0.12;
+    float grid = smoothstep(0.03, 0.0, abs(fract(fuv.x * 6.0) - 0.5) - 0.47) + smoothstep(0.03, 0.0, abs(fract(fuv.y * 6.0) - 0.5) - 0.47);
+    vec3 under = uTint * 0.22 + vec3(0.015) + grid * 0.04 * uTint;
+    if (uMat == 0) {                       // clear water
+      col = mix(under * (0.55 + 0.45 * diff), refl, fres * uRefl) + spec * uLightCol + pow(max(dot(n, hv), 0.0), 30.0) * 0.12 * uLightCol;
+    } else if (uMat == 1) {                // mercury
+      col = refl * vec3(0.78, 0.8, 0.84) * (0.55 + 0.45 * uRefl) + spec * uLightCol * 1.5;
+    } else if (uMat == 2) {                // iridescent: thin film, its color set by thickness and viewing angle
+      float th = 1.2 + h * 0.6 + env2 * 0.3, ct = max(dot(n, v), 0.0);
+      vec3 film = 0.5 + 0.5 * cos(6.2832 * (th * (1.3 + ct) + vec3(0.0, 0.33, 0.67)));
+      col = mix(under * 0.5, film * (0.4 + refl * 0.6), 0.55 + 0.45 * fres) + spec * uLightCol;
+    } else if (uMat == 3) {                // bioluminescent: glows where the surface moves fastest
+      emis = smoothstep(0.05, 0.9, abs(vel)) + 0.25 * smoothstep(0.2, 1.4, env2);
+      col = vec3(0.01, 0.02, 0.04) + refl * fres * 0.4 * uRefl + uTint * emis * 1.6 * uEmis;
+    } else if (uMat == 4) {                // liquid gold
+      col = refl * vec3(1.0, 0.76, 0.33) * (0.5 + 0.5 * uRefl) + spec * vec3(1.0, 0.9, 0.6) * 1.4 + vec3(0.06, 0.04, 0.0) * diff;
+    } else if (uMat == 5) {                // emissive geometry: glowing contours of equal height
+      float c = abs(fract(h * 3.0 + 0.5) - 0.5), w = fwidth(h * 3.0);
+      emis = smoothstep(w * 1.5, 0.0, c) + 0.15 * smoothstep(0.3, 1.2, abs(h));
+      col = vec3(0.01) + refl * fres * 0.25 * uRefl + uTint * emis * 1.8 * uEmis;
+    } else if (uMat == 6) {                // translucent crystal: faceted normals, strong sparkle
+      vec3 fn = normalize(floor(nObj * 5.0 + 0.5) / 5.0), wn = normalize(mat3(uM) * fn), rr = reflect(-v, wn);
+      float f2 = 0.08 + 0.92 * pow(1.0 - max(dot(wn, v), 0.0), 3.0);
+      col = mix(under * 0.8 + uTint * 0.25, env(rr) * 1.2, f2 * uRefl) + pow(max(dot(wn, normalize(L + v)), 0.0), 80.0) * 3.0 * uLightCol;
+      alpha = 0.92;
+    } else if (uMat == 8) {                // scientific: height, velocity (pressure in linear theory) or amplitude
+      float q = uQty == 0 ? h * 0.8 : uQty == 1 ? vel * 0.7 : env2 * 0.7;
+      col = uQty == 2 ? viridis(q) : diverge(q);
+      col *= 0.75 + 0.25 * diff;
+      if (uContours == 1) { float c = abs(fract(q * 8.0) - 0.5), w = fwidth(q * 8.0); col = mix(col, vec3(0.05), smoothstep(w * 1.2, 0.0, c) * 0.6); }
+    } else {                                // plate (uMat 9): the metal under the sand
+      col = mix(uTint * (0.35 + 0.65 * diff), refl * uTint, 0.35 * uRefl) + spec * uLightCol * 0.6;
+    }
+    // localized geometry illumination: crests light up; it can follow the flicker separately from the room
+    if (uLocal > 0.0) { float crest = smoothstep(0.3, 1.2, h); col += uTint * crest * uLocal * uLocalMul * 1.5; emis = max(emis, crest * uLocal); }
+    col += col * emis * uGlow * 0.8 + uTint * emis * emis * uGlow * 0.6;
+    alpha *= uAlpha;
+    o = vec4(col * uLightMul, alpha);
+  }`;
+
+  // ---- points: luminous-particle liquid, plate sand, volume particles ----
+  const PTS_VS = `#version 300 es
+  uniform mat4 uVP, uM; uniform sampler2D uP; uniform int uW, uKind, uRes; uniform float uSize, uHVis, uBase, uView; uniform sampler2D uS, uMask;
+  out float vA; out vec3 vC;
+  uniform vec3 uTint;
+  void main() {
+    vec3 p; vA = 1.0; vC = uTint;
+    if (uKind == 0) {   // liquid surface as particles
+      int i = gl_VertexID % (uRes + 1), j = gl_VertexID / (uRes + 1); vec2 uv = vec2(i, j) / float(uRes);
+      vec4 s = texture(uS, uv); if (texture(uMask, uv).r < 0.5) { gl_Position = vec4(2, 2, 2, 1); return; }
+      p = vec3(uv.x * 2.0 - 1.0, uBase + s.r * uHVis, uv.y * 2.0 - 1.0); vA = 0.35 + clamp(abs(s.r - s.g) * 20.0 + s.b * 0.4, 0.0, 1.2);
+    } else if (uKind == 1) {   // sand grain
+      vec4 q = texelFetch(uP, ivec2(gl_VertexID % uW, gl_VertexID / uW), 0);
+      if (q.x < 0.0) { gl_Position = vec4(2, 2, 2, 1); return; }
+      float hop = min(q.z, 1.5) * fract(sin(float(gl_VertexID) * 12.9898) * 43758.5);
+      p = vec3(q.x * 2.0 - 1.0, uBase + 0.004 + hop * 0.02, q.y * 2.0 - 1.0); vA = 1.0;
+    } else {   // volume particle
+      vec4 q = texelFetch(uP, ivec2(gl_VertexID % uW, gl_VertexID / uW), 0);
+      p = q.xyz; vA = 0.25 + 0.75 * exp(-q.w * 2.0);
+      vC = mix(uTint, vec3(1.0), 0.25 * exp(-q.w * 4.0));
+    }
+    vec4 w = uM * vec4(p, 1.0); gl_Position = uVP * w;
+    gl_PointSize = clamp(uSize * uView / max(gl_Position.w, 0.02), 1.0, 48.0);
+  }`;
+  const PTS_FS = `#version 300 es
+  precision highp float; in float vA; in vec3 vC; out vec4 o; uniform float uGlow, uLightMul; uniform int uSoft;
+  void main() { vec2 d = gl_PointCoord - 0.5; float r = dot(d, d) * 4.0; if (r > 1.0) discard;
+    float a = uSoft == 1 ? exp(-r * 3.0) : 1.0 - smoothstep(0.6, 1.0, r);
+    o = vec4(vC * vA * (1.0 + uGlow) * uLightMul, a * min(1.0, vA)); }`;
+
+  // ---- container (dish walls and floor, plate edge) ----
+  const SOLID_VS = `#version 300 es
+  layout(location = 0) in vec3 aP; layout(location = 1) in vec3 aN;
+  uniform mat4 uVP, uM; out vec3 vW, vN;
+  void main() { vec4 w = uM * vec4(aP, 1.0); vW = w.xyz; vN = mat3(uM) * aN; gl_Position = uVP * w; }`;
+  const SOLID_FS = `#version 300 es
+  precision highp float; in vec3 vW, vN; out vec4 o; uniform vec3 uEye, uCol; uniform float uA, uRefl; ${ENV}
+  void main() { vec3 n = normalize(vN), v = normalize(uEye - vW); if (dot(n, v) < 0.0) n = -n;
+    float f = 0.06 + 0.94 * pow(1.0 - max(dot(n, v), 0.0), 4.0);
+    vec3 c = uCol * (0.25 + 0.75 * max(dot(n, uLightDir), 0.0)) + env(reflect(-v, n)) * f * uRefl;
+    o = vec4(c * uLightMul, mix(uA, 1.0, f * 0.6)); }`;
+  const LINE_VS = `#version 300 es
+  layout(location = 0) in vec3 aP; uniform mat4 uVP, uM; void main() { gl_Position = uVP * uM * vec4(aP, 1.0); }`;
+  const LINE_FS = `#version 300 es
+  precision highp float; out vec4 o; uniform vec4 uCol; uniform float uLightMul; void main() { o = vec4(uCol.rgb * uLightMul, uCol.a); }`;
+
+  // ---- volume: ray-marched isosurfaces / glowing fog, and contour slices ----
+  const VOL_VS = `#version 300 es
+  layout(location = 0) in vec3 aP; uniform mat4 uVP, uM; out vec3 vO;
+  void main() { vO = aP; gl_Position = uVP * uM * vec4(aP, 1.0); }`;
+  const VOL_FS = `#version 300 es
+  precision highp float; in vec3 vO; out vec4 o;
+  uniform vec3 uEyeO; uniform int uSteps, uShape, uVis; uniform float uIso, uLightMul, uAlpha, uGlow; uniform vec3 uTint, uTint2;
+  ${CymSim.PSI_GLSL}
+  bool inside(vec3 p) { return uShape == 1 || uShape == 3 ? dot(p, p) <= 1.0 : uShape == 2 ? dot(p.xz, p.xz) <= 1.0 && abs(p.y) <= 1.0 : all(lessThanEqual(abs(p), vec3(1.0))); }
+  vec2 box(vec3 ro, vec3 rd) { vec3 m = 1.0 / rd, n = -m * ro, k = abs(m); vec3 t1 = n - k, t2 = n + k; return vec2(max(max(t1.x, t1.y), t1.z), min(min(t2.x, t2.y), t2.z)); }
+  void main() {
+    vec3 ro = uEyeO, rd = normalize(vO - uEyeO);
+    vec2 t = box(ro, rd); float t0 = max(t.x, 0.0), t1 = t.y; if (t1 <= t0) discard;
+    float dt = (t1 - t0) / float(uSteps), tt = t0 + dt * 0.5;
+    vec4 acc = vec4(0);
+    float prev = 0.0; bool first = true;
+    for (int i = 0; i < 96; i++) {
+      if (i >= uSteps || acc.a > 0.96) break;
+      vec3 p = ro + rd * tt;
+      if (inside(p)) {
+        vec2 f = field(p);
+        if (uVis == 1) {   // isosurfaces of instantaneous pressure at +iso (warm) and -iso (cool)
+          float s = f.x;
+          if (!first && (sign(prev - uIso) != sign(s - uIso) || sign(prev + uIso) != sign(s + uIso))) {
+            float e = 0.03;
+            vec3 g = vec3(field(p + vec3(e,0,0)).x - field(p - vec3(e,0,0)).x, field(p + vec3(0,e,0)).x - field(p - vec3(0,e,0)).x, field(p + vec3(0,0,e)).x - field(p - vec3(0,0,e)).x);
+            vec3 n = normalize(g + 1e-6); float l = 0.35 + 0.65 * abs(dot(n, normalize(vec3(0.4, 0.8, 0.3)))), rim = pow(1.0 - abs(dot(n, rd)), 2.0);
+            vec3 c = (s > 0.0 ? uTint : uTint2) * l + rim * 0.5;
+            float a = uAlpha * (0.45 + 0.4 * rim);
+            acc.rgb += (1.0 - acc.a) * c * a; acc.a += (1.0 - acc.a) * a;
+          }
+          prev = s; first = false;
+        } else {           // glowing fog: brightness from the time-averaged pressure (where the sound is strongest)
+          float d = f.y / (0.25 + f.y), dd = d * d;                  // 0..1: quiet regions stay clear
+          vec3 c = mix(uTint2, uTint, clamp(f.x * 0.5 + 0.5, 0.0, 1.0));
+          float a = 1.0 - exp(-dd * dt * 2.2 * uAlpha);
+          acc.rgb += (1.0 - acc.a) * c * a * (0.8 + uGlow * 0.6); acc.a += (1.0 - acc.a) * a * 0.85;
+        }
+      } else first = true;
+      tt += dt;
+    }
+    if (acc.a < 0.003) discard;
+    o = vec4(acc.rgb * uLightMul, acc.a);
+  }`;
+  const SLICE_FS = `#version 300 es
+  precision highp float; in vec3 vO; out vec4 o;
+  uniform int uShape; uniform float uLightMul, uAlpha; uniform vec3 uTint, uTint2;
+  ${CymSim.PSI_GLSL}
+  bool inside(vec3 p) { return uShape == 1 || uShape == 3 ? dot(p, p) <= 1.0 : uShape == 2 ? dot(p.xz, p.xz) <= 1.0 && abs(p.y) <= 1.0 : all(lessThanEqual(abs(p), vec3(1.0))); }
+  void main() {
+    if (!inside(vO)) discard;
+    vec2 f = field(vO); float q = f.x * 3.0;
+    float c = abs(fract(q + 0.5) - 0.5), w = fwidth(q);
+    float line = smoothstep(w * 1.5, 0.0, c), node = smoothstep(0.08, 0.0, sqrt(f.y)) ;   // nodes: where it never moves
+    vec3 col = mix(uTint2, uTint, clamp(f.x * 0.5 + 0.5, 0.0, 1.0)) * (0.15 + line) + vec3(1.0) * node * 0.6;
+    o = vec4(col * uLightMul, (0.12 + line * 0.75 + node * 0.4) * uAlpha);
+  }`;
+
+  // ---- HUD: a small canvas panel (VR wrist panel) ----
+  const HUD_VS = `#version 300 es
+  layout(location = 0) in vec3 aP; uniform mat4 uVP, uM; out vec2 vUv; void main() { vUv = aP.xy * 0.5 + 0.5; gl_Position = uVP * uM * vec4(aP, 1.0); }`;
+  const HUD_FS = `#version 300 es
+  precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uT; void main() { vec4 c = texture(uT, vec2(vUv.x, 1.0 - vUv.y)); if (c.a < 0.02) discard; o = c; }`;
+
+  // ---------- geometry ----------
+  function outline(shape, sides, n) {   // container outline at radius 0.96 (same as the simulation mask)
+    const R = 0.96, pts = [];
+    if (shape === 'circle') { for (let i = 0; i < n; i++) { const a = i / n * TAU; pts.push([Math.cos(a) * R, Math.sin(a) * R]); } return pts; }
+    const k = { square: 4, triangle: 3, hexagon: 6, polygon: Math.max(3, sides | 0) }[shape] || 4;
+    const rot = shape === 'square' ? Math.PI / 4 : shape === 'triangle' ? -Math.PI / 2 : shape === 'hexagon' ? 0 : -Math.PI / 2;
+    for (let i = 0; i < k; i++) { const a = rot + i * TAU / k; pts.push([Math.cos(a) * R, Math.sin(a) * R]); }
+    return pts;
+  }
+  // Dish: floor, inner and outer walls, rim. Plate: a thin slab. Returns interleaved position/normal triangles.
+  function containerMesh(shape, sides, kind) {
+    const pts = outline(shape, sides, 128), v = [];
+    const tri = (a, b, c, n) => v.push(...a, ...n, ...b, ...n, ...c, ...n);
+    const top = kind === 'plate' ? 0 : 0.12, bot = kind === 'plate' ? -0.03 : -0.22, out = kind === 'plate' ? 1.0 : 1.05;
+    const N = pts.length;
+    for (let i = 0; i < N; i++) {
+      const [x0, z0] = pts[i], [x1, z1] = pts[(i + 1) % N];
+      const nx = (z1 - z0), nz = -(x1 - x0), nl = Math.hypot(nx, nz), n = [nx / nl, 0, nz / nl];
+      const ni = n.map(c => -c);
+      const o0 = [x0 * out, z0 * out], o1 = [x1 * out, z1 * out];
+      if (kind !== 'plate') {
+        tri([x0, bot, z0], [x1, bot, z1], [x1, top, z1], ni); tri([x0, bot, z0], [x1, top, z1], [x0, top, z0], ni);           // inner wall
+        tri([0, bot, 0], [x1, bot, z1], [x0, bot, z0], [0, 1, 0]);                                                           // floor
+        tri([o0[0], top, o0[1]], [x1, top, z1], [o1[0], top, o1[1]], [0, 1, 0]); tri([o0[0], top, o0[1]], [x0, top, z0], [x1, top, z1], [0, 1, 0]);   // rim
+      }
+      tri([o0[0], bot - 0.02, o0[1]], [o1[0], top, o1[1]], [o1[0], bot - 0.02, o1[1]], n); tri([o0[0], bot - 0.02, o0[1]], [o0[0], top, o0[1]], [o1[0], top, o1[1]], n);   // outer wall / edge
+      tri([0, bot - 0.02, 0], [o0[0], bot - 0.02, o0[1]], [o1[0], bot - 0.02, o1[1]], [0, -1, 0]);
+    }
+    return new Float32Array(v);
+  }
+  function volumeLines(shape) {
+    const v = [], seg = (a, b) => v.push(...a, ...b), ring = (f, n = 96) => { for (let i = 0; i < n; i++) seg(f(i / n * TAU), f((i + 1) / n * TAU)); };
+    if (shape === 'cube') { const c = [-1, 1]; for (const a of c) for (const b of c) { seg([-1, a, b], [1, a, b]); seg([a, -1, b], [a, 1, b]); seg([a, b, -1], [a, b, 1]); } }
+    else if (shape === 'cylinder') { ring(t => [Math.cos(t), 1, Math.sin(t)]); ring(t => [Math.cos(t), -1, Math.sin(t)]); for (let i = 0; i < 8; i++) { const t = i / 8 * TAU; seg([Math.cos(t), -1, Math.sin(t)], [Math.cos(t), 1, Math.sin(t)]); } }
+    else { ring(t => [Math.cos(t), 0, Math.sin(t)]); ring(t => [Math.cos(t), Math.sin(t), 0]); ring(t => [0, Math.cos(t), Math.sin(t)]); }
+    return new Float32Array(v);
+  }
+  const CUBE = new Float32Array([-1,-1,-1, 1,-1,-1, 1,1,-1, -1,-1,-1, 1,1,-1, -1,1,-1,  -1,-1,1, 1,1,1, 1,-1,1, -1,-1,1, -1,1,1, 1,1,1,
+    -1,-1,-1, -1,1,1, -1,-1,1, -1,-1,-1, -1,1,-1, -1,1,1,  1,-1,-1, 1,-1,1, 1,1,1, 1,-1,-1, 1,1,1, 1,1,-1,
+    -1,-1,-1, -1,-1,1, 1,-1,1, -1,-1,-1, 1,-1,1, 1,-1,-1,  -1,1,-1, 1,1,1, -1,1,1, -1,1,-1, 1,1,-1, 1,1,1]);
+  const SLICES = new Float32Array([-1,0,-1, 1,0,-1, 1,0,1, -1,0,-1, 1,0,1, -1,0,1,  0,-1,-1, 0,1,-1, 0,1,1, 0,-1,-1, 0,1,1, 0,-1,1,  -1,-1,0, 1,-1,0, 1,1,0, -1,-1,0, 1,1,0, -1,1,0]);
+
+  class Renderer {
+    constructor(gl) {
+      this.gl = gl;
+      this.p = {
+        bg: program(gl, BG_VS, BG_FS), surf: program(gl, SURF_VS, SURF_FS), pts: program(gl, PTS_VS, PTS_FS),
+        solid: program(gl, SOLID_VS, SOLID_FS), line: program(gl, LINE_VS, LINE_FS), hud: program(gl, HUD_VS, HUD_FS)
+      };
+      this.volProg = null;   // compiled on first use (volume shaders are the heaviest)
+      this.empty = gl.createVertexArray();
+      this.gridRes = 0; this.gridIdx = null; this.gridVao = gl.createVertexArray();
+      this.cont = this.buf(null); this.lines = this.buf(null, 3); this.cube = this.buf(CUBE, 3); this.slices = this.buf(SLICES, 3);
+      this.hudQuad = this.buf(new Float32Array([-1,-1,0, 1,-1,0, 1,1,0, -1,-1,0, 1,1,0, -1,1,0]), 3);
+      this.dyn = this.buf(new Float32Array(64), 3);
+      this.contKey = ''; this.lineKey = '';
+    }
+    get vol() {
+      if (!this.volProg) { const gl = this.gl; this.volProg = { march: program(gl, VOL_VS, VOL_FS), slice: program(gl, VOL_VS, SLICE_FS) }; }
+      return this.volProg;
+    }
+    buf(data, stride) {   // a VAO with position (and normal when stride is 6)
+      const gl = this.gl, vao = gl.createVertexArray(), b = gl.createBuffer();
+      gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+      if (data) gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+      const s = (stride || 6) * 4;
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, s, 0);
+      if (!stride || stride === 6) { gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, s, 12); }
+      gl.bindVertexArray(null);
+      return { vao, b, n: data ? data.length / ((stride || 6)) : 0 };
+    }
+    setData(o, data, stride) { const gl = this.gl; gl.bindBuffer(gl.ARRAY_BUFFER, o.b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW); o.n = data.length / (stride || 6); }
+    gridMesh(res) {
+      if (res === this.gridRes) return;
+      const gl = this.gl, idx = new Uint32Array(res * res * 6); let k = 0;
+      for (let j = 0; j < res; j++) for (let i = 0; i < res; i++) { const a = j * (res + 1) + i, b = a + 1, c = a + res + 1, d = c + 1; idx.set([a, c, b, b, c, d], k); k += 6; }
+      gl.bindVertexArray(this.gridVao);
+      if (!this.gridIdx) this.gridIdx = gl.createBuffer();
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.gridIdx); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
+      gl.bindVertexArray(null); this.gridRes = res;
+    }
+    envUniforms(u, V) {
+      const gl = this.gl;
+      gl.uniform3fv(u.uBg0, V.bg0); gl.uniform3fv(u.uBg1, V.bg1); gl.uniform3fv(u.uLightDir, V.lightDir); gl.uniform3fv(u.uLightCol, V.lightCol);
+      if (u.uLightMul) gl.uniform1f(u.uLightMul, V.lightMul); if (u.uStars) gl.uniform1f(u.uStars, V.stars);
+    }
+    // Draw one view. V: frame description from the lab (matrices, settings, simulation textures).
+    draw(view, V) {
+      const gl = this.gl, P = this.p, Mm = V.model, VP = M.mul(view.proj, view.view);
+      const eye = view.eye;
+      gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.disable(gl.CULL_FACE);
+      // background
+      gl.depthMask(false); gl.bindVertexArray(this.empty); gl.useProgram(P.bg.p);
+      gl.uniformMatrix4fv(P.bg.u.uInvVP, false, M.inv(VP)); this.envUniforms(P.bg.u, V);
+      gl.uniform1i(P.bg.u.uPat, V.bgPat); gl.uniform1f(P.bg.u.uPatT, V.patT); gl.uniform1f(P.bg.u.uPatAmt, V.patAmt);
+      gl.drawArrays(gl.TRIANGLES, 0, 3); gl.depthMask(true);
+      const env = V.env;
+      if (env === 'liquid' || env === 'plate') {
+        // container
+        const ck = env + V.shape + V.sides;
+        if (ck !== this.contKey) { this.setData(this.cont, containerMesh(V.shape, V.sides, env === 'plate' ? 'plate' : 'dish')); this.contKey = ck; }
+        gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.useProgram(P.solid.p); gl.uniformMatrix4fv(P.solid.u.uVP, false, VP); gl.uniformMatrix4fv(P.solid.u.uM, false, Mm);
+        gl.uniform3fv(P.solid.u.uEye, eye); this.envUniforms(P.solid.u, V);
+        gl.uniform3fv(P.solid.u.uCol, env === 'plate' ? V.plateCol : [0.08, 0.09, 0.11]); gl.uniform1f(P.solid.u.uA, env === 'plate' ? 1 : 0.55); gl.uniform1f(P.solid.u.uRefl, 0.8);
+        gl.bindVertexArray(this.cont.vao); gl.drawArrays(gl.TRIANGLES, 0, this.cont.n);
+        // surface
+        this.gridMesh(V.meshRes);
+        const S = V.grid.display;
+        if (V.maskTex) { gl.bindTexture(gl.TEXTURE_2D, V.maskTex); }
+        if (env === 'liquid' && V.mat === 7) {   // luminous particles
+          gl.blendFunc(gl.SRC_ALPHA, gl.ONE); gl.depthMask(false);
+          gl.useProgram(P.pts.p); const u = P.pts.u;
+          gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, Mm); gl.uniform1i(u.uKind, 0); gl.uniform1i(u.uRes, V.meshRes);
+          gl.uniform1f(u.uHVis, V.hVis); gl.uniform1f(u.uBase, 0); gl.uniform1f(u.uSize, 0.0035 * V.scale * 2); gl.uniform1f(u.uView, view.pxScale);
+          gl.uniform3fv(u.uTint, V.tint); gl.uniform1f(u.uGlow, V.glow); gl.uniform1f(u.uLightMul, V.lightMul); gl.uniform1i(u.uSoft, 1);
+          CymGL.bindTex(gl, 0, S.t); CymGL.bindTex(gl, 1, V.grid.mask); gl.uniform1i(u.uS, 0); gl.uniform1i(u.uMask, 1);
+          gl.bindVertexArray(this.empty); gl.drawArrays(gl.POINTS, 0, (V.meshRes + 1) ** 2);
+          gl.depthMask(true); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        } else {
+          gl.useProgram(P.surf.p); const u = P.surf.u;
+          gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, Mm); gl.uniform3fv(u.uEye, eye); this.envUniforms(u, V);
+          gl.uniform1i(u.uRes, V.meshRes); gl.uniform1f(u.uHVis, V.hVis); gl.uniform1f(u.uBase, env === 'plate' ? 0.001 : 0);
+          gl.uniform1f(u.uVScale, V.vScale); gl.uniform1f(u.uHScale, V.hScale); gl.uniform1f(u.uAlpha, V.alpha); gl.uniform1f(u.uRefl, V.refl);
+          gl.uniform1f(u.uEmis, V.emis); gl.uniform1f(u.uGlow, V.glow); gl.uniform3fv(u.uTint, V.tint);
+          gl.uniform1i(u.uMat, env === 'plate' && V.mat !== 8 ? 9 : V.mat); gl.uniform1i(u.uQty, V.qty); gl.uniform1i(u.uContours, V.contours ? 1 : 0);
+          gl.uniform1f(u.uLocal, V.local); gl.uniform1f(u.uLocalMul, V.localMul);
+          CymGL.bindTex(gl, 0, S.t); CymGL.bindTex(gl, 1, V.maskTex || V.grid.mask); gl.uniform1i(u.uS, 0); gl.uniform1i(u.uMask, 1);
+          gl.bindVertexArray(this.gridVao); gl.drawElements(gl.TRIANGLES, V.meshRes * V.meshRes * 6, gl.UNSIGNED_INT, 0);
+        }
+        if (env === 'plate' && V.sand) {   // sand grains
+          gl.useProgram(P.pts.p); const u = P.pts.u;
+          gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, Mm); gl.uniform1i(u.uKind, 1); gl.uniform1i(u.uW, V.sand.W);
+          gl.uniform1f(u.uBase, 0.001); gl.uniform1f(u.uSize, 0.0016 * V.scale * 2 * V.grain); gl.uniform1f(u.uView, view.pxScale);
+          gl.uniform3fv(u.uTint, V.sandCol); gl.uniform1f(u.uGlow, V.mat === 3 || V.mat === 5 ? V.glow : 0); gl.uniform1f(u.uLightMul, V.lightMul); gl.uniform1i(u.uSoft, 0);
+          CymGL.bindTex(gl, 2, V.sand.tex.t); gl.uniform1i(u.uP, 2);
+          gl.bindVertexArray(this.empty); gl.drawArrays(gl.POINTS, 0, V.sand.count);
+        }
+      } else if (env === 'volume') {
+        const lk = V.vshape; if (lk !== this.lineKey) { this.setData(this.lines, volumeLines(V.vshape), 3); this.lineKey = lk; }
+        gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        if (V.vshape !== 'free') {
+          gl.useProgram(P.line.p); gl.uniformMatrix4fv(P.line.u.uVP, false, VP); gl.uniformMatrix4fv(P.line.u.uM, false, Mm);
+          gl.uniform4fv(P.line.u.uCol, [V.tint[0] * 0.5 + 0.2, V.tint[1] * 0.5 + 0.2, V.tint[2] * 0.5 + 0.2, 0.5]); gl.uniform1f(P.line.u.uLightMul, V.lightMul);
+          gl.bindVertexArray(this.lines.vao); gl.drawArrays(gl.LINES, 0, this.lines.n);
+        }
+        const shapeI = { cube: 0, sphere: 1, cylinder: 2, free: 3 }[V.vshape];
+        if (V.vis === 'particles') {
+          gl.blendFunc(gl.SRC_ALPHA, gl.ONE); gl.depthMask(false);
+          gl.useProgram(P.pts.p); const u = P.pts.u;
+          gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, Mm); gl.uniform1i(u.uKind, 2); gl.uniform1i(u.uW, V.vparts.W);
+          gl.uniform1f(u.uSize, 0.011 * V.scale * 2); gl.uniform1f(u.uView, view.pxScale); gl.uniform3fv(u.uTint, V.tint);
+          gl.uniform1f(u.uGlow, V.glow); gl.uniform1f(u.uLightMul, V.lightMul); gl.uniform1i(u.uSoft, 1);
+          CymGL.bindTex(gl, 2, V.vparts.tex.t); gl.uniform1i(u.uP, 2);
+          gl.bindVertexArray(this.empty); gl.drawArrays(gl.POINTS, 0, V.vparts.count);
+          gl.depthMask(true); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        } else if (V.vis === 'wire') {
+          const pr = this.vol.slice; gl.useProgram(pr.p); const u = pr.u; gl.depthMask(false);
+          gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, Mm); gl.uniform1i(u.uShape, shapeI);
+          gl.uniform1f(u.uLightMul, V.lightMul); gl.uniform1f(u.uAlpha, V.alpha); gl.uniform3fv(u.uTint, V.tint); gl.uniform3fv(u.uTint2, V.tint2);
+          CymSim.modeUniforms(gl, u, V.modes, V.cph);
+          gl.bindVertexArray(this.slices.vao); gl.drawArrays(gl.TRIANGLES, 0, 18); gl.depthMask(true);
+        } else {
+          const pr = this.vol.march; gl.useProgram(pr.p); const u = pr.u;
+          gl.enable(gl.CULL_FACE); gl.cullFace(gl.FRONT);   // draw the far faces so it still works from inside the volume
+          gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, Mm);
+          gl.uniform3fv(u.uEyeO, M.xf(M.inv(Mm), eye)); gl.uniform1i(u.uSteps, V.steps); gl.uniform1i(u.uShape, shapeI); gl.uniform1i(u.uVis, V.vis === 'iso' ? 1 : 2);
+          gl.uniform1f(u.uIso, V.iso); gl.uniform1f(u.uLightMul, V.lightMul); gl.uniform1f(u.uAlpha, V.alpha); gl.uniform1f(u.uGlow, V.glow);
+          gl.uniform3fv(u.uTint, V.tint); gl.uniform3fv(u.uTint2, V.tint2);
+          CymSim.modeUniforms(gl, u, V.modes, V.cph);
+          gl.depthMask(false); gl.bindVertexArray(this.cube.vao); gl.drawArrays(gl.TRIANGLES, 0, 36); gl.depthMask(true);
+          gl.disable(gl.CULL_FACE);
+        }
+      }
+      // controllers and HUD (VR)
+      if (V.rays && V.rays.length) {
+        const d = []; V.rays.forEach(r => d.push(...r[0], ...r[1]));
+        this.setData(this.dyn, new Float32Array(d), 3);
+        gl.useProgram(P.line.p); gl.uniformMatrix4fv(P.line.u.uVP, false, VP); gl.uniformMatrix4fv(P.line.u.uM, false, M.ident());
+        gl.uniform4fv(P.line.u.uCol, [0.8, 0.85, 1.0, 0.55]); gl.uniform1f(P.line.u.uLightMul, 1);
+        gl.bindVertexArray(this.dyn.vao); gl.drawArrays(gl.LINES, 0, this.dyn.n);
+      }
+      if (V.hud) {
+        gl.useProgram(P.hud.p); gl.uniformMatrix4fv(P.hud.u.uVP, false, VP); gl.uniformMatrix4fv(P.hud.u.uM, false, V.hud.m);
+        CymGL.bindTex(gl, 0, V.hud.tex); gl.uniform1i(P.hud.u.uT, 0);
+        gl.bindVertexArray(this.hudQuad.vao); gl.drawArrays(gl.TRIANGLES, 0, 6);
+      }
+      gl.disable(gl.BLEND); gl.bindVertexArray(null);
+    }
+  }
+  return { Renderer };
+})();
+
+// ================= Cymatic Laboratory: controller =================
+const CymLab = (() => {
+  const { M, Q } = CymGL, TAU = Math.PI * 2;
+  // ---------- settings (a preset is a complete copy of this) ----------
+  const DEF = {
+    env: 'liquid',
+    liquid: { fluid: 'water', rho: 1000, sigma: 72, nu: 1, gravity: 9.81, depth: 4, size: 90, shape: 'circle', sides: 7, accel: 1.5, diss: 0.6, wall: 0.03, nl: 0.8, scale: 0.25 },
+    plate: { material: 'steel', thick: 1, size: 240, shape: 'square', sides: 5, q: 60, grains: 16384, grain: 1, scale: 1 },
+    volume: { shape: 'sphere', size: 0.5, sound: 343, q: 30, srcAt: 'off', vis: 'particles', count: 16384, iso: 0.35, scale: 1 },
+    couple: { mode: 'dominant', strength: 1, maxN: 6, mapLo: 80, mapHi: 1000, simLo: 12, simHi: 90 },
+    audio: { source: 'gen', pitch: 200, beat: 0, gmode: 'single', wave: 'sine', vol: 35, sens: 1, gateDb: -72, lo: 40, hi: 5000, smooth: 0.6, taps: true },
+    look: { mat: 0, tint: '#8fd3ff', tint2: '#ff8a5c', alpha: 1, refl: 1, emis: 1, glow: 0.4, bg: 'night', lightAz: 35, lightEl: 50, qty: 0, contours: false, height: 1, sand: '#f2e6c8', grain: 1 },
+    view: { mag: 1, yaw: 0.7, pitch: 0.62, speed: 1 },
+    illum: { mode: 'continuous', phase: 0, drift: 15, pat: 1, patAmt: 0.5 },
+    flick: { on: false, hz: 8, duty: 0.5, intensity: 0.35, phase: 0, target: 'scene' },
+    med: { sweep: 'off', lo: 160, hi: 320, period: 90, trans: 6, breath: false, mins: 15 },
+    perf: { res: 256, quality: 'auto', diag: false }
+  };
+  const clone = o => JSON.parse(JSON.stringify(o));
+  const merge = (a, b) => { for (const k in b) { if (b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && a[k] && typeof a[k] === 'object') merge(a[k], b[k]); else a[k] = b[k]; } return a; };
+  const L = merge(clone(DEF), store.get('gf-cym-last') || {});
+  if (!store.get('gf-cym-last')) { L.audio.pitch = state.pitch || 200; L.audio.vol = state.toneVol ?? 35; L.audio.gmode = state.bin ? 'bin' : state.mono ? 'mono' : state.iso ? 'iso' : 'single'; if (L.audio.gmode !== 'single' && L.audio.gmode !== 'iso') L.audio.beat = Math.min(40, state.hz || 10); }
+
+  // ---------- presets: parameters only, never canned pictures ----------
+  const PRESETS = [
+    { name: 'Liquid Mandala', note: 'Water in a round dish shaken at 60 Hz: Faraday waves settle into a ring-bound mandala.',
+      cfg: { env: 'liquid', liquid: { fluid: 'water', size: 90, depth: 4, shape: 'circle', accel: 1.6, wall: 0.08, nl: 0.7, scale: 0.25 }, audio: { source: 'gen', pitch: 240, gmode: 'single' }, look: { mat: 0, bg: 'night', tint: '#8fd3ff' }, illum: { mode: 'continuous' }, view: { mag: 1 } } },
+    { name: 'Harmonic Cathedral', note: 'A one-metre cube of air. The tone walks slowly through just-intonation steps and the standing-wave architecture rebuilds itself at each one.',
+      cfg: { env: 'volume', volume: { shape: 'cube', size: 0.6, vis: 'iso', iso: 0.35, q: 25 }, audio: { source: 'gen', pitch: 140, gmode: 'single' }, couple: { mode: 'polyphonic' }, look: { tint: '#ffcf6b', tint2: '#6bc6ff', alpha: 0.8, bg: 'night' }, med: { sweep: 'harmonic', lo: 140, period: 140, trans: 8 } } },
+    { name: 'Mercury Ocean', note: 'A wide hexagonal pool of mercury at low frequency, magnified so the waves read as an ocean.',
+      cfg: { env: 'liquid', liquid: { fluid: 'mercury', size: 220, depth: 6, shape: 'hexagon', accel: 1.2, scale: 0.25 }, audio: { source: 'gen', pitch: 96 }, look: { mat: 1, bg: 'dawn', height: 1.6 }, view: { mag: 5, pitch: 0.28 } } },
+    { name: 'Resonant Sphere', note: 'A sphere of air half a metre across, driven at its first resonance. Glowing particles gather on the pressure nodes.',
+      cfg: { env: 'volume', volume: { shape: 'sphere', size: 0.5, vis: 'particles', q: 40 }, audio: { source: 'gen', pitch: 227.3 }, couple: { mode: 'dominant' }, look: { tint: '#7fe8ff', glow: 0.6, bg: 'void' } } },
+    { name: 'Harmonic Interference', note: 'Two tones a fifth apart (200 and 300 Hz) shake a square dish at once. Their patterns interfere instead of taking turns.',
+      cfg: { env: 'liquid', liquid: { fluid: 'water', size: 110, shape: 'square', accel: 1.8, scale: 0.25 }, audio: { source: 'gen', pitch: 200, beat: 100, gmode: 'mono' }, couple: { mode: 'polyphonic' }, look: { mat: 8, qty: 0, contours: true, bg: 'lab' } } },
+    { name: 'Bioluminescent Waters', note: 'A dark pool that glows where the water moves fastest. The tone glides slowly; breathe with the light.',
+      cfg: { env: 'liquid', liquid: { fluid: 'water', size: 150, depth: 5, shape: 'circle', accel: 1.4, scale: 0.25 }, audio: { source: 'gen', pitch: 180 }, look: { mat: 3, tint: '#3dffcf', glow: 0.8, bg: 'void' }, med: { sweep: 'glide', lo: 150, hi: 260, period: 120, breath: true } } },
+    { name: 'Microscopic Universe', note: 'Fine capillary ripples on a small dish, magnified forty times and slowed: the surface becomes a landscape.',
+      cfg: { env: 'liquid', liquid: { fluid: 'water', size: 40, depth: 3, shape: 'circle', accel: 1.8, scale: 0.4 }, audio: { source: 'gen', pitch: 260 }, look: { mat: 2, height: 1.4, bg: 'night' }, view: { mag: 40, pitch: 0.35, speed: 0.25 } } },
+    { name: 'Voice of Geometry', note: 'Hum, sing or speak: your voice\'s strongest frequency shakes the dish. Hold a note steady and watch it settle.',
+      cfg: { env: 'liquid', liquid: { fluid: 'water', size: 90, shape: 'circle', accel: 1.6, scale: 0.3 }, audio: { source: 'mic' }, couple: { mode: 'dominant' }, look: { mat: 5, tint: '#ff9be8', glow: 0.7, bg: 'void' } } },
+    { name: 'Frozen Waves', note: 'Strobe sampling at one phase of the drive freezes the moving waves in place. Slide the phase drift to make them crawl or run backward.',
+      cfg: { env: 'liquid', liquid: { fluid: 'water', size: 100, shape: 'hexagon', accel: 1.7, scale: 0.25 }, audio: { source: 'gen', pitch: 220 }, look: { mat: 6, tint: '#b8e2ff', bg: 'night' }, illum: { mode: 'strobe', drift: 0 } } },
+    { name: 'Chladni Sand', note: 'A steel plate driven from its center. Sand bounces off the moving parts and collects on the lines that stay still.',
+      cfg: { env: 'plate', plate: { material: 'steel', size: 240, thick: 1, shape: 'square', q: 60 }, audio: { source: 'gen', pitch: 520 }, look: { mat: 9, bg: 'lab' } } }
+  ];
+  function applyPreset(p) {
+    const keepPerf = clone(L.perf), keepFlick = { on: false };
+    Object.assign(L, merge(clone(DEF), clone(p.cfg)));
+    L.perf = keepPerf; L.flick.on = keepFlick.on;
+    if (p.cfg.liquid?.fluid) setFluid(p.cfg.liquid.fluid, true);
+    L.preset = p.name; changed('preset');
+  }
+  function setFluid(f, keep) {
+    const d = CymSim.LIQUIDS[f]; if (!d) return; L.liquid.fluid = f;
+    L.liquid.rho = d.rho; L.liquid.sigma = d.sigma; L.liquid.nu = d.nu;
+    if (!keep) changed('liquid.fluid');
+  }
+
+  // ---------- runtime ----------
+  let gl = null, canvas = null, R = null, grid = null, sand = null, vparts = null, caps = null, err = '';
+  let running = false, raf = 0, lastNow = 0, frameN = 0, stepAcc = 0;
+  let xr = null, xrRef = null, xrMode = false;
+  const live = { slowmo: 1, steps: 0, fit: null, comps: [], modes: [], fps: 0, ftime: 0, quality: 1, gain: 1, envMax: 1, sandScale: 1,
+    medStart: 0, medOn: false, phaseAt: 0, cph: [0, 0, 0, 0], tick: 0, fadeOut: 0, ended: false };
+  const QUAL = [   // adaptive quality levels, best first
+    { budget: 40, mesh: 256, parts: 32768, steps: 64 }, { budget: 28, mesh: 192, parts: 16384, steps: 48 },
+    { budget: 20, mesh: 160, parts: 12288, steps: 36 }, { budget: 14, mesh: 128, parts: 8192, steps: 28 }, { budget: 9, mesh: 96, parts: 4096, steps: 20 }];
+  let qi = 1, slowT = 0, fastT = 0;
+
+  function initGL() {
+    if (gl) return true;
+    canvas = $('#cyCanvas');
+    gl = canvas.getContext('webgl2', { antialias: true, xrCompatible: true, alpha: false, premultipliedAlpha: false });
+    if (!gl) { err = 'This browser has no WebGL2, which the lab needs.'; return false; }
+    caps = CymGL.caps(gl);
+    if (!caps.f16) { err = 'This device can\'t render to float textures, which the simulations need.'; return false; }
+    CymSim.fmt = caps.f32 ? 'rgba32f' : 'rgba16f';
+    if (!caps.lin && CymSim.fmt === 'rgba32f') CymSim.fmt = caps.f16 ? 'rgba16f' : 'rgba32f';   // half floats filter linearly everywhere
+    try { R = new CymRender.Renderer(gl); } catch (e) { err = e.message; return false; }
+    return true;
+  }
+  function ensureSim() {
+    if (L.env === 'liquid' || L.env === 'plate') {
+      const kind = L.env === 'plate' ? 'plate' : 'liquid';
+      const N = kind === 'plate' ? (live.plateN || 64) : L.perf.res;
+      if (!grid || grid.N !== N || grid.kind !== kind) { grid?.dispose(); grid = new CymSim.Grid(gl, N, kind); setLinear(grid); }
+      const sh = L.env === 'plate' ? L.plate : L.liquid;
+      grid.setShape(sh.shape, sh.sides);
+      if (L.env === 'plate') {
+        const key = L.plate.shape + L.plate.sides;
+        if (fineMask.key !== key) { if (fineMask.t) gl.deleteTexture(fineMask.t); fineMask.t = CymGL.tex(gl, 256, 256, 'rgba8', CymSim.maskData(256, L.plate.shape, L.plate.sides), gl.LINEAR); fineMask.key = key; }
+        const want = L.plate.grains; if (!sand) sand = new CymSim.Sand(gl, want); else if (Math.abs(sand.count - want) > 1024) sand.resize(want); }
+    }
+    if (L.env === 'volume') { const want = Math.min(L.volume.count, QUAL[qi].parts); if (!vparts) vparts = new CymSim.VolParticles(gl, want); else if (Math.abs(vparts.count - want) > 2048) vparts.resize(want); }
+  }
+  const fineMask = { t: null, key: '' };
+  function setLinear(g) {   // smooth surfaces need filtered height lookups
+    const lin = CymSim.fmt === 'rgba16f' || caps.lin;
+    for (const r of [...g.S, g.H]) { gl.bindTexture(gl.TEXTURE_2D, r.t); const f = lin ? gl.LINEAR : gl.NEAREST; gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, f); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, f); }
+  }
+
+  // ---------- audio settings -> engine ----------
+  function syncAudio() {
+    const P = CymAudio.P, a = L.audio;
+    P.sens = a.sens; P.gateDb = a.gateDb; P.lo = a.lo; P.hi = a.hi; P.smooth = a.smooth; P.genWave = a.wave;
+    P.pitch = live.sweepPitch || a.pitch; P.beat = a.beat; P.gmode = a.gmode; P.vol = a.vol; P.isoHz = Math.min(40, state.hz || 10);
+    CymAudio.applyFilters();
+    Object.assign(CymCouple.P, L.couple);
+    CymCouple.P.scale = (L[L.env] || {}).scale || 1;
+  }
+  async function applySource() {
+    syncAudio();
+    try {
+      await CymAudio.setSource(L.audio.source);
+      $('#cyMicNote').textContent = L.audio.source === 'mic' ? 'Listening. The microphone is analyzed on this device only: nothing is recorded, sent or played back.' : '';
+    } catch (e) {
+      $('#cyMicNote').textContent = 'The microphone isn\'t available: ' + (e.message || e.name) + (xrMode ? '. Allow it outside VR first.' : '');
+    }
+  }
+
+  // ---------- one simulation frame ----------
+  function simFrame(now, dt, refresh) {
+    const A = CymAudio.analyze(now), src = L.audio.source, speed = live.paused ? 0 : L.view.speed;
+    // Meditation: sweeps move the generator, breath shapes the drive.
+    let breath = 1;
+    if (live.medOn) {
+      const t = Math.max(0, (now - live.medStart) / 1000), m = L.med;
+      if (src === 'gen' && m.sweep !== 'off' && m.period > 0) {
+        let f;
+        if (m.sweep === 'glide') f = m.lo * Math.pow(m.hi / m.lo, 0.5 - 0.5 * Math.cos(TAU * t / m.period));
+        else { const R8 = [1, 9 / 8, 5 / 4, 4 / 3, 3 / 2, 5 / 3, 15 / 8, 2, 15 / 8, 5 / 3, 3 / 2, 4 / 3, 5 / 4, 9 / 8], st = m.period / R8.length, i = Math.floor(t / st) % R8.length; f = m.lo * R8[i]; }
+        if (!isFinite(f)) f = m.lo;
+        live.sweepPitch = live.sweepPitch ? live.sweepPitch * Math.pow(f / live.sweepPitch, Math.min(1, dt / Math.max(0.2, m.trans))) : f;
+        CymAudio.P.pitch = live.sweepPitch; CymAudio.retuneGen();
+      }
+      if (m.breath) { const ph = breathPhases(state), cyc = ph.reduce((a, b) => a + b, 0) || 11; let u = t % cyc, k = 0;
+        for (; k < 4; k++) { if (u < ph[k]) break; u -= ph[k]; }
+        const x = ph[k] ? u / ph[k] : 0, ease = 0.5 - 0.5 * Math.cos(Math.PI * x);
+        breath = k === 0 ? 0.35 + 0.65 * ease : k === 1 ? 1 : k === 2 ? 1 - 0.65 * ease : 0.35; live.breath = breath; }
+      if (t > m.mins * 60 && !live.ended) { live.ended = true; live.fadeOut = now; }
+    }
+    if (live.ended) { const f = Math.max(0, 1 - (now - live.fadeOut) / 8000); breath *= f; if (f === 0 && !live.paused) { live.paused = true; endMeditation(true); } }
+    let comps = CymCouple.components(A, src);
+    comps.forEach(c => c.a *= breath);
+    comps = comps.filter(c => c.f > 0.5 && c.a > 0.002).sort((a, b) => b.a - a.a);
+    live.comps = comps;
+    const prim = comps[0];
+    if (L.env === 'liquid' || L.env === 'plate') {
+      const isL = L.env === 'liquid', fd = prim ? prim.f : (live.lastF || 40);
+      live.lastF = fd;
+      if (!isL) {   // plates show only a few bending waves across: size the grid to about 12 cells per wave
+        const m = CymSim.PLATES[L.plate.material] || CymSim.PLATES.steel, t = L.plate.thick / 1000;
+        const beta = Math.sqrt(m.E * 1e9 * t ** 3 / (12 * 0.91) / (m.rho * t)), lam = TAU / Math.sqrt(TAU * fd / beta) * 1000;
+        const ideal = 12 * L.plate.size / (lam * 0.96), opts = [32, 48, 64, 96, 128, 192, 256].filter(v => v <= Math.max(64, L.perf.res));
+        const pick = opts.find(v => v >= ideal) || opts[opts.length - 1];
+        if (!live.plateN || pick / live.plateN > 1.4 || live.plateN / pick > 1.9) { live.plateN = pick; ensureSim(); live.fitKey = ''; }
+      }
+      const key = isL ? JSON.stringify(L.liquid) + fd.toFixed(2) + grid.N : JSON.stringify(L.plate) + fd.toFixed(1) + grid.N;
+      if (key !== live.fitKey) { live.fit = isL ? CymSim.fitLiquid(L.liquid, fd, grid.N) : CymSim.fitPlate(L.plate, fd, grid.N); live.fitKey = key; }
+      const fit = live.fit;
+      const budget = QUAL[qi].budget * (xrMode ? 0.7 : 1);
+      const want = fit.stepsPerSec * dt * speed;
+      stepAcc += want;
+      let n = Math.floor(stepAcc); stepAcc -= n;
+      live.slowmo = n > budget ? n / budget : 1;
+      if (n > budget) { n = Math.round(budget); stepAcc = 0; }
+      live.steps = n;
+      const dcomps = comps.slice(0, 8).map(c => ({ w: TAU * c.f * fit.dtr, a: c.a }));
+      let strobe = null;
+      if (L.illum.mode === 'strobe' || L.illum.mode === 'drift') {
+        if (L.illum.mode === 'drift') live.phaseAt += L.illum.drift * Math.PI / 180 * dt * speed;
+        strobe = { period: isL ? 2 * TAU : TAU, at: L.illum.phase * Math.PI / 180 + (L.illum.mode === 'drift' ? live.phaseAt : 0) };
+      }
+      const tap = L.audio.taps && A.transient && src !== 'gen' && isL ? [0.2 + Math.random() * 0.6, 0.2 + Math.random() * 0.6, 3, 0.15 * fit.c2] : null;
+      if (n > 0) grid.run(n, dcomps, fit, isL ? { mu: Math.max(0.002, fit.A * fit.gf * TAU / fit.P * 0.8), A: fit.A, wall: L.liquid.wall * 0.02, nl: L.liquid.nl ?? 0, noise: 2e-4, env: 1 - 1 / (3 * fit.P), tap }
+        : { mu: 0, A: 0.0008 * 30 / fit.P, noise: 0, env: 1 - 1 / (2 * fit.P), drv: 1800 }, strobe);
+      if (L.env === 'plate' && sand && speed > 0) sand.update(grid, Math.min(0.05, dt * speed) * 60, 0.004 * (L.plate.kick || 1), 0.6, live.sandScale, fineMask.t);
+      // display gain: keep the picture readable whatever the amplitude (read back a few times a second)
+      if (++live.tick % 20 === 0) measure();
+    } else if (L.env === 'volume') {
+      const V = L.volume;
+      V.src = V.srcAt === 'center' ? [0.02, 0.03, 0.01] : [0.31, 0.17, 0.43];
+      live.modes = comps.length ? CymSim.volumeModes(V, comps) : [];
+      // Sound in air oscillates hundreds of times a second: the moving pressure is shown slowed to 0.4 Hz.
+      for (let i = 0; i < 4; i++) live.cph[i] = (live.cph[i] + TAU * 0.4 * dt * speed) % TAU;
+      if (L.illum.mode === 'strobe' || L.illum.mode === 'drift') {
+        if (L.illum.mode === 'drift') live.phaseAt += L.illum.drift * Math.PI / 180 * dt * speed;
+        const p = L.illum.phase * Math.PI / 180 + (L.illum.mode === 'drift' ? live.phaseAt : 0); live.cph = [p, p, p, p];
+      }
+      if (V.vis === 'particles' && vparts && live.modes.length && speed > 0) vparts.update(live.modes, live.cph, V.shape, Math.min(0.05, dt * speed), 4, 0.08);
+      live.slowmo = 1; live.steps = 0;
+    }
+  }
+  function measure() {
+    try {
+      const N = grid.N, buf = new Float32Array(N * 4), st = grid.display;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, st.fb);
+      let mx = 1e-6, me = 1e-6;
+      for (const row of [N >> 2, N >> 1, (3 * N) >> 2]) { gl.readPixels(0, row, N, 1, gl.RGBA, gl.FLOAT, buf); for (let i = 0; i < N; i++) { mx = Math.max(mx, Math.abs(buf[i * 4])); me = Math.max(me, buf[i * 4 + 2]); } }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      const g = 1 / Math.max(me, 0.02);
+      live.gain += (Math.min(400, g) - live.gain) * 0.3; live.envMax = me;
+      live.envPeak = Math.max(me, (live.envPeak || 0) * 0.97); live.sandScale = 1 / Math.max(live.envPeak, 1e-5);
+    } catch {}
+  }
+
+  // ---------- light: illumination modes and the frame-locked flicker ----------
+  let flickFrame = 0;
+  function lightFor(refresh) {
+    const F = L.flick; let mul = 1, local = 0, localMul = 1;
+    if (L.illum.mode === 'local') local = 1;
+    if (F.on && !live.flickStopped) {
+      const hz = safeHz(F.hz), e = exact(hz, refresh), n = e.n, on = Math.max(1, Math.min(n - 1, Math.round(n * F.duty)));
+      const k = (flickFrame + Math.round(F.phase / 360 * n)) % n, lit = k < on;
+      const dim = 1 - Math.min(0.6, F.intensity);
+      if (F.target === 'geometry' && local) localMul = lit ? 1 : dim; else mul = lit ? 1 : dim;
+      live.flickHz = e.hz;
+    }
+    flickFrame++;
+    if (live.medOn && L.med.breath) mul *= 0.85 + 0.15 * (live.breath ?? 1);
+    if (live.ended) mul *= Math.max(0.15, 1 - (performance.now() - live.fadeOut) / 8000);
+    return { mul, local, localMul };
+  }
+  // Same limits as the rest of the app: 3-16 Hz, or one of the frame-exact gamma rates. Never 16-30 Hz.
+  const safeHz = hz => [40, 45, 60].includes(+hz) ? +hz : Math.max(3, Math.min(16, +hz || 8));
+
+  // ---------- frame description for the renderer ----------
+  const BGS = { void: [[0, 0, 0], [0.02, 0.02, 0.03], 0], night: [[0.004, 0.006, 0.02], [0.05, 0.06, 0.12], 0.9], dawn: [[0.06, 0.04, 0.06], [0.55, 0.35, 0.28], 0], lab: [[0.32, 0.33, 0.36], [0.78, 0.8, 0.84], 0], deep: [[0.0, 0.01, 0.03], [0.0, 0.12, 0.2], 0.4] };
+  const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+  function frameDesc(model, scale, light) {
+    const lk = L.look, bg = BGS[lk.bg] || BGS.night, az = lk.lightAz * Math.PI / 180, el = lk.lightEl * Math.PI / 180;
+    const env = L.env, isPlate = env === 'plate';
+    const plateCol = { steel: [0.55, 0.57, 0.6], aluminum: [0.7, 0.72, 0.75], brass: [0.72, 0.55, 0.25], glass: [0.3, 0.38, 0.4], wood: [0.45, 0.3, 0.17] }[L.plate.material] || [0.5, 0.5, 0.5];
+    const fit = live.fit || { P: 16 };
+    return {
+      env, model, scale, shape: isPlate ? L.plate.shape : L.liquid.shape, sides: isPlate ? L.plate.sides : L.liquid.sides,
+      bg0: bg[0], bg1: bg[1], stars: bg[2], lightDir: [Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az)],
+      lightCol: lk.bg === 'lab' ? [1, 1, 1] : [1, 0.96, 0.9], lightMul: light.mul, local: light.local, localMul: light.localMul,
+      bgPat: L.illum.mode === 'pattern' ? L.illum.pat : 0, patT: performance.now() / 1000, patAmt: L.illum.patAmt,
+      grid, maskTex: isPlate ? fineMask.t : null, meshRes: isPlate ? 128 : Math.min(QUAL[qi].mesh, grid ? grid.N : 256), hVis: (isPlate ? 0.004 : 0.05) * lk.height * Math.min(live.gain, 60),
+      hScale: Math.min(live.gain, 400) * 0.5, vScale: fit.P / TAU, alpha: lk.alpha, refl: lk.refl, emis: lk.emis, glow: lk.glow,
+      tint: isPlate && lk.mat !== 8 ? plateCol : hex(lk.tint), tint2: hex(lk.tint2), mat: isPlate && lk.mat !== 8 ? 9 : lk.mat, qty: lk.qty, contours: lk.contours,
+      plateCol, sand: isPlate ? sand : null, sandCol: hex(lk.sand), grain: lk.grain,
+      vshape: L.volume.shape, vis: L.volume.vis, vparts, modes: live.modes, cph: live.cph, iso: L.volume.iso, steps: QUAL[qi].steps
+    };
+  }
+
+  // ---------- flat view: orbit camera ----------
+  const cam = { tx: 0, ty: 0, tz: 0, drag: null };
+  function flatFrame(now) {
+    raf = requestAnimationFrame(flatFrame);
+    const dt = Math.min(0.1, (now - (lastNow || now)) / 1000); lastNow = now;
+    const refresh = est(now);
+    resizeCanvas();
+    simFrame(now, dt, refresh);
+    const light = lightFor(refresh);
+    const w = canvas.width, h = canvas.height, mag = L.view.mag, dist = (L.env === 'volume' ? 4.8 : 3.1) / mag;
+    const cy = Math.cos(L.view.pitch), eye = [cam.tx + dist * cy * Math.sin(L.view.yaw), cam.ty + dist * Math.sin(L.view.pitch) + 0.02 / mag, cam.tz + dist * cy * Math.cos(L.view.yaw)];
+    const view = { view: M.look(eye, [cam.tx, cam.ty, cam.tz], [0, 1, 0]), proj: M.persp(0.75, w / h, Math.max(1e-4, dist * 0.02), 60), eye, pxScale: h / (2 * Math.tan(0.375)) };
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    R.draw(view, frameDesc(M.ident(), 1, light));
+    adapt(dt, refresh); diag(now);
+  }
+  let rT = [], refreshEst = 60;
+  function est(now) { rT.push(now); if (rT.length > 30) rT.shift(); if (rT.length > 10) { const d = (rT[rT.length - 1] - rT[0]) / (rT.length - 1); const r = 1000 / d; refreshEst = [60, 72, 75, 80, 90, 100, 120, 144, 165].reduce((a, b) => Math.abs(b - r) < Math.abs(a - r) ? b : a); } return refreshEst; }
+  function resizeCanvas() {
+    const dpr = Math.min(2, window.devicePixelRatio || 1), r = canvas.getBoundingClientRect();
+    const w = Math.max(64, Math.round(r.width * dpr)), h = Math.max(64, Math.round(r.height * dpr));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  }
+  function adapt(dt, refresh) {
+    const ft = dt * 1000; live.ftime += (ft - live.ftime) * 0.05; live.fps = 1000 / live.ftime;
+    if (L.perf.quality !== 'auto') { qi = { high: 0, medium: 1, low: 3 }[L.perf.quality] ?? 1; return; }
+    const target = 1000 / refresh;
+    if (live.ftime > target * 1.25) { slowT += dt; fastT = 0; if (slowT > 1 && qi < QUAL.length - 1) { qi++; slowT = 0; ensureSim(); } }
+    else if (live.ftime < target * 1.05) { fastT += dt; slowT = 0; if (fastT > 4 && qi > 0) { qi--; fastT = 0; ensureSim(); } }
+    else { slowT = 0; fastT = 0; }
+  }
+  function diag(now) {
+    if (now - (live.diagAt || 0) < 250) return; live.diagAt = now;
+    const A = CymAudio.A, fit = live.fit, d = $('#cyDiag'), r = $('#cyRead');
+    const f = n => n >= 100 ? n.toFixed(0) : n >= 10 ? n.toFixed(1) : n.toFixed(2);
+    if (r) {
+      const parts = [];
+      parts.push(`<b>${L.audio.source === 'gen' ? 'Tone' : L.audio.source === 'mic' ? 'Mic' : 'File'}</b> ${A.active || L.audio.source === 'gen' ? '' : '(quiet)'}`);
+      if (L.audio.source !== 'gen') parts.push(`level ${A.db.toFixed(0)} dB`, A.dom ? `strongest ${f(A.dom)} Hz` : '', A.f0 ? `pitch ${f(A.f0)} Hz` : '', A.harmonics.length > 1 ? `harmonics ${A.harmonics.map(h => h.n).join(' ')}` : '');
+      else parts.push(CymAudio.gen ? CymAudio.gen.freqs.map(x => f(x) + ' Hz').join(' + ') : '');
+      parts.push(live.comps.length ? `drive ${live.comps.slice(0, 4).map(c => f(c.f)).join(', ')} Hz${live.comps[0].phys === false ? ' (artistic mapping)' : ''}` : 'no drive');
+      if (fit && L.env === 'liquid') parts.push(`waves ${fit.wavelength.toFixed(1)} mm (${fit.regime}) at ${f(fit.fr)} Hz`, `threshold ≈ ${fit.aThr.toFixed(2)} g`);
+      if (fit && L.env === 'plate') parts.push(`bending waves ${fit.wavelength.toFixed(0)} mm`);
+      if (fit && !fit.resolved && L.env !== 'volume') parts.push('<span class="warnc">finer than the grid can show: drawn at the resolution limit</span>');
+      if (live.slowmo > 1.05 && L.env === 'liquid') parts.push(`<span class="warnc">slow motion ×${live.slowmo.toFixed(1)}</span>`);
+      if (L.env === 'plate') parts.push('the vibration is shown slowed; the sand pattern is its real steady state');
+      if (L.env === 'volume' && live.modes.length) parts.push(`${live.modes.length} modes, strongest near ${f(live.modes[0].f)} Hz`);
+      r.innerHTML = parts.filter(Boolean).join(' · ');
+    }
+    if (d) { d.hidden = !L.perf.diag; if (L.perf.diag) d.textContent = `${live.fps.toFixed(0)} fps · ${live.ftime.toFixed(1)} ms · quality ${qi} · grid ${grid ? grid.N : '-'} · steps/frame ${live.steps} · ${fit ? (fit.stepsPerSec | 0) + ' steps/s' : ''}${live.flickHz ? ' · flicker ' + live.flickHz.toFixed(1) + ' Hz' : ''}`; }
+    if (xrMode) drawHud();
+  }
+
+  // ---------- VR ----------
+  const vr = { anchor: [0, 1.0, -0.55], rot: [0, 0, 0, 1], size: 0.18, grabs: new Map(), hudOn: true, btn: {}, hudTex: null, hudCv: null, hudDirty: true };
+  async function enterVR() {
+    if (!initGL()) { toast(err); return; }
+    if (!navigator.xr || !(await navigator.xr.isSessionSupported('immersive-vr').catch(() => false))) { toast('VR isn\'t available in this browser.'); return; }
+    await CymAudio.resume();
+    try {
+      await gl.makeXRCompatible();
+      xr = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor'] });
+    } catch (e) { toast('VR didn\'t start: ' + e.message); return; }
+    xrMode = true; cancelAnimationFrame(raf);
+    xr.updateRenderState({ baseLayer: new XRWebGLLayer(xr, gl, { antialias: true }) });
+    try { xrRef = await xr.requestReferenceSpace('local-floor'); } catch { xrRef = await xr.requestReferenceSpace('local'); }
+    try { const rates = [...(xr.supportedFrameRates || [])]; if (rates.length) xr.updateTargetFrameRate(Math.max(...rates)).catch(() => {}); } catch {}
+    vr.placed = false; vr.hudCv = document.createElement('canvas'); vr.hudCv.width = 512; vr.hudCv.height = 256;
+    vr.hudTex = CymGL.tex(gl, 512, 256, 'rgba8', null, gl.LINEAR);
+    xr.addEventListener('end', () => { xrMode = false; xr = null; lastNow = 0; if (running) raf = requestAnimationFrame(flatFrame); });
+    xr.requestAnimationFrame(xrFrame);
+  }
+  function resetVR(pose) {
+    const p = pose.transform.position, o = pose.transform.orientation;
+    const f = Q.rot([o.x, o.y, o.z, o.w], [0, 0, -1]), yaw = Math.atan2(f[0], f[2]) + Math.PI;
+    vr.anchor = [p.x + Math.sin(yaw + Math.PI) * 0.5, p.y - 0.32, p.z + Math.cos(yaw + Math.PI) * 0.5];
+    vr.rot = Q.axis([0, 1, 0], yaw); vr.size = 0.18 * Math.max(1, L.view.mag) ** 0.5; vr.placed = true;
+  }
+  function xrFrame(now, frame) {
+    if (!xr) return;
+    xr.requestAnimationFrame(xrFrame);
+    const dt = Math.min(0.1, (now - (lastNow || now)) / 1000); lastNow = now;
+    const pose = frame.getViewerPose(xrRef); if (!pose) return;
+    if (!vr.placed) resetVR(pose);
+    const refresh = xr.frameRate || 72;
+    handleInput(frame, pose, dt);
+    simFrame(now, dt, refresh);
+    const light = lightFor(refresh);
+    const layer = xr.renderState.baseLayer;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    const model = M.trs(vr.anchor, vr.rot, vr.size);
+    const desc = frameDesc(model, vr.size, light);
+    desc.rays = vr.rays; desc.hud = vr.hudOn && !live.medHide && vr.hudM ? { m: vr.hudM, tex: vr.hudTex } : null;
+    for (const v of pose.views) {
+      const vp = layer.getViewport(v); gl.viewport(vp.x, vp.y, vp.width, vp.height);
+      const p = v.transform.position;
+      R.draw({ view: v.transform.inverse.matrix, proj: v.projectionMatrix, eye: [p.x, p.y, p.z], pxScale: vp.height * v.projectionMatrix[5] / 2 }, desc);
+    }
+    adapt(dt, refresh); diag(now);
+  }
+  function handleInput(frame, pose, dt) {
+    vr.rays = []; let hands = [];
+    for (const src of xr.inputSources) {
+      if (!src.gripSpace || !src.gamepad) continue;
+      const gp = frame.getPose(src.gripSpace, xrRef); if (!gp) continue;
+      const t = gp.transform, pos = [t.position.x, t.position.y, t.position.z], q = [t.orientation.x, t.orientation.y, t.orientation.z, t.orientation.w];
+      const fw = Q.rot(q, [0, 0, -1]); vr.rays.push([pos, pos.map((v, i) => v + fw[i] * 0.06)]);
+      const g = src.gamepad, side = src.handedness, b = g.buttons, ax = g.axes;
+      const press = i => { const k = side + i, on = !!b[i]?.pressed, was = vr.btn[k]; vr.btn[k] = on; return on && !was; };
+      if (side === 'left') vr.hudM = M.mul(M.trs(pos, q, 1), M.mul(M.trs([0, 0.045, 0.02], Q.axis([1, 0, 0], -1.0), 1), scaleM(0.085, 0.0425)));
+      if (b[1]?.pressed) hands.push({ side, pos, q }); else vr.grabs.delete(side);
+      // thumbstick click on either hand: stop any flashing at once
+      if (press(3)) { live.flickStopped = true; L.flick.on = false; changed('flick.on'); toastVR('Flicker off'); }
+      if (side === 'right') {
+        const zy = -(ax[3] || 0), zx = ax[2] || 0;
+        if (Math.abs(zy) > 0.15) zoomAt(pose, Math.exp(zy * dt * 1.6));
+        if (Math.abs(zx) > 0.3) vr.rot = Q.mul(Q.axis([0, 1, 0], -zx * dt * 1.2), vr.rot);
+        if (press(4)) { live.paused = !live.paused; toastVR(live.paused ? 'Paused' : 'Running'); }
+        if (press(5)) { resetVR(pose); toastVR('View reset'); }
+        if (press(0)) { const mats = L.env === 'volume' ? ['particles', 'iso', 'fog', 'wire'] : [0, 1, 2, 3, 4, 5, 6, 7, 8];
+          if (L.env === 'volume') { const i = mats.indexOf(L.volume.vis); L.volume.vis = mats[(i + 1) % mats.length]; toastVR(VIS_NAMES[L.volume.vis]); }
+          else { L.look.mat = (L.look.mat + 1) % 9; toastVR(MAT_NAMES[L.look.mat]); } changed('look.mat'); }
+      } else if (side === 'left') {
+        const fy = -(ax[3] || 0), fx = ax[2] || 0;
+        if (Math.abs(fy) > 0.15 && L.audio.source === 'gen') { L.audio.pitch = Math.max(30, Math.min(2000, L.audio.pitch * Math.exp(fy * dt * 0.5))); live.sweepPitch = 0; syncAudio(); CymAudio.retuneGen(); vr.hudDirty = true; }
+        if (Math.abs(fx) > 0.3) { const k = L.env === 'liquid' ? 'liquid' : null; if (k) { L.liquid.accel = Math.max(0, Math.min(4, L.liquid.accel + fx * dt * 0.6)); } else CymCouple.P.strength = L.couple.strength = Math.max(0, Math.min(3, L.couple.strength + fx * dt * 0.6)); }
+        if (press(4)) { const sp = [1, 0.5, 0.25, 0.1], i = sp.indexOf(L.view.speed); L.view.speed = sp[(i + 1) % sp.length]; toastVR('Speed ×' + L.view.speed); }
+        if (press(5)) { vr.hudOn = !vr.hudOn; }
+        if (press(0)) { const i = PRESETS.findIndex(p => p.name === L.preset); applyPreset(PRESETS[(i + 1) % PRESETS.length]); toastVR(PRESETS[(i + 1) % PRESETS.length].name); }
+      }
+    }
+    // grab: one hand moves and turns the experiment; two hands scale it about their midpoint
+    if (hands.length === 1) {
+      const h = hands[0], g = vr.grabs.get(h.side);
+      if (!g || vr.grabs.size > 1) { vr.grabs.clear(); vr.grabs.set(h.side, { pos: h.pos, q: h.q, anchor: vr.anchor.slice(), rot: vr.rot.slice() }); }
+      else {
+        const dq = Q.mul(h.q, Q.conj(g.q)), rel = g.anchor.map((v, i) => v - g.pos[i]), rr = Q.rot(dq, rel);
+        vr.anchor = h.pos.map((v, i) => v + rr[i]); vr.rot = Q.norm(Q.mul(dq, g.rot));
+      }
+    } else if (hands.length === 2) {
+      const [a, b] = hands, mid = a.pos.map((v, i) => (v + b.pos[i]) / 2), d = Math.hypot(...a.pos.map((v, i) => v - b.pos[i]));
+      const g = vr.grabs.get('both');
+      if (!g) { vr.grabs.clear(); vr.grabs.set('both', { d, mid, size: vr.size, anchor: vr.anchor.slice(), yaw: Math.atan2(b.pos[0] - a.pos[0], b.pos[2] - a.pos[2]), rot: vr.rot.slice() }); }
+      else {
+        const k = Math.max(0.02, Math.min(2000, g.size * d / g.d)) / g.size;
+        const yaw = Math.atan2(b.pos[0] - a.pos[0], b.pos[2] - a.pos[2]) - g.yaw, qy = Q.axis([0, 1, 0], yaw);
+        const rel = Q.rot(qy, g.anchor.map((v, i) => (v - g.mid[i]) * k));
+        vr.anchor = mid.map((v, i) => v + rel[i]); vr.size = g.size * k; vr.rot = Q.norm(Q.mul(qy, g.rot));
+      }
+    }
+  }
+  function scaleM(sx, sy) { const m = M.ident(); m[0] = sx; m[5] = sy; return m; }
+  // Zoom about the point you're looking at on the experiment (where the gaze meets its surface plane).
+  function zoomAt(pose, k) {
+    const o = pose.transform.orientation, p = pose.transform.position, eye = [p.x, p.y, p.z], dir = Q.rot([o.x, o.y, o.z, o.w], [0, 0, -1]);
+    const inv = M.inv(M.trs(vr.anchor, vr.rot, vr.size)), eo = M.xf(inv, eye), d2 = M.xf(inv, eye.map((v, i) => v + dir[i])), rd = d2.map((v, i) => v - eo[i]);
+    let pivot = vr.anchor;
+    if (Math.abs(rd[1]) > 1e-4) { const t = -eo[1] / rd[1]; if (t > 0) { const hit = eo.map((v, i) => v + rd[i] * t); if (Math.abs(hit[0]) < 1.2 && Math.abs(hit[2]) < 1.2) pivot = M.xf(M.trs(vr.anchor, vr.rot, vr.size), hit); } }
+    const ns = Math.max(0.02, Math.min(2000, vr.size * k)), kk = ns / vr.size;
+    vr.anchor = vr.anchor.map((v, i) => pivot[i] + (v - pivot[i]) * kk); vr.size = ns;
+  }
+  let vrToast = '', vrToastAt = 0;
+  function toastVR(s) { vrToast = s; vrToastAt = performance.now(); vr.hudDirty = true; }
+  function drawHud() {
+    const c = vr.hudCv.getContext('2d'), W = 512, H = 256;
+    c.clearRect(0, 0, W, H); c.fillStyle = 'rgba(8,10,16,0.82)'; c.beginPath(); c.roundRect(4, 4, W - 8, H - 8, 22); c.fill();
+    c.strokeStyle = 'rgba(160,190,255,0.35)'; c.lineWidth = 2; c.stroke();
+    c.fillStyle = '#e9e4f2'; c.font = '600 30px system-ui'; c.fillText(L.preset || 'Cymatic Laboratory', 24, 50);
+    c.font = '22px system-ui'; c.fillStyle = '#b9b3c9';
+    const comps = live.comps, f = n => n >= 100 ? n.toFixed(0) : n.toFixed(1);
+    const lines = [
+      `${L.env === 'liquid' ? 'Liquid' : L.env === 'plate' ? 'Chladni plate' : 'Volume'} · ${L.audio.source === 'gen' ? 'tone ' + f(L.audio.pitch) + ' Hz' : L.audio.source === 'mic' ? 'microphone' : 'audio file'}`,
+      comps.length ? `drive ${comps.slice(0, 3).map(c => f(c.f)).join(', ')} Hz${live.slowmo > 1.05 ? ' · slow ×' + live.slowmo.toFixed(1) : ''}` : 'no drive (quiet)',
+      `${live.paused ? 'PAUSED · ' : ''}speed ×${L.view.speed} · ${L.flick.on ? 'flicker ' + (live.flickHz || L.flick.hz).toFixed(1) + ' Hz' : 'no flicker'}`,
+      L.perf.diag ? `${live.fps.toFixed(0)} fps · q${qi} · ${live.steps} steps` : 'grip: move · both grips: scale · L-trigger: preset'
+    ];
+    lines.forEach((s, i) => c.fillText(s, 24, 92 + i * 36));
+    if (vrToast && performance.now() - vrToastAt < 2000) { c.fillStyle = '#ffcf6b'; c.font = '600 26px system-ui'; c.fillText(vrToast, 300, 50); }
+    gl.bindTexture(gl.TEXTURE_2D, vr.hudTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, vr.hudCv);
+  }
+  const MAT_NAMES = ['Clear water', 'Mercury', 'Iridescent', 'Bioluminescent', 'Liquid gold', 'Emissive geometry', 'Translucent crystal', 'Luminous particles', 'Scientific'];
+  const VIS_NAMES = { particles: 'Luminous particles', iso: 'Translucent isosurfaces', fog: 'Volumetric glow', wire: 'Wireframe slices' };
+
+  // ---------- meditation ----------
+  function startMeditation() {
+    live.medOn = true; live.medStart = performance.now(); live.ended = false; live.paused = false; live.sweepPitch = 0;
+    live.medHide = true;
+    const st = $('#cyStage'); st.classList.add('full');
+    try { st.requestFullscreen?.().catch(() => {}); } catch {}
+    toast('Tap twice, or press Esc, to come back.');
+  }
+  function endMeditation(done) {
+    live.medOn = false; live.medHide = false; live.sweepPitch = 0;
+    if (!done) { live.ended = false; } else toast('Session complete.');
+    $('#cyStage').classList.remove('full'); if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+    syncAudio(); CymAudio.retuneGen();
+  }
+
+  // ---------- lifecycle ----------
+  async function open() {
+    if (!initGL()) { $('#cyErr').textContent = err; $('#cyErr').hidden = false; return; }
+    running = true; ensureSim(); syncAudio(); buildPresetCards(); render();
+    lastNow = 0; raf = requestAnimationFrame(flatFrame);
+    try { await CymAudio.resume(); await applySource(); } catch {}
+    $('#cyStart').hidden = !!CymAudio.ctx && CymAudio.ctx.state === 'running';
+  }
+  function close() {
+    running = false; cancelAnimationFrame(raf); try { xr?.end(); } catch {}
+    CymAudio.stopAll();
+    if (live.medOn) endMeditation(false);
+    store.set('gf-cym-last', L);
+  }
+  // Settings changed: rebuild what depends on them.
+  function changed(path) {
+    if (!gl) return;
+    if (path === 'preset' || path.startsWith('env') || path.startsWith('perf.res') || path.includes('shape') || path.includes('sides') || path.startsWith('volume.count') || path.startsWith('plate.grains')) {
+      ensureSim(); if (path === 'preset' || path.startsWith('env')) { grid?.reset(); sand?.scatter(); live.gain = 1; }
+    }
+    if (path === 'liquid.fluid') setFluid(L.liquid.fluid, true);
+    if (path.startsWith('audio') || path.startsWith('couple') || path === 'preset' || path.startsWith('env') || path.endsWith('.scale')) {
+      syncAudio();
+      if (path === 'audio.source' || path === 'preset') applySource();
+      else if (L.audio.source === 'gen') { live.sweepPitch = 0; syncAudio(); CymAudio.retuneGen(); }
+    }
+    if (path === 'flick.on' && L.flick.on) live.flickStopped = false;
+    clearTimeout(changed._t); changed._t = setTimeout(() => store.set('gf-cym-last', L), 400);
+    render();
+  }
+
+  // ---------- controls (built from a small spec) ----------
+  const get = p => p.split('.').reduce((o, k) => o?.[k], L);
+  const set = (p, v) => { const ks = p.split('.'), last = ks.pop(); ks.reduce((o, k) => o[k], L)[last] = v; };
+  const FMT = {
+    hz: v => (v >= 100 ? v.toFixed(0) : v.toFixed(1)) + ' Hz', mm: v => v + ' mm', g: v => v.toFixed(2) + ' g', pct: v => Math.round(v * 100) + '%',
+    x: v => '×' + v, db: v => v + ' dB', deg: v => v + '°', s: v => v + ' s', m: v => v + ' m', ms2: v => v.toFixed(2) + ' m/s²', cst: v => v + ' mm²/s', mnm: v => v + ' mN/m', n: v => String(v), min: v => v + ' min', dps: v => v + '°/s'
+  };
+  // [section, [rows]] rows: {s: slider path, l, min, max, step, f, note, when} | {c: chips path, l, o: [[value,label]], when} | {t: toggle path, l, when}
+  const SPEC = [
+    ['Simulation', [
+      { c: 'env', l: 'Environment', o: [['liquid', 'Liquid'], ['volume', 'Volumetric'], ['plate', 'Chladni plate']] },
+      { html: '<p class="note">Liquid: Faraday waves in a shaken dish. Volumetric: standing sound waves inside a space. Chladni: sand on a vibrating plate. Patterns come out of the physics; none are drawn from templates.</p>' }
+    ]],
+    ['Liquid', [
+      { c: 'liquid.fluid', l: 'Liquid', o: [['water', 'Water'], ['oil', 'Oil'], ['glycerin', 'Glycerin mix'], ['mercury', 'Mercury'], ['ferro', 'Light oil']] },
+      { s: 'liquid.accel', l: 'Vibration amplitude', min: 0, max: 4, step: 0.05, f: 'g', note: 'Shaking acceleration of the dish. Patterns appear above the Faraday threshold shown under the picture.' },
+      { s: 'liquid.scale', l: 'Frequency scale', min: 0.05, max: 1, step: 0.01, f: 'x', note: 'Dish drive = sound frequency × this. Ratios between notes are kept exactly.' },
+      { s: 'liquid.nu', l: 'Viscosity', min: 0.1, max: 500, step: 0.1, f: 'cst', log: true },
+      { s: 'liquid.sigma', l: 'Surface tension', min: 5, max: 500, step: 1, f: 'mnm', log: true },
+      { s: 'liquid.depth', l: 'Depth', min: 1, max: 50, step: 0.5, f: 'mm' },
+      { s: 'liquid.gravity', l: 'Gravity', min: 0.5, max: 30, step: 0.01, f: 'ms2', note: 'Earth 9.81 · Moon 1.62 · Mars 3.71 · Jupiter 24.8' },
+      { s: 'liquid.diss', l: 'Energy dissipation', min: 0, max: 5, step: 0.05, f: 'n', note: 'Extra losses (wall friction, contact line), per second.' },
+      { s: 'liquid.wall', l: 'Meniscus waves', min: 0, max: 0.5, step: 0.005, f: 'pct', note: 'Waves the moving wall sends inward. More of them pulls the pattern into rings that follow the container.' },
+      { s: 'liquid.nl', l: 'Nonlinearity', min: 0, max: 1.5, step: 0.05, f: 'x', note: 'How strongly waves interact. Higher: sharper crests and locked squares or hexagons. Zero: free stripes.' },
+      { s: 'liquid.size', l: 'Container size', min: 20, max: 300, step: 1, f: 'mm' },
+      { c: 'liquid.shape', l: 'Container shape', o: [['circle', 'Circle'], ['square', 'Square'], ['triangle', 'Triangle'], ['hexagon', 'Hexagon'], ['polygon', 'Polygon']] },
+      { s: 'liquid.sides', l: 'Polygon sides', min: 3, max: 12, step: 1, f: 'n', when: () => L.liquid.shape === 'polygon' }
+    ], () => L.env === 'liquid'],
+    ['Volume', [
+      { c: 'volume.shape', l: 'Space', o: [['sphere', 'Sphere'], ['cube', 'Cube'], ['cylinder', 'Cylinder'], ['free', 'Open space']] },
+      { c: 'volume.vis', l: 'Show as', o: [['particles', 'Luminous particles'], ['iso', 'Isosurfaces'], ['fog', 'Volumetric glow'], ['wire', 'Wireframe slices']] },
+      { s: 'volume.size', l: 'Size (radius or half-side)', min: 0.05, max: 5, step: 0.01, f: 'm', log: true },
+      { c: 'volume.sound', l: 'Medium', o: [[343, 'Air'], [1007, 'Helium'], [1480, 'Water'], [5960, 'Steel']] },
+      { s: 'volume.q', l: 'Resonance sharpness (Q)', min: 3, max: 200, step: 1, f: 'n', log: true },
+      { c: 'volume.srcAt', l: 'Sound source', o: [['off', 'Off-center'], ['center', 'Center']], note: 'A centered source can only excite symmetric modes.' },
+      { s: 'volume.iso', l: 'Isosurface level', min: 0.05, max: 0.9, step: 0.01, f: 'pct', when: () => L.volume.vis === 'iso' },
+      { s: 'volume.count', l: 'Particles', min: 2048, max: 65536, step: 1024, f: 'n', when: () => L.volume.vis === 'particles' },
+      { s: 'volume.scale', l: 'Frequency scale', min: 0.05, max: 4, step: 0.01, f: 'x' }
+    ], () => L.env === 'volume'],
+    ['Plate', [
+      { c: 'plate.material', l: 'Material', o: [['steel', 'Steel'], ['aluminum', 'Aluminum'], ['brass', 'Brass'], ['glass', 'Glass'], ['wood', 'Wood']] },
+      { c: 'plate.shape', l: 'Shape', o: [['square', 'Square'], ['circle', 'Circle'], ['triangle', 'Triangle'], ['hexagon', 'Hexagon'], ['polygon', 'Polygon']] },
+      { s: 'plate.sides', l: 'Polygon sides', min: 3, max: 12, step: 1, f: 'n', when: () => L.plate.shape === 'polygon' },
+      { s: 'plate.size', l: 'Plate size', min: 80, max: 600, step: 5, f: 'mm' },
+      { s: 'plate.thick', l: 'Thickness', min: 0.3, max: 6, step: 0.1, f: 'mm' },
+      { s: 'plate.q', l: 'Resonance sharpness (Q)', min: 5, max: 300, step: 1, f: 'n', log: true },
+      { s: 'plate.grains', l: 'Sand grains', min: 2048, max: 65536, step: 1024, f: 'n' },
+      { s: 'plate.scale', l: 'Frequency scale', min: 0.1, max: 8, step: 0.05, f: 'x' },
+      { btn: 'Scatter the sand again', act: () => sand?.scatter() }
+    ], () => L.env === 'plate'],
+    ['Sound source', [
+      { c: 'audio.source', l: 'Source', o: [['gen', 'Tone generator'], ['mic', 'Microphone'], ['file', 'Audio file']] },
+      { html: '<p class="note" id="cyMicNote"></p>' },
+      { s: 'audio.pitch', l: 'Tone', min: 30, max: 2000, step: 0.1, f: 'hz', log: true, when: () => L.audio.source === 'gen' },
+      { c: 'audio.gmode', l: 'Second tone', o: [['single', 'None'], ['mono', 'Both ears'], ['bin', 'Binaural'], ['iso', 'Isochronic']], when: () => L.audio.source === 'gen', note: 'The app\'s own tone engine. Binaural puts the second tone in the other ear.' },
+      { s: 'audio.beat', l: 'Second tone offset', min: 0, max: 600, step: 0.5, f: 'hz', when: () => L.audio.source === 'gen' && L.audio.gmode !== 'single' && L.audio.gmode !== 'iso' },
+      { c: 'audio.wave', l: 'Waveform', o: [['sine', 'Sine'], ['triangle', 'Triangle'], ['square', 'Square'], ['sawtooth', 'Saw']], when: () => L.audio.source === 'gen' },
+      { s: 'audio.vol', l: 'Volume', min: 0, max: 100, step: 1, f: 'n', when: () => L.audio.source === 'gen' },
+      { html: '<div class="cyfile"><label class="chip" for="cyFile">Choose audio file</label><input type="file" id="cyFile" accept="audio/*,.mp3,.wav,.ogg,.flac,.m4a" hidden><span id="cyFileName" class="note">MP3, WAV, OGG or FLAC, played from this device only.</span></div><div id="cyFileCtl" class="cyfilectl" hidden><button class="chip" type="button" id="cyPlay">Play</button><label class="toggle"><input type="checkbox" id="cyLoop" checked> Loop</label><input type="range" id="cySeek" min="0" max="1000" value="0" aria-label="Position"><span class="note" id="cyTime"></span><label class="lblv">Volume <input type="range" id="cyFVol" min="0" max="100" value="80"></label></div>', when: () => L.audio.source === 'file' },
+      { s: 'audio.sens', l: 'Input sensitivity', min: 0.1, max: 8, step: 0.1, f: 'x', when: () => L.audio.source !== 'gen' },
+      { s: 'audio.gateDb', l: 'Noise gate', min: -100, max: -20, step: 1, f: 'db', when: () => L.audio.source !== 'gen' },
+      { s: 'audio.lo', l: 'Listen from', min: 20, max: 1000, step: 1, f: 'hz', log: true },
+      { s: 'audio.hi', l: 'Listen up to', min: 200, max: 12000, step: 10, f: 'hz', log: true },
+      { s: 'audio.smooth', l: 'Smoothing', min: 0, max: 0.98, step: 0.01, f: 'pct' },
+      { t: 'audio.taps', l: 'Sudden sounds tap the dish', when: () => L.audio.source !== 'gen' }
+    ]],
+    ['Coupling', [
+      { c: 'couple.mode', l: 'How sound drives it', o: [['direct', 'Direct'], ['dominant', 'Strongest frequency'], ['polyphonic', 'Several frequencies'], ['map', 'Frequency mapping']] },
+      { html: '<p class="note" id="cyCoupleNote"></p>' },
+      { s: 'couple.strength', l: 'Coupling strength', min: 0, max: 3, step: 0.05, f: 'x' },
+      { s: 'couple.maxN', l: 'Frequencies used', min: 2, max: 8, step: 1, f: 'n', when: () => L.couple.mode === 'polyphonic' },
+      { s: 'couple.mapLo', l: 'Audio range from', min: 20, max: 2000, step: 1, f: 'hz', log: true, when: () => L.couple.mode === 'map' },
+      { s: 'couple.mapHi', l: 'Audio range to', min: 100, max: 12000, step: 10, f: 'hz', log: true, when: () => L.couple.mode === 'map' },
+      { s: 'couple.simLo', l: 'Simulation range from', min: 2, max: 500, step: 0.5, f: 'hz', log: true, when: () => L.couple.mode === 'map' },
+      { s: 'couple.simHi', l: 'Simulation range to', min: 5, max: 2000, step: 1, f: 'hz', log: true, when: () => L.couple.mode === 'map' }
+    ]],
+    ['View', [
+      { s: 'view.mag', l: 'Magnification', min: 0.5, max: 400, step: 0.1, f: 'x', log: true, note: 'Only the view changes; the physics stays the same.' },
+      { s: 'view.speed', l: 'Speed', min: 0.02, max: 1, step: 0.01, f: 'x', log: true },
+      { btn: 'Pause / resume', act: () => { live.paused = !live.paused; render(); } },
+      { btn: 'Reset view', act: () => { L.view.mag = 1; L.view.yaw = 0.7; L.view.pitch = 0.62; cam.tx = cam.ty = cam.tz = 0; render(); } },
+      { html: '<p class="note">Drag to turn, scroll or pinch to magnify, right-drag or two fingers to move around. In VR: grip to grab, both grips to scale, right stick to zoom where you look, A pause, B reset view, X speed, Y panel, triggers change look and preset. Click a thumbstick to stop any flicker.</p>' }
+    ]],
+    ['Material and light', [
+      { c: 'look.mat', l: 'Material', o: MAT_NAMES.map((n, i) => [i, n]), when: () => L.env === 'liquid' },
+      { c: 'look.mat', l: 'Look', o: [[9, 'Plate and sand'], [8, 'Scientific'], [3, 'Glowing sand']], when: () => L.env === 'plate' },
+      { c: 'look.qty', l: 'Scientific view shows', o: [[0, 'Wave height'], [1, 'Velocity (pressure)'], [2, 'Displacement amplitude']], when: () => L.look.mat === 8 && L.env !== 'volume' },
+      { t: 'look.contours', l: 'Contour lines', when: () => L.look.mat === 8 },
+      { color: 'look.tint', l: 'Color' }, { color: 'look.tint2', l: 'Second color', when: () => L.env === 'volume' },
+      { color: 'look.sand', l: 'Sand color', when: () => L.env === 'plate' },
+      { s: 'look.alpha', l: 'Opacity', min: 0.1, max: 1, step: 0.01, f: 'pct' },
+      { s: 'look.refl', l: 'Reflectivity', min: 0, max: 1.5, step: 0.01, f: 'pct' },
+      { s: 'look.emis', l: 'Emissivity', min: 0, max: 3, step: 0.05, f: 'x' },
+      { s: 'look.glow', l: 'Bloom', min: 0, max: 2, step: 0.05, f: 'x' },
+      { s: 'look.height', l: 'Wave height (visual)', min: 0.2, max: 4, step: 0.05, f: 'x', when: () => L.env !== 'volume' },
+      { s: 'look.lightAz', l: 'Light direction', min: -180, max: 180, step: 1, f: 'deg' },
+      { s: 'look.lightEl', l: 'Light height', min: 5, max: 90, step: 1, f: 'deg' },
+      { c: 'look.bg', l: 'Background', o: [['night', 'Night'], ['void', 'Void'], ['deep', 'Deep water'], ['dawn', 'Dawn'], ['lab', 'Laboratory']] }
+    ]],
+    ['Illumination and flicker', [
+      { c: 'illum.mode', l: 'Illumination', o: [['continuous', 'Continuous'], ['local', 'Lit crests'], ['strobe', 'Strobe (phase-locked)'], ['drift', 'Drifting phase'], ['pattern', 'Light patterns']] },
+      { html: '<p class="note" id="cyIllumNote"></p>' },
+      { s: 'illum.phase', l: 'Strobe phase', min: 0, max: 360, step: 1, f: 'deg', when: () => L.illum.mode === 'strobe' || L.illum.mode === 'drift' },
+      { s: 'illum.drift', l: 'Phase drift', min: -90, max: 90, step: 1, f: 'dps', when: () => L.illum.mode === 'drift', note: 'Positive: waves crawl forward. Negative: they seem to run backward.' },
+      { c: 'illum.pat', l: 'Pattern', o: [[1, 'Ripples'], [2, 'Layered rings'], [3, 'Spiral']], when: () => L.illum.mode === 'pattern' },
+      { s: 'illum.patAmt', l: 'Pattern strength', min: 0.05, max: 0.8, step: 0.01, f: 'pct', when: () => L.illum.mode === 'pattern' },
+      { t: 'flick.on', l: 'Flashing light (off by default)' },
+      { html: '<p class="note warnc" id="cyFlickWarn">Flashing light can trigger seizures in people with photosensitive epilepsy, including people who don\'t know they have it. Stop at once if you feel unwell. Press Esc, double-tap, or click a thumbstick in VR to stop it instantly. The strobe and drifting-phase modes above look stroboscopic without any flashing.</p>', when: () => L.flick.on },
+      { s: 'flick.hz', l: 'Flicker rate', min: 3, max: 16, step: 0.5, f: 'hz', when: () => L.flick.on },
+      { c: 'flick.hz', l: 'Gamma', o: [[40, '40 Hz'], [45, '45 Hz'], [60, '60 Hz']], when: () => L.flick.on },
+      { s: 'flick.duty', l: 'Duty cycle', min: 0.1, max: 0.9, step: 0.05, f: 'pct', when: () => L.flick.on },
+      { s: 'flick.intensity', l: 'Intensity', min: 0.05, max: 0.6, step: 0.01, f: 'pct', when: () => L.flick.on, note: 'How far the light dims between flashes. Capped at 60%.' },
+      { s: 'flick.phase', l: 'Flicker phase', min: 0, max: 359, step: 1, f: 'deg', when: () => L.flick.on },
+      { c: 'flick.target', l: 'Flashes', o: [['scene', 'Whole scene'], ['geometry', 'Lit crests only']], when: () => L.flick.on && L.illum.mode === 'local' }
+    ]],
+    ['Meditation', [
+      { c: 'med.sweep', l: 'Frequency movement', o: [['off', 'Hold'], ['glide', 'Slow sweep'], ['harmonic', 'Harmonic steps']], note: 'Moves the tone generator.' },
+      { s: 'med.lo', l: 'From', min: 30, max: 1000, step: 1, f: 'hz', log: true, when: () => L.med.sweep !== 'off' },
+      { s: 'med.hi', l: 'To', min: 40, max: 2000, step: 1, f: 'hz', log: true, when: () => L.med.sweep === 'glide' },
+      { s: 'med.period', l: 'Cycle length', min: 20, max: 600, step: 5, f: 's', when: () => L.med.sweep !== 'off' },
+      { s: 'med.trans', l: 'Transition time', min: 0.5, max: 30, step: 0.5, f: 's', when: () => L.med.sweep !== 'off' },
+      { t: 'med.breath', l: 'Breathe with it (your breath pattern from Basic settings shapes the drive and light)' },
+      { s: 'med.mins', l: 'Session length', min: 1, max: 90, step: 1, f: 'min' },
+      { btn: 'Begin meditation (hides the interface)', act: () => startMeditation(), cls: 'go' }
+    ]],
+    ['Presets', [
+      { html: '<div class="rsets" id="cyPresets"></div><div class="cysave"><input type="text" id="cyName" placeholder="Name this setup" maxlength="40"><button class="chip" id="cySave" type="button">Save</button></div><div id="cyMine" class="presets"></div>' }
+    ]],
+    ['Performance', [
+      { c: 'perf.res', l: 'Simulation resolution', o: [[128, '128'], [192, '192'], [256, '256'], [384, '384']] },
+      { c: 'perf.quality', l: 'Quality', o: [['auto', 'Adaptive'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low']] },
+      { t: 'perf.diag', l: 'Show diagnostics' },
+      { html: '<p class="note">Experimental full 3D fluid (droplets, splashing) isn\'t in this version. The height-field solver above is the core.</p>' }
+    ]]
+  ];
+  let built = false;
+  function build() {
+    if (built) return; built = true;
+    const root = $('#cyControls');
+    SPEC.forEach(([title, rows, when], si) => {
+      const d = document.createElement('details'); d.className = 'cysec'; d.dataset.si = si; if (si <= 1 || title === 'Sound source') d.open = true;
+      d.innerHTML = `<summary>${title}</summary>`;
+      const box = document.createElement('div'); box.className = 'controls'; d.append(box);
+      rows.forEach((r, ri) => {
+        const el = document.createElement('div'); el.className = 'row'; el.dataset.ri = ri;
+        const id = 'cy_' + si + '_' + ri;
+        if (r.s) el.innerHTML = `<label for="${id}">${r.l} <output id="${id}o"></output></label><input type="range" id="${id}" min="0" max="1000" step="1">${r.note ? `<p class="note">${r.note}</p>` : ''}`;
+        else if (r.c) el.innerHTML = `<span class="lbl">${r.l}</span><div class="presets" role="group">${r.o.map(([v, n]) => `<button class="chip" type="button" data-cyv="${v}">${n}</button>`).join('')}</div>${r.note ? `<p class="note">${r.note}</p>` : ''}`;
+        else if (r.t) el.innerHTML = `<label class="toggle"><input type="checkbox" id="${id}"> ${r.l}</label>`;
+        else if (r.color) el.innerHTML = `<label for="${id}">${r.l}</label><input type="color" id="${id}">`;
+        else if (r.btn) el.innerHTML = `<button class="${r.cls || 'chip'}" type="button" id="${id}">${r.btn}</button>`;
+        else el.innerHTML = r.html;
+        el._r = r; box.append(el);
+        const inp = el.querySelector('input[type=range]');
+        if (inp) inp.addEventListener('input', () => { set(r.s, fromSlider(r, +inp.value)); changed(r.s); });
+        el.querySelectorAll('[data-cyv]').forEach(b => b.addEventListener('click', () => {
+          let v = b.dataset.cyv; v = isNaN(+v) ? v : +v;
+          if (r.c === 'flick.hz' && !flickerOK()) return;
+          if (r.c === 'liquid.fluid') setFluid(v, true);
+          set(r.c, v); changed(r.c);
+        }));
+        const cb = el.querySelector('input[type=checkbox]');
+        if (cb) cb.addEventListener('change', () => { if (r.t === 'flick.on' && cb.checked && !flickerOK()) { cb.checked = false; return; } set(r.t, cb.checked); changed(r.t); });
+        const col = el.querySelector('input[type=color]'); if (col) col.addEventListener('input', () => { set(r.color, col.value); changed(r.color); });
+        if (r.btn) el.querySelector('button').addEventListener('click', r.act);
+      });
+      root.append(d);
+    });
+    $('#cyFile')?.addEventListener('change', e => {
+      const f = e.target.files[0]; if (!f) return;
+      const el = CymAudio.loadFile(f); $('#cyFileName').textContent = f.name; el.volume = $('#cyFVol').value / 100;
+      applySource().then(() => el.play().catch(() => {})); renderFile();
+    });
+    $('#cySave').addEventListener('click', () => {
+      const name = $('#cyName').value.trim() || 'My setup ' + new Date().toLocaleDateString();
+      const mine = store.get('gf-cym-mine') || []; const c = clone(L); delete c.perf; c.flick.on = false;
+      mine.push({ name, cfg: c }); store.set('gf-cym-mine', mine); $('#cyName').value = ''; renderMine(); toast('Saved: ' + name);
+    });
+    $('#cyEnterVR').addEventListener('click', enterVR);
+    $('#cyStart').addEventListener('click', async () => { await CymAudio.resume(); await applySource(); $('#cyStart').hidden = true; });
+    // orbit / zoom / pan on the canvas
+    const cv = $('#cyCanvas'), pts = new Map();
+    cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY, b: e.button, sh: e.shiftKey });
+      const now = performance.now(); if (live.medOn && now - (cam.lastTap || 0) < 350) endMeditation(false); cam.lastTap = now; });
+    cv.addEventListener('pointermove', e => {
+      const p = pts.get(e.pointerId); if (!p) return;
+      const dx = e.clientX - p.x, dy = e.clientY - p.y;
+      if (pts.size === 2) {
+        const [a, b] = [...pts.values()], before = Math.hypot(a.x - b.x, a.y - b.y); p.x = e.clientX; p.y = e.clientY;
+        const after = Math.hypot(a.x - b.x, a.y - b.y); if (before > 0) zoomFlat(after / before);
+        pan(dx / 2, dy / 2); return;
+      }
+      p.x = e.clientX; p.y = e.clientY;
+      if (p.b === 2 || p.sh) pan(dx, dy);
+      else { L.view.yaw -= dx * 0.008; L.view.pitch = Math.max(-1.45, Math.min(1.5, L.view.pitch + dy * 0.008)); }
+    });
+    const up = e => pts.delete(e.pointerId); cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+    cv.addEventListener('contextmenu', e => e.preventDefault());
+    cv.addEventListener('wheel', e => { e.preventDefault(); zoomFlat(Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+    document.addEventListener('keydown', e => {
+      if (!running) return;
+      if (e.key === 'Escape') { if (L.flick.on) { L.flick.on = false; changed('flick.on'); toast('Flicker off'); } if (live.medOn) endMeditation(false); }
+      if (e.key === ' ' && e.target === document.body) { e.preventDefault(); live.paused = !live.paused; }
+    });
+    document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && live.medOn) endMeditation(false); });
+  }
+  function zoomFlat(k) { L.view.mag = Math.max(0.5, Math.min(400, L.view.mag * k)); renderVals(); }
+  function pan(dx, dy) {
+    const s = 3.1 / L.view.mag / 600, c = Math.cos(L.view.yaw), sn = Math.sin(L.view.yaw);
+    cam.tx = Math.max(-1.2, Math.min(1.2, cam.tx - (dx * c - dy * sn * Math.sin(L.view.pitch)) * s));
+    cam.tz = Math.max(-1.2, Math.min(1.2, cam.tz + (dx * sn + dy * c * Math.sin(L.view.pitch)) * s));
+  }
+  // flicker in the lab asks the same question as the rest of the app, once
+  function flickerOK() {
+    if (store.get('gf-cym-flick-ok')) return true;
+    if (!confirm('Flashing light can trigger seizures in people with photosensitive epilepsy, including people who don\'t know they have it.\n\nUse it only if you have no history of seizures or epilepsy, and stop at once if you feel unwell.\n\nTurn on flashing light?')) return false;
+    store.set('gf-cym-flick-ok', Date.now()); return true;
+  }
+  const toSlider = (r, v) => r.log ? Math.round(Math.log(v / r.min) / Math.log(r.max / r.min) * 1000) : Math.round((v - r.min) / (r.max - r.min) * 1000);
+  const fromSlider = (r, x) => { let v = r.log ? r.min * Math.pow(r.max / r.min, x / 1000) : r.min + (r.max - r.min) * x / 1000; return Math.round(v / r.step) * r.step; };
+  function renderVals() {
+    $$('#cyControls .row').forEach(el => {
+      const r = el._r; if (!r || !r.s) return;
+      const inp = el.querySelector('input'), v = get(r.s);
+      if (document.activeElement !== inp) inp.value = toSlider(r, v);
+      el.querySelector('output').textContent = (FMT[r.f] || String)(+(+v).toFixed(4));
+    });
+  }
+  function render() {
+    if (!built) return;
+    $$('#cyControls .cysec').forEach(d => { const sec = SPEC[+d.dataset.si]; d.hidden = !!(sec[2] && !sec[2]()); });
+    $$('#cyControls .row').forEach(el => {
+      const r = el._r; if (!r) return;
+      el.hidden = !!(r.when && !r.when());
+      if (r.c) el.querySelectorAll('[data-cyv]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.cyv) === String(get(r.c))));
+      if (r.t) el.querySelector('input').checked = !!get(r.t);
+      if (r.color) el.querySelector('input').value = get(r.color);
+    });
+    renderVals();
+    const cn = $('#cyCoupleNote'); if (cn) cn.textContent = {
+      direct: 'Physically modeled: the medium is shaken by the whole sound (its strongest 8 partials), every frequency scaled by the same factor so the waveform\'s shape is kept.',
+      dominant: 'Physically modeled: the strongest frequency alone shakes the medium (scaled).', polyphonic: 'Physically modeled: several detected frequencies shake the medium at once and interfere.',
+      map: 'Artistic mapping: the audio range is squeezed onto the simulation range on a log scale. Musical ratios survive only when both ranges span the same number of octaves.' }[L.couple.mode];
+    const iN = $('#cyIllumNote'); if (iN) iN.textContent = {
+      continuous: 'Steady light.', local: 'The highest crests light up from within.',
+      strobe: 'The screen can\'t truly strobe at the wave\'s frequency, so the lab samples the simulation at one phase of every drive cycle instead. Moving waves appear to stand still. No flashing.',
+      drift: 'Sampling phase moves slowly, so the frozen waves crawl forward or backward. No flashing.',
+      pattern: 'The app\'s light patterns play on the space around the experiment.' }[L.illum.mode];
+    $('#cyPause') && ($('#cyPause').textContent = live.paused ? 'Resume' : 'Pause');
+    renderFile();
+  }
+  function renderFile() { const c = $('#cyFileCtl'); if (c) c.hidden = !(CymAudio.file && L.audio.source === 'file'); }
+  function buildPresetCards() {
+    const box = $('#cyPresets'); if (!box || box.childElementCount) { renderMine(); return; }
+    PRESETS.forEach(p => { const b = document.createElement('button'); b.type = 'button'; b.className = 'rset'; b.innerHTML = `<strong>${p.name}</strong><span>${p.note}</span>`;
+      b.addEventListener('click', () => { applyPreset(p); toast(p.name); }); box.append(b); });
+    renderMine();
+  }
+  function renderMine() {
+    const box = $('#cyMine'); if (!box) return; box.innerHTML = '';
+    (store.get('gf-cym-mine') || []).forEach((m, i) => {
+      const w = document.createElement('span'); w.className = 'cymine';
+      w.innerHTML = `<button class="chip" type="button">${m.name.replace(/</g, '&lt;')}</button><button class="chip" type="button" aria-label="Delete ${m.name.replace(/"/g, '')}">×</button>`;
+      w.children[0].addEventListener('click', () => applyPreset({ name: m.name, cfg: m.cfg }));
+      w.children[1].addEventListener('click', () => { const mine = store.get('gf-cym-mine') || []; mine.splice(i, 1); store.set('gf-cym-mine', mine); renderMine(); });
+      box.append(w);
+    });
+  }
+  // file transport controls (play/pause, loop, seek, volume)
+  function fileCtl() {
+    const el = () => CymAudio.file;
+    $('#cyPlay').addEventListener('click', () => { const f = el(); if (!f) return; f.paused ? f.play() : f.pause(); });
+    $('#cyLoop').addEventListener('change', e => { const f = el(); if (f) f.loop = e.target.checked; });
+    $('#cySeek').addEventListener('input', e => { const f = el(); if (f && f.duration) f.currentTime = f.duration * e.target.value / 1000; });
+    $('#cyFVol').addEventListener('input', e => { const f = el(); if (f) f.volume = e.target.value / 100; });
+    setInterval(() => { const f = el(); if (!f || !running) return; $('#cyPlay').textContent = f.paused ? 'Play' : 'Pause';
+      if (f.duration && document.activeElement !== $('#cySeek')) $('#cySeek').value = f.currentTime / f.duration * 1000;
+      $('#cyTime').textContent = f.duration ? `${fmtT(f.currentTime)} / ${fmtT(f.duration)}` : ''; }, 250);
+  }
+  const fmtT = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+
+  function setup() {
+    build(); fileCtl();
+    const scr = $('.screen[data-screen="lab"]');
+    new MutationObserver(() => { if (scr.hidden && running) close(); else if (!scr.hidden && !running) open(); }).observe(scr, { attributes: true, attributeFilter: ['hidden'] });
+    $('#cyPause')?.addEventListener('click', () => { live.paused = !live.paused; render(); });
+    $('#cyMeditate')?.addEventListener('click', startMeditation);
+  }
+  return { setup, L, PRESETS, applyPreset, live, open, close, get gl() { return gl; }, enterVR, startMeditation, endMeditation, _test: { vr, xrFrame, mockXR(sess, ref) { xr = sess; xrRef = ref; xrMode = true; cancelAnimationFrame(raf); vr.placed = false; vr.hudCv = document.createElement('canvas'); vr.hudCv.width = 512; vr.hudCv.height = 256; vr.hudTex = CymGL.tex(gl, 512, 256, 'rgba8', null, gl.LINEAR); }, simFrame, frameDesc, get R() { return R; }, get grid() { return grid; }, ensureSim, measure, QUAL, setQ: v => qi = v } };
+})();
+
+CymLab.setup();
+</script><!--/CYM:js-->
