@@ -167,9 +167,11 @@ const CymRender = (() => {
   void main() { vO = aP; gl_Position = uVP * uM * vec4(aP, 1.0); }`;
   const VOL_FS = `#version 300 es
   precision highp float; in vec3 vO; out vec4 o;
-  uniform vec3 uEyeO; uniform int uSteps, uShape, uVis; uniform float uIso, uLightMul, uAlpha, uGlow; uniform vec3 uTint, uTint2;
+  uniform vec3 uEyeO; uniform int uSteps, uShape, uVis, uQty; uniform float uIso, uLightMul, uAlpha, uGlow; uniform vec3 uTint, uTint2;
   ${CymSim.FIELD_TEX}
   bool inside(vec3 p) { return uShape == 1 || uShape == 3 ? dot(p, p) <= 1.0 : uShape == 2 ? dot(p.xz, p.xz) <= 1.0 && abs(p.y) <= 1.0 : all(lessThanEqual(abs(p), vec3(1.0))); }
+  float m0(float a, float b) { return 0.5 * (a + b); }
+  float fv(vec3 q) { vec2 f = field(q); return uQty == 1 ? sqrt(f.y) : f.x; }
   vec2 box(vec3 ro, vec3 rd) { vec3 m = 1.0 / rd, n = -m * ro, k = abs(m); vec3 t1 = n - k, t2 = n + k; return vec2(max(max(t1.x, t1.y), t1.z), min(min(t2.x, t2.y), t2.z)); }
   void main() {
     vec3 ro = uEyeO, rd = normalize(vO - uEyeO);
@@ -182,24 +184,25 @@ const CymRender = (() => {
       vec3 p = ro + rd * tt;
       if (inside(p)) {
         vec2 f = field(p);
-        if (uVis == 1) {   // isosurfaces of instantaneous pressure at +iso (warm) and -iso (cool)
+        if (uQty == 1) f.x = sqrt(f.y);   // sound intensity: the steady time-averaged strength (always positive)
+        if (uVis == 1) {   // isosurfaces: of moving pressure at +iso (warm) and -iso (cool), or of intensity
           float s = f.x;
           bool cp = sign(prev - uIso) != sign(s - uIso), cn = sign(prev + uIso) != sign(s + uIso);
           if (!first && (cp || cn)) {
             // refine where the surface is with a few bisection steps: crisp surfaces from few march steps
             float lv = cp ? uIso : -uIso, a0 = tt - dt, a1 = tt, sa = prev - lv;
-            for (int k = 0; k < 4; k++) { float m = 0.5 * (a0 + a1), sm = field(ro + rd * m).x - lv; if (sign(sm) == sign(sa)) { a0 = m; sa = sm; } else a1 = m; }
-            vec3 q = ro + rd * (0.5 * (a0 + a1)); float e = 0.04, fq = field(q).x;
-            vec3 g = vec3(field(q + vec3(e,0,0)).x - fq, field(q + vec3(0,e,0)).x - fq, field(q + vec3(0,0,e)).x - fq);
+            for (int k = 0; k < 4; k++) { vec2 fm = field(ro + rd * m0(a0, a1)); float m = m0(a0, a1), sm = (uQty == 1 ? sqrt(fm.y) : fm.x) - lv; if (sign(sm) == sign(sa)) { a0 = m; sa = sm; } else a1 = m; }
+            vec3 q = ro + rd * (0.5 * (a0 + a1)); float e = 0.04, fq = fv(q);
+            vec3 g = vec3(fv(q + vec3(e,0,0)) - fq, fv(q + vec3(0,e,0)) - fq, fv(q + vec3(0,0,e)) - fq);
             vec3 n = normalize(g + 1e-6); float l = 0.35 + 0.65 * abs(dot(n, normalize(vec3(0.4, 0.8, 0.3)))), rim = pow(1.0 - abs(dot(n, rd)), 2.0);
-            vec3 c = (lv > 0.0 ? uTint : uTint2) * l + rim * 0.5;
+            vec3 c = (uQty == 1 ? mix(uTint2, uTint, 0.6) : lv > 0.0 ? uTint : uTint2) * l + rim * 0.5;
             float a = uAlpha * (0.45 + 0.4 * rim);
             acc.rgb += (1.0 - acc.a) * c * a; acc.a += (1.0 - acc.a) * a;
           }
           prev = s; first = false;
         } else {           // glowing fog: brightness from the time-averaged pressure (where the sound is strongest)
           float d = f.y / (0.25 + f.y), dd = d * d;                  // 0..1: quiet regions stay clear
-          vec3 c = mix(uTint2, uTint, clamp(f.x * 0.5 + 0.5, 0.0, 1.0));
+          vec3 c = uQty == 1 ? mix(uTint2, uTint, d) : mix(uTint2, uTint, clamp(f.x * 0.5 + 0.5, 0.0, 1.0));
           float a = 1.0 - exp(-dd * dt * 2.2 * uAlpha);
           acc.rgb += (1.0 - acc.a) * c * a * (0.8 + uGlow * 0.6); acc.a += (1.0 - acc.a) * a * 0.85;
         }
@@ -392,7 +395,7 @@ const CymRender = (() => {
           const pr = this.vol.slice; gl.useProgram(pr.p); const u = pr.u; gl.depthMask(false);
           gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, Mm); gl.uniform1i(u.uShape, shapeI);
           gl.uniform1f(u.uLightMul, V.lightMul); gl.uniform1f(u.uAlpha, V.alpha); gl.uniform3fv(u.uTint, V.tint); gl.uniform3fv(u.uTint2, V.tint2);
-          CymSim.fieldUniforms(gl, u, V.field, V.cph, 3);
+          CymSim.fieldUniforms(gl, u, V.field, V.cph, 3, V.vgain);
           gl.bindVertexArray(this.slices.vao); gl.drawArrays(gl.TRIANGLES, 0, 18); gl.depthMask(true);
         } else {
           // Ray marching is the heaviest thing the lab draws, so it runs at a reduced resolution in its own buffer
@@ -405,10 +408,10 @@ const CymRender = (() => {
           const pr = this.vol.march; gl.useProgram(pr.p); const u = pr.u;
           gl.enable(gl.CULL_FACE); gl.cullFace(gl.FRONT);   // draw the far faces so it still works from inside the volume
           gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, Mm);
-          gl.uniform3fv(u.uEyeO, M.xf(M.inv(Mm), eye)); gl.uniform1i(u.uSteps, V.steps); gl.uniform1i(u.uShape, shapeI); gl.uniform1i(u.uVis, V.vis === 'iso' ? 1 : 2);
+          gl.uniform3fv(u.uEyeO, M.xf(M.inv(Mm), eye)); gl.uniform1i(u.uSteps, V.steps); gl.uniform1i(u.uShape, shapeI); gl.uniform1i(u.uVis, V.vis === 'iso' ? 1 : 2); gl.uniform1i(u.uQty, V.vqty === 'moving' ? 0 : 1);
           gl.uniform1f(u.uIso, V.iso); gl.uniform1f(u.uLightMul, V.lightMul); gl.uniform1f(u.uAlpha, V.alpha); gl.uniform1f(u.uGlow, V.glow);
           gl.uniform3fv(u.uTint, V.tint); gl.uniform3fv(u.uTint2, V.tint2);
-          CymSim.fieldUniforms(gl, u, V.field, V.cph, 3);
+          CymSim.fieldUniforms(gl, u, V.field, V.cph, 3, V.vgain);
           gl.bindVertexArray(this.cube.vao); gl.drawArrays(gl.TRIANGLES, 0, 36);
           gl.disable(gl.CULL_FACE);
           gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(vp[0], vp[1], vp[2], vp[3]);

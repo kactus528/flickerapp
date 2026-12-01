@@ -367,8 +367,8 @@ const CymSim = (() => {
   // Everything that draws or moves through the volume reads the baked texture: instantaneous pressure at the drive
   // phases uPh = (cos t0, sin t0, cos t1, sin t1), and the time-averaged pressure squared.
   const FIELD_TEX = `
-  uniform highp sampler3D uF; uniform vec4 uPh;
-  vec2 field(vec3 p) { vec4 s = texture(uF, p * 0.5 + 0.5); return vec2(dot(s, uPh), 0.5 * dot(s, s)); }`;
+  uniform highp sampler3D uF; uniform vec4 uPh; uniform float uGain;
+  vec2 field(vec3 p) { vec4 s = texture(uF, p * 0.5 + 0.5) * uGain; return vec2(dot(s, uPh), 0.5 * dot(s, s)); }`;
   const BAKE_FS = `#version 300 es
   precision highp float; uniform float uZ; uniform int uN; out vec4 o;
   ${PSI_GLSL}
@@ -396,8 +396,8 @@ const CymSim = (() => {
     }
     dispose() { this.gl.deleteTexture(this.t); this.gl.deleteFramebuffer(this.fb); }
   }
-  function fieldUniforms(gl, u, field, cph, unit) {
-    gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_3D, field.t); gl.uniform1i(u.uF, unit);
+  function fieldUniforms(gl, u, field, cph, unit, gain) {
+    gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_3D, field.t); gl.uniform1i(u.uF, unit); gl.uniform1f(u.uGain, gain ?? 1);
     gl.uniform4f(u.uPh, Math.cos(cph[0]), Math.sin(cph[0]), Math.cos(cph[1]), Math.sin(cph[1]));
   }
   function inVolume(shape, x, y, z) {
@@ -466,10 +466,10 @@ const CymSim = (() => {
       this.P = [target(gl, W, H, 'rgba32f', d), target(gl, W, H, 'rgba32f', d)]; this.cur = 0; this.W = W; this.H = H; this.count = W * H;
       if (!VolParticles.prog) VolParticles.prog = program(gl, FULL_VS, VOLP_FS);
     }
-    update(field, cph, shape, dt, pull, jit) {
+    update(field, cph, shape, dt, pull, jit, gain) {
       const gl = this.gl, pr = VolParticles.prog;
       gl.bindVertexArray(this.vao); gl.useProgram(pr.p); gl.viewport(0, 0, this.W, this.H); gl.disable(gl.BLEND);
-      fieldUniforms(gl, pr.u, field, cph, 3);
+      fieldUniforms(gl, pr.u, field, cph, 3, gain);
       gl.uniform1i(pr.u.uP, 0); gl.uniform1f(pr.u.uSeed, Math.random() * 100); gl.uniform1f(pr.u.uDt, dt); gl.uniform1f(pr.u.uPull, pull); gl.uniform1f(pr.u.uJit, jit);
       gl.uniform1i(pr.u.uShape, { cube: 0, sphere: 1, cylinder: 2, free: 3 }[shape]);
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.P[1 - this.cur].fb); CymGL.bindTex(gl, 0, this.P[this.cur].t);

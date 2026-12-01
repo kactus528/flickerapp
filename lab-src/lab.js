@@ -6,7 +6,7 @@ const CymLab = (() => {
     env: 'liquid',
     liquid: { fluid: 'water', rho: 1000, sigma: 72, nu: 1, gravity: 9.81, depth: 4, size: 90, shape: 'circle', sides: 7, accel: 1.5, diss: 0.6, wall: 0.03, nl: 0.8, scale: 0.25 },
     plate: { material: 'steel', thick: 1, size: 240, shape: 'square', sides: 5, q: 60, grains: 16384, grain: 1, scale: 1 },
-    volume: { shape: 'sphere', size: 0.5, sound: 343, q: 30, srcAt: 'off', vis: 'particles', count: 16384, iso: 0.35, scale: 1 },
+    volume: { shape: 'sphere', size: 0.5, sound: 343, q: 30, srcAt: 'off', vis: 'particles', qty: 'intensity', count: 16384, iso: 0.35, scale: 1 },
     couple: { mode: 'dominant', strength: 1, maxN: 6, mapLo: 80, mapHi: 1000, simLo: 12, simHi: 90 },
     audio: { source: 'gen', pitch: 200, beat: 0, gmode: 'single', wave: 'sine', vol: 35, sens: 1, gateDb: -72, lo: 40, hi: 5000, smooth: 0.6, taps: true },
     look: { mat: 0, tint: '#8fd3ff', tint2: '#ff8a5c', alpha: 1, refl: 1, emis: 1, glow: 0.4, bg: 'night', lightAz: 35, lightEl: 50, qty: 0, contours: false, height: 1, sand: '#f2e6c8', grain: 1 },
@@ -61,7 +61,7 @@ const CymLab = (() => {
   let gl = null, canvas = null, R = null, grid = null, sand = null, vparts = null, vfield = null, caps = null, err = '';
   let running = false, raf = 0, lastNow = 0, frameN = 0, stepAcc = 0;
   let xr = null, xrRef = null, xrMode = false;
-  const live = { slowmo: 1, steps: 0, fit: null, comps: [], modes: [], fps: 0, ftime: 0, quality: 1, gain: 1, envMax: 1, sandScale: 1,
+  const live = { vgain: 0, slowmo: 1, steps: 0, fit: null, comps: [], modes: [], fps: 0, ftime: 0, quality: 1, gain: 1, envMax: 1, sandScale: 1,
     medStart: 0, medOn: false, phaseAt: 0, cph: [0, 0, 0, 0], tick: 0, fadeOut: 0, ended: false };
   const QUAL = [   // adaptive quality levels, best first
     { budget: 40, mesh: 256, parts: 32768, steps: 64 }, { budget: 28, mesh: 192, parts: 16384, steps: 48 },
@@ -192,12 +192,16 @@ const CymLab = (() => {
       if (key !== vfield.key && (live.tick - (live.bakeAt || -99) >= 4 || !vfield.key)) { vfield.bake(live.modes); vfield.key = key; live.bakeAt = live.tick; }
       live.tick++;
       // Sound in air oscillates hundreds of times a second: the moving pressure is shown slowed to 0.4 Hz.
-      for (let i = 0; i < 4; i++) live.cph[i] = (live.cph[i] + TAU * 0.4 * dt * speed) % TAU;
+      const f0 = comps[0]?.f || 1;
+      for (let i = 0; i < 4; i++) live.cph[i] = (live.cph[i] + TAU * 0.4 * ((comps[i]?.f || f0) / f0) * dt * speed) % (TAU * 1000);
+      // loudness: the overall level of the drive scales the field (the baked shape is normalized)
+      const lvl = Math.min(1.6, comps.reduce((m, c) => Math.max(m, c.a), 0));
+      live.vgain += (lvl - (live.vgain ?? 0)) * Math.min(1, dt * 8);
       if (L.illum.mode === 'strobe' || L.illum.mode === 'drift') {
         if (L.illum.mode === 'drift') live.phaseAt += L.illum.drift * Math.PI / 180 * dt * speed;
         const p = L.illum.phase * Math.PI / 180 + (L.illum.mode === 'drift' ? live.phaseAt : 0); live.cph = [p, p, p, p];
       }
-      if (V.vis === 'particles' && vparts && live.modes.length && speed > 0) vparts.update(vfield, live.cph, V.shape, Math.min(0.05, dt * speed), 4, 0.08);
+      if (V.vis === 'particles' && vparts && live.modes.length && speed > 0) vparts.update(vfield, live.cph, V.shape, Math.min(0.05, dt * speed), 4, 0.08, Math.max(0.05, live.vgain));
       live.slowmo = 1; live.steps = 0;
     }
   }
@@ -251,7 +255,7 @@ const CymLab = (() => {
       hScale: Math.min(live.gain, 400) * 0.5, vScale: fit.P / TAU, alpha: lk.alpha, refl: lk.refl, emis: lk.emis, glow: lk.glow,
       tint: isPlate && lk.mat !== 8 ? plateCol : hex(lk.tint), tint2: hex(lk.tint2), mat: isPlate && lk.mat !== 8 ? 9 : lk.mat, qty: lk.qty, contours: lk.contours,
       plateCol, sand: isPlate ? sand : null, sandCol: hex(lk.sand), grain: lk.grain,
-      vshape: L.volume.shape, vis: L.volume.vis, vparts, field: vfield, modes: live.modes, cph: live.cph, iso: L.volume.iso, steps: Math.round(QUAL[qi].steps * (xrMode ? 0.5 : 0.75)), volScale: xrMode ? (qi >= 3 ? 0.35 : 0.45) : (qi >= 3 ? 0.5 : 0.65)
+      vshape: L.volume.shape, vis: L.volume.vis, vparts, field: vfield, vqty: L.volume.qty, vgain: live.vgain ?? 1, modes: live.modes, cph: live.cph, iso: L.volume.iso, steps: Math.round(QUAL[qi].steps * (xrMode ? 0.5 : 0.75)), volScale: xrMode ? (qi >= 3 ? 0.35 : 0.45) : (qi >= 3 ? 0.5 : 0.65)
     };
   }
 
@@ -519,6 +523,8 @@ const CymLab = (() => {
       { c: 'volume.sound', l: 'Medium', o: [[343, 'Air'], [1007, 'Helium'], [1480, 'Water'], [5960, 'Steel']] },
       { s: 'volume.q', l: 'Resonance sharpness (Q)', min: 3, max: 200, step: 1, f: 'n', log: true },
       { c: 'volume.srcAt', l: 'Sound source', o: [['off', 'Off-center'], ['center', 'Center']], note: 'A centered source can only excite symmetric modes.' },
+      { c: 'volume.qty', l: 'Showing', o: [['intensity', 'Sound intensity'], ['moving', 'Moving pressure']], when: () => L.volume.vis === 'iso' || L.volume.vis === 'fog',
+        note: 'Intensity: where the sound is strongest on average, a steady shape that changes with the sound. Moving pressure: the wave itself, slowed to watch it swing between high (first color) and low (second color); two tones keep their real frequency ratio, so they visibly beat.' },
       { s: 'volume.iso', l: 'Isosurface level', min: 0.05, max: 0.9, step: 0.01, f: 'pct', when: () => L.volume.vis === 'iso' },
       { s: 'volume.count', l: 'Particles', min: 2048, max: 65536, step: 1024, f: 'n', when: () => L.volume.vis === 'particles' },
       { s: 'volume.scale', l: 'Frequency scale', min: 0.05, max: 4, step: 0.01, f: 'x' }
