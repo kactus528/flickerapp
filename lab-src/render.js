@@ -168,7 +168,7 @@ const CymRender = (() => {
   const VOL_FS = `#version 300 es
   precision highp float; in vec3 vO; out vec4 o;
   uniform vec3 uEyeO; uniform int uSteps, uShape, uVis; uniform float uIso, uLightMul, uAlpha, uGlow; uniform vec3 uTint, uTint2;
-  ${CymSim.PSI_GLSL}
+  ${CymSim.FIELD_TEX}
   bool inside(vec3 p) { return uShape == 1 || uShape == 3 ? dot(p, p) <= 1.0 : uShape == 2 ? dot(p.xz, p.xz) <= 1.0 && abs(p.y) <= 1.0 : all(lessThanEqual(abs(p), vec3(1.0))); }
   vec2 box(vec3 ro, vec3 rd) { vec3 m = 1.0 / rd, n = -m * ro, k = abs(m); vec3 t1 = n - k, t2 = n + k; return vec2(max(max(t1.x, t1.y), t1.z), min(min(t2.x, t2.y), t2.z)); }
   void main() {
@@ -208,7 +208,7 @@ const CymRender = (() => {
   const SLICE_FS = `#version 300 es
   precision highp float; in vec3 vO; out vec4 o;
   uniform int uShape; uniform float uLightMul, uAlpha; uniform vec3 uTint, uTint2;
-  ${CymSim.PSI_GLSL}
+  ${CymSim.FIELD_TEX}
   bool inside(vec3 p) { return uShape == 1 || uShape == 3 ? dot(p, p) <= 1.0 : uShape == 2 ? dot(p.xz, p.xz) <= 1.0 && abs(p.y) <= 1.0 : all(lessThanEqual(abs(p), vec3(1.0))); }
   void main() {
     if (!inside(vO)) discard;
@@ -363,7 +363,7 @@ const CymRender = (() => {
           CymGL.bindTex(gl, 2, V.sand.tex.t); gl.uniform1i(u.uP, 2);
           gl.bindVertexArray(this.empty); gl.drawArrays(gl.POINTS, 0, V.sand.count);
         }
-      } else if (env === 'volume') {
+      } else if (env === 'volume' && V.field) {
         const lk = V.vshape; if (lk !== this.lineKey) { this.setData(this.lines, volumeLines(V.vshape), 3); this.lineKey = lk; }
         gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         if (V.vshape !== 'free') {
@@ -385,7 +385,7 @@ const CymRender = (() => {
           const pr = this.vol.slice; gl.useProgram(pr.p); const u = pr.u; gl.depthMask(false);
           gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, Mm); gl.uniform1i(u.uShape, shapeI);
           gl.uniform1f(u.uLightMul, V.lightMul); gl.uniform1f(u.uAlpha, V.alpha); gl.uniform3fv(u.uTint, V.tint); gl.uniform3fv(u.uTint2, V.tint2);
-          CymSim.modeUniforms(gl, u, V.modes, V.cph);
+          CymSim.fieldUniforms(gl, u, V.field, V.cph, 3);
           gl.bindVertexArray(this.slices.vao); gl.drawArrays(gl.TRIANGLES, 0, 18); gl.depthMask(true);
         } else {
           const pr = this.vol.march; gl.useProgram(pr.p); const u = pr.u;
@@ -394,7 +394,7 @@ const CymRender = (() => {
           gl.uniform3fv(u.uEyeO, M.xf(M.inv(Mm), eye)); gl.uniform1i(u.uSteps, V.steps); gl.uniform1i(u.uShape, shapeI); gl.uniform1i(u.uVis, V.vis === 'iso' ? 1 : 2);
           gl.uniform1f(u.uIso, V.iso); gl.uniform1f(u.uLightMul, V.lightMul); gl.uniform1f(u.uAlpha, V.alpha); gl.uniform1f(u.uGlow, V.glow);
           gl.uniform3fv(u.uTint, V.tint); gl.uniform3fv(u.uTint2, V.tint2);
-          CymSim.modeUniforms(gl, u, V.modes, V.cph);
+          CymSim.fieldUniforms(gl, u, V.field, V.cph, 3);
           gl.depthMask(false); gl.bindVertexArray(this.cube.vao); gl.drawArrays(gl.TRIANGLES, 0, 36); gl.depthMask(true);
           gl.disable(gl.CULL_FACE);
         }

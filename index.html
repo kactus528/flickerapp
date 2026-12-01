@@ -5373,7 +5373,7 @@ const CymSim = (() => {
     return i == 0 ? x*y*(x*x - y*y)*5.0 : i == 1 ? y*z*(3.0*x*x - y*y)*3.5 : i == 2 ? x*y*(7.0*z2 - 1.0)*1.9 : i == 3 ? y*z*(7.0*z2 - 3.0)*1.3 : i == 4 ? (35.0*z2*z2 - 30.0*z2 + 3.0)*0.13
       : i == 5 ? x*z*(7.0*z2 - 3.0)*1.3 : i == 6 ? (x*x - y*y)*(7.0*z2 - 1.0)*0.95 : i == 7 ? x*z*(x*x - 3.0*y*y)*3.5 : (x*x*(x*x - 3.0*y*y) - y*y*(3.0*x*x - y*y))*0.6;
   }
-  uniform int uMt[12]; uniform vec4 uMa[12]; uniform vec4 uMb[12]; uniform int uNm; uniform float uCph[4];
+  uniform int uMt[12]; uniform vec4 uMa[12]; uniform vec4 uMb[12]; uniform int uNm;
   float psi(int t, vec4 a, vec3 p) {
     if (t == 0) return cos(a.x * 1.5707963 * (p.x + 1.0)) * cos(a.y * 1.5707963 * (p.y + 1.0)) * cos(a.z * 1.5707963 * (p.z + 1.0));
     if (t == 1) { float r = max(length(p), 1e-4); int l = int(a.x + 0.5); return sphj(l, a.z * r) / (l == 0 ? 1.0 : 0.3) * ylm(l, int(a.y + 0.5), p / r); }
@@ -5381,18 +5381,53 @@ const CymSim = (() => {
     if (t == 3) return (cos(a.x * p.x) + cos(a.x * p.y) + cos(a.x * p.z)) / 3.0;
     float r = length(p); return a.x * r < 1e-4 ? 1.0 : sin(a.x * r) / (a.x * r);
   }
-  // Instantaneous pressure (x) and time-averaged pressure squared (y).
-  vec2 field(vec3 p) {
-    vec2 c[4]; c[0] = c[1] = c[2] = c[3] = vec2(0);
-    float inst = 0.0;
+  // Complex amplitude of the field for drive component 0 (xy) and component 1 (zw): baked into a 3D texture.
+  vec4 fieldC(vec3 p) {
+    vec4 c = vec4(0);
     for (int i = 0; i < 12; i++) {
       if (i >= uNm) break;
-      float v = psi(uMt[i], uMa[i], p) * uMb[i].x; int ci = int(uMb[i].z + 0.5);
-      c[ci] += v * vec2(cos(uMb[i].y), sin(uMb[i].y));
-      inst += v * cos(uCph[ci] - uMb[i].y);
+      float v = psi(uMt[i], uMa[i], p) * uMb[i].x;
+      vec2 z = v * vec2(cos(uMb[i].y), sin(uMb[i].y));
+      if (uMb[i].z < 0.5) c.xy += z; else c.zw += z;
     }
-    return vec2(inst, 0.5 * (dot(c[0], c[0]) + dot(c[1], c[1]) + dot(c[2], c[2]) + dot(c[3], c[3])));
+    return c;
   }`;
+  // Everything that draws or moves through the volume reads the baked texture: instantaneous pressure at the drive
+  // phases uPh = (cos t0, sin t0, cos t1, sin t1), and the time-averaged pressure squared.
+  const FIELD_TEX = `
+  uniform highp sampler3D uF; uniform vec4 uPh;
+  vec2 field(vec3 p) { vec4 s = texture(uF, p * 0.5 + 0.5); return vec2(dot(s, uPh), 0.5 * dot(s, s)); }`;
+  const BAKE_FS = `#version 300 es
+  precision highp float; uniform float uZ; uniform int uN; out vec4 o;
+  ${PSI_GLSL}
+  void main() { vec3 p = vec3((gl_FragCoord.xy) / float(uN), uZ) * 2.0 - 1.0; o = fieldC(p); }`;
+  class VolField {
+    constructor(gl, n) {
+      this.gl = gl; this.n = n; this.key = ''; this.vao = gl.createVertexArray();
+      this.t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_3D, this.t);
+      gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA16F, n, n, n, 0, gl.RGBA, gl.HALF_FLOAT, null);
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_3D, k, v);
+      this.fb = gl.createFramebuffer();
+      if (!VolField.prog) VolField.prog = program(gl, FULL_VS, BAKE_FS);
+    }
+    // Recompute the field (only when the modes change). Slices are spread over a few frames when asked.
+    bake(modes, from, to) {
+      const gl = this.gl, pr = VolField.prog, n = this.n;
+      gl.bindVertexArray(this.vao); gl.useProgram(pr.p); gl.viewport(0, 0, n, n); gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
+      modeUniforms(gl, pr.u, modes); gl.uniform1i(pr.u.uN, n);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.fb);
+      for (let z = from ?? 0; z < (to ?? n); z++) {
+        gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, this.t, 0, z);
+        gl.uniform1f(pr.u.uZ, (z + 0.5) / n); gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+    dispose() { this.gl.deleteTexture(this.t); this.gl.deleteFramebuffer(this.fb); }
+  }
+  function fieldUniforms(gl, u, field, cph, unit) {
+    gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_3D, field.t); gl.uniform1i(u.uF, unit);
+    gl.uniform4f(u.uPh, Math.cos(cph[0]), Math.sin(cph[0]), Math.cos(cph[1]), Math.sin(cph[1]));
+  }
   function inVolume(shape, x, y, z) {
     if (shape === 'sphere' || shape === 'free') return x * x + y * y + z * z <= 1;
     if (shape === 'cylinder') return x * x + z * z <= 1 && Math.abs(y) <= 1;
@@ -5401,7 +5436,7 @@ const CymSim = (() => {
   // Pick the strongest 12 modes for the current drive. comps: [{ f (Hz), a }]
   function volumeModes(V, comps) {
     const c = V.sound, R = V.size, Q = V.q, src = V.src, all = [];
-    const cs = comps.slice(0, 4);
+    const cs = comps.slice(0, 2);   // the baked field holds two drive frequencies
     const list = [];
     if (V.shape === 'cube') { for (let l = 0; l <= 7; l++) for (let m = 0; m <= 7; m++) for (let n = 0; n <= 7; n++) if (l + m + n) list.push({ t: 0, p: [l, m, n, 0], f: c / (2 * 2 * R) * Math.hypot(l, m, n) }); }
     else if (V.shape === 'sphere') { SPH_ROOTS.forEach((rs, l) => rs.forEach(kr => { for (let i = 0; i <= 2 * l; i++) list.push({ t: 1, p: [l, i, kr, 0], f: c * kr / (TAU * R) }); })); }
@@ -5424,18 +5459,17 @@ const CymSim = (() => {
     top.forEach(m => m.amp /= mx);
     return top;
   }
-  function modeUniforms(gl, u, modes, cph) {
+  function modeUniforms(gl, u, modes) {
     const t = new Int32Array(12), a = new Float32Array(48), b = new Float32Array(48);
     modes.forEach((m, i) => { t[i] = m.t; a.set(m.p, i * 4); b[i * 4] = m.amp; b[i * 4 + 1] = m.ph; b[i * 4 + 2] = m.ci; });
     gl.uniform1iv(u.uMt, t); gl.uniform4fv(u.uMa, a); gl.uniform4fv(u.uMb, b); gl.uniform1i(u.uNm, modes.length);
-    gl.uniform1fv(u.uCph, new Float32Array([cph[0] || 0, cph[1] || 0, cph[2] || 0, cph[3] || 0]));
   }
   // Volume particles: drift toward low time-averaged pressure (the pressure nodes), the way small particles gather
   // in an acoustic standing wave, plus a little random motion so they keep tracing the field.
   const VOLP_FS = `#version 300 es
   precision highp float;
   uniform sampler2D uP; uniform float uSeed, uDt, uPull, uJit; uniform int uShape; out vec4 o;
-  ${PSI_GLSL}
+  ${FIELD_TEX}
   float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233)) + uSeed) * 43758.5453); }
   bool inside(vec3 p) { return uShape == 1 || uShape == 3 ? dot(p, p) <= 1.0 : uShape == 2 ? dot(p.xz, p.xz) <= 1.0 && abs(p.y) <= 1.0 : all(lessThanEqual(abs(p), vec3(1.0))); }
   void main() {
@@ -5444,7 +5478,7 @@ const CymSim = (() => {
       for (int k = 0; k < 8; k++) { vec3 r = vec3(hash(id + float(k)), hash(id.yx + float(k) * 2.3), hash(id * 1.7 + float(k))) * 2.0 - 1.0; if (inside(r)) { p = r; break; } }
       o = vec4(p, 1.0); return;
     }
-    float e = 0.02, U = field(p).y;
+    float e = 0.03, U = field(p).y;
     vec3 g = vec3(field(p + vec3(e,0,0)).y - field(p - vec3(e,0,0)).y, field(p + vec3(0,e,0)).y - field(p - vec3(0,e,0)).y, field(p + vec3(0,0,e)).y - field(p - vec3(0,0,e)).y) / (2.0 * e);
     vec3 j = vec3(hash(id + 0.3), hash(id + 1.7), hash(id + 2.9)) - 0.5;
     vec3 np = p - g * uPull * uDt / (1.0 + length(g) * uPull * uDt * 4.0) + j * uJit * uDt * (0.3 + sqrt(U));
@@ -5460,10 +5494,10 @@ const CymSim = (() => {
       this.P = [target(gl, W, H, 'rgba32f', d), target(gl, W, H, 'rgba32f', d)]; this.cur = 0; this.W = W; this.H = H; this.count = W * H;
       if (!VolParticles.prog) VolParticles.prog = program(gl, FULL_VS, VOLP_FS);
     }
-    update(modes, cph, shape, dt, pull, jit) {
+    update(field, cph, shape, dt, pull, jit) {
       const gl = this.gl, pr = VolParticles.prog;
-      gl.bindVertexArray(this.vao); gl.useProgram(pr.p); gl.viewport(0, 0, this.W, this.H);
-      modeUniforms(gl, pr.u, modes, cph);
+      gl.bindVertexArray(this.vao); gl.useProgram(pr.p); gl.viewport(0, 0, this.W, this.H); gl.disable(gl.BLEND);
+      fieldUniforms(gl, pr.u, field, cph, 3);
       gl.uniform1i(pr.u.uP, 0); gl.uniform1f(pr.u.uSeed, Math.random() * 100); gl.uniform1f(pr.u.uDt, dt); gl.uniform1f(pr.u.uPull, pull); gl.uniform1f(pr.u.uJit, jit);
       gl.uniform1i(pr.u.uShape, { cube: 0, sphere: 1, cylinder: 2, free: 3 }[shape]);
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.P[1 - this.cur].fb); CymGL.bindTex(gl, 0, this.P[this.cur].t);
@@ -5472,7 +5506,7 @@ const CymSim = (() => {
     get tex() { return this.P[this.cur]; }
   }
 
-  return { maskData, Grid, Sand, VolParticles, fitLiquid, fitPlate, liquidK, LIQUIDS, PLATES, volumeModes, modeUniforms, PSI_GLSL, psi, insideShape, inVolume, fmt: 'rgba32f', TAU, G0 };
+  return { maskData, Grid, Sand, VolParticles, VolField, fieldUniforms, FIELD_TEX, fitLiquid, fitPlate, liquidK, LIQUIDS, PLATES, volumeModes, modeUniforms, PSI_GLSL, psi, insideShape, inVolume, fmt: 'rgba32f', TAU, G0 };
 })();
 
 // ================= Cymatic Laboratory: rendering =================
@@ -5645,7 +5679,7 @@ const CymRender = (() => {
   const VOL_FS = `#version 300 es
   precision highp float; in vec3 vO; out vec4 o;
   uniform vec3 uEyeO; uniform int uSteps, uShape, uVis; uniform float uIso, uLightMul, uAlpha, uGlow; uniform vec3 uTint, uTint2;
-  ${CymSim.PSI_GLSL}
+  ${CymSim.FIELD_TEX}
   bool inside(vec3 p) { return uShape == 1 || uShape == 3 ? dot(p, p) <= 1.0 : uShape == 2 ? dot(p.xz, p.xz) <= 1.0 && abs(p.y) <= 1.0 : all(lessThanEqual(abs(p), vec3(1.0))); }
   vec2 box(vec3 ro, vec3 rd) { vec3 m = 1.0 / rd, n = -m * ro, k = abs(m); vec3 t1 = n - k, t2 = n + k; return vec2(max(max(t1.x, t1.y), t1.z), min(min(t2.x, t2.y), t2.z)); }
   void main() {
@@ -5685,7 +5719,7 @@ const CymRender = (() => {
   const SLICE_FS = `#version 300 es
   precision highp float; in vec3 vO; out vec4 o;
   uniform int uShape; uniform float uLightMul, uAlpha; uniform vec3 uTint, uTint2;
-  ${CymSim.PSI_GLSL}
+  ${CymSim.FIELD_TEX}
   bool inside(vec3 p) { return uShape == 1 || uShape == 3 ? dot(p, p) <= 1.0 : uShape == 2 ? dot(p.xz, p.xz) <= 1.0 && abs(p.y) <= 1.0 : all(lessThanEqual(abs(p), vec3(1.0))); }
   void main() {
     if (!inside(vO)) discard;
@@ -5840,7 +5874,7 @@ const CymRender = (() => {
           CymGL.bindTex(gl, 2, V.sand.tex.t); gl.uniform1i(u.uP, 2);
           gl.bindVertexArray(this.empty); gl.drawArrays(gl.POINTS, 0, V.sand.count);
         }
-      } else if (env === 'volume') {
+      } else if (env === 'volume' && V.field) {
         const lk = V.vshape; if (lk !== this.lineKey) { this.setData(this.lines, volumeLines(V.vshape), 3); this.lineKey = lk; }
         gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         if (V.vshape !== 'free') {
@@ -5862,7 +5896,7 @@ const CymRender = (() => {
           const pr = this.vol.slice; gl.useProgram(pr.p); const u = pr.u; gl.depthMask(false);
           gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, Mm); gl.uniform1i(u.uShape, shapeI);
           gl.uniform1f(u.uLightMul, V.lightMul); gl.uniform1f(u.uAlpha, V.alpha); gl.uniform3fv(u.uTint, V.tint); gl.uniform3fv(u.uTint2, V.tint2);
-          CymSim.modeUniforms(gl, u, V.modes, V.cph);
+          CymSim.fieldUniforms(gl, u, V.field, V.cph, 3);
           gl.bindVertexArray(this.slices.vao); gl.drawArrays(gl.TRIANGLES, 0, 18); gl.depthMask(true);
         } else {
           const pr = this.vol.march; gl.useProgram(pr.p); const u = pr.u;
@@ -5871,7 +5905,7 @@ const CymRender = (() => {
           gl.uniform3fv(u.uEyeO, M.xf(M.inv(Mm), eye)); gl.uniform1i(u.uSteps, V.steps); gl.uniform1i(u.uShape, shapeI); gl.uniform1i(u.uVis, V.vis === 'iso' ? 1 : 2);
           gl.uniform1f(u.uIso, V.iso); gl.uniform1f(u.uLightMul, V.lightMul); gl.uniform1f(u.uAlpha, V.alpha); gl.uniform1f(u.uGlow, V.glow);
           gl.uniform3fv(u.uTint, V.tint); gl.uniform3fv(u.uTint2, V.tint2);
-          CymSim.modeUniforms(gl, u, V.modes, V.cph);
+          CymSim.fieldUniforms(gl, u, V.field, V.cph, 3);
           gl.depthMask(false); gl.bindVertexArray(this.cube.vao); gl.drawArrays(gl.TRIANGLES, 0, 36); gl.depthMask(true);
           gl.disable(gl.CULL_FACE);
         }
@@ -5955,7 +5989,7 @@ const CymLab = (() => {
   }
 
   // ---------- runtime ----------
-  let gl = null, canvas = null, R = null, grid = null, sand = null, vparts = null, caps = null, err = '';
+  let gl = null, canvas = null, R = null, grid = null, sand = null, vparts = null, vfield = null, caps = null, err = '';
   let running = false, raf = 0, lastNow = 0, frameN = 0, stepAcc = 0;
   let xr = null, xrRef = null, xrMode = false;
   const live = { slowmo: 1, steps: 0, fit: null, comps: [], modes: [], fps: 0, ftime: 0, quality: 1, gain: 1, envMax: 1, sandScale: 1,
@@ -5989,7 +6023,7 @@ const CymLab = (() => {
         if (fineMask.key !== key) { if (fineMask.t) gl.deleteTexture(fineMask.t); fineMask.t = CymGL.tex(gl, 256, 256, 'rgba8', CymSim.maskData(256, L.plate.shape, L.plate.sides), gl.LINEAR); fineMask.key = key; }
         const want = L.plate.grains; if (!sand) sand = new CymSim.Sand(gl, want); else if (Math.abs(sand.count - want) > 1024) sand.resize(want); }
     }
-    if (L.env === 'volume') { const want = Math.min(L.volume.count, QUAL[qi].parts); if (!vparts) vparts = new CymSim.VolParticles(gl, want); else if (Math.abs(vparts.count - want) > 2048) vparts.resize(want); }
+    if (L.env === 'volume') { const want = Math.min(L.volume.count, QUAL[qi].parts * (xrMode ? 0.5 : 1)); if (!vparts) vparts = new CymSim.VolParticles(gl, want); else if (Math.abs(vparts.count - want) > 2048) vparts.resize(want); }
   }
   const fineMask = { t: null, key: '' };
   function setLinear(g) {   // smooth surfaces need filtered height lookups
@@ -6021,16 +6055,19 @@ const CymLab = (() => {
     const A = CymAudio.analyze(now), src = L.audio.source, speed = live.paused ? 0 : L.view.speed;
     // Meditation: sweeps move the generator, breath shapes the drive.
     let breath = 1;
+    // Frequency movement runs whenever it's set (presets use it too); breath and the timer belong to meditation.
+    if (src === 'gen' && L.med.sweep !== 'off' && L.med.period > 0 && !live.paused) {
+      const m = L.med; if (!live.sweepStart) live.sweepStart = now;
+      const t = Math.max(0, (now - live.sweepStart) / 1000);
+      let f;
+      if (m.sweep === 'glide') f = m.lo * Math.pow(m.hi / m.lo, 0.5 - 0.5 * Math.cos(TAU * t / m.period));
+      else { const R8 = [1, 9 / 8, 5 / 4, 4 / 3, 3 / 2, 5 / 3, 15 / 8, 2, 15 / 8, 5 / 3, 3 / 2, 4 / 3, 5 / 4, 9 / 8], st = m.period / R8.length, i = Math.floor(t / st) % R8.length; f = m.lo * R8[i]; }
+      if (!isFinite(f)) f = m.lo;
+      live.sweepPitch = live.sweepPitch ? live.sweepPitch * Math.pow(f / live.sweepPitch, Math.min(1, dt / Math.max(0.2, m.trans))) : f;
+      CymAudio.P.pitch = live.sweepPitch; CymAudio.retuneGen();
+    } else if (live.sweepPitch) { live.sweepPitch = 0; live.sweepStart = 0; CymAudio.P.pitch = L.audio.pitch; CymAudio.retuneGen(); }
     if (live.medOn) {
       const t = Math.max(0, (now - live.medStart) / 1000), m = L.med;
-      if (src === 'gen' && m.sweep !== 'off' && m.period > 0) {
-        let f;
-        if (m.sweep === 'glide') f = m.lo * Math.pow(m.hi / m.lo, 0.5 - 0.5 * Math.cos(TAU * t / m.period));
-        else { const R8 = [1, 9 / 8, 5 / 4, 4 / 3, 3 / 2, 5 / 3, 15 / 8, 2, 15 / 8, 5 / 3, 3 / 2, 4 / 3, 5 / 4, 9 / 8], st = m.period / R8.length, i = Math.floor(t / st) % R8.length; f = m.lo * R8[i]; }
-        if (!isFinite(f)) f = m.lo;
-        live.sweepPitch = live.sweepPitch ? live.sweepPitch * Math.pow(f / live.sweepPitch, Math.min(1, dt / Math.max(0.2, m.trans))) : f;
-        CymAudio.P.pitch = live.sweepPitch; CymAudio.retuneGen();
-      }
       if (m.breath) { const ph = breathPhases(state), cyc = ph.reduce((a, b) => a + b, 0) || 11; let u = t % cyc, k = 0;
         for (; k < 4; k++) { if (u < ph[k]) break; u -= ph[k]; }
         const x = ph[k] ? u / ph[k] : 0, ease = 0.5 - 0.5 * Math.cos(Math.PI * x);
@@ -6079,13 +6116,19 @@ const CymLab = (() => {
       const V = L.volume;
       V.src = V.srcAt === 'center' ? [0.02, 0.03, 0.01] : [0.31, 0.17, 0.43];
       live.modes = comps.length ? CymSim.volumeModes(V, comps) : [];
+      // Bake the field into a 3D texture only when the modes change (at most every few frames while sweeping).
+      const n = qi <= 1 && !xrMode ? 64 : 48;
+      if (!vfield || vfield.n !== n) { vfield?.dispose(); vfield = new CymSim.VolField(gl, n); }
+      const key = V.shape + live.modes.map(m => m.t + ':' + m.p.join(',') + ':' + m.amp.toFixed(3) + ':' + m.ph.toFixed(2) + ':' + m.ci).join('|');
+      if (key !== vfield.key && (live.tick - (live.bakeAt || -99) >= 4 || !vfield.key)) { vfield.bake(live.modes); vfield.key = key; live.bakeAt = live.tick; }
+      live.tick++;
       // Sound in air oscillates hundreds of times a second: the moving pressure is shown slowed to 0.4 Hz.
       for (let i = 0; i < 4; i++) live.cph[i] = (live.cph[i] + TAU * 0.4 * dt * speed) % TAU;
       if (L.illum.mode === 'strobe' || L.illum.mode === 'drift') {
         if (L.illum.mode === 'drift') live.phaseAt += L.illum.drift * Math.PI / 180 * dt * speed;
         const p = L.illum.phase * Math.PI / 180 + (L.illum.mode === 'drift' ? live.phaseAt : 0); live.cph = [p, p, p, p];
       }
-      if (V.vis === 'particles' && vparts && live.modes.length && speed > 0) vparts.update(live.modes, live.cph, V.shape, Math.min(0.05, dt * speed), 4, 0.08);
+      if (V.vis === 'particles' && vparts && live.modes.length && speed > 0) vparts.update(vfield, live.cph, V.shape, Math.min(0.05, dt * speed), 4, 0.08);
       live.slowmo = 1; live.steps = 0;
     }
   }
@@ -6139,7 +6182,7 @@ const CymLab = (() => {
       hScale: Math.min(live.gain, 400) * 0.5, vScale: fit.P / TAU, alpha: lk.alpha, refl: lk.refl, emis: lk.emis, glow: lk.glow,
       tint: isPlate && lk.mat !== 8 ? plateCol : hex(lk.tint), tint2: hex(lk.tint2), mat: isPlate && lk.mat !== 8 ? 9 : lk.mat, qty: lk.qty, contours: lk.contours,
       plateCol, sand: isPlate ? sand : null, sandCol: hex(lk.sand), grain: lk.grain,
-      vshape: L.volume.shape, vis: L.volume.vis, vparts, modes: live.modes, cph: live.cph, iso: L.volume.iso, steps: QUAL[qi].steps
+      vshape: L.volume.shape, vis: L.volume.vis, vparts, field: vfield, modes: live.modes, cph: live.cph, iso: L.volume.iso, steps: Math.round(QUAL[qi].steps * (xrMode ? 0.6 : 1))
     };
   }
 
@@ -6206,7 +6249,7 @@ const CymLab = (() => {
       await gl.makeXRCompatible();
       xr = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor'] });
     } catch (e) { toast('VR didn\'t start: ' + e.message); return; }
-    xrMode = true; cancelAnimationFrame(raf);
+    xrMode = true; cancelAnimationFrame(raf); ensureSim();
     xr.updateRenderState({ baseLayer: new XRWebGLLayer(xr, gl, { antialias: true }) });
     try { xrRef = await xr.requestReferenceSpace('local-floor'); } catch { xrRef = await xr.requestReferenceSpace('local'); }
     try { const rates = [...(xr.supportedFrameRates || [])]; if (rates.length) xr.updateTargetFrameRate(Math.max(...rates)).catch(() => {}); } catch {}

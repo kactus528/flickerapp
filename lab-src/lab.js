@@ -58,7 +58,7 @@ const CymLab = (() => {
   }
 
   // ---------- runtime ----------
-  let gl = null, canvas = null, R = null, grid = null, sand = null, vparts = null, caps = null, err = '';
+  let gl = null, canvas = null, R = null, grid = null, sand = null, vparts = null, vfield = null, caps = null, err = '';
   let running = false, raf = 0, lastNow = 0, frameN = 0, stepAcc = 0;
   let xr = null, xrRef = null, xrMode = false;
   const live = { slowmo: 1, steps: 0, fit: null, comps: [], modes: [], fps: 0, ftime: 0, quality: 1, gain: 1, envMax: 1, sandScale: 1,
@@ -92,7 +92,7 @@ const CymLab = (() => {
         if (fineMask.key !== key) { if (fineMask.t) gl.deleteTexture(fineMask.t); fineMask.t = CymGL.tex(gl, 256, 256, 'rgba8', CymSim.maskData(256, L.plate.shape, L.plate.sides), gl.LINEAR); fineMask.key = key; }
         const want = L.plate.grains; if (!sand) sand = new CymSim.Sand(gl, want); else if (Math.abs(sand.count - want) > 1024) sand.resize(want); }
     }
-    if (L.env === 'volume') { const want = Math.min(L.volume.count, QUAL[qi].parts); if (!vparts) vparts = new CymSim.VolParticles(gl, want); else if (Math.abs(vparts.count - want) > 2048) vparts.resize(want); }
+    if (L.env === 'volume') { const want = Math.min(L.volume.count, QUAL[qi].parts * (xrMode ? 0.5 : 1)); if (!vparts) vparts = new CymSim.VolParticles(gl, want); else if (Math.abs(vparts.count - want) > 2048) vparts.resize(want); }
   }
   const fineMask = { t: null, key: '' };
   function setLinear(g) {   // smooth surfaces need filtered height lookups
@@ -124,16 +124,19 @@ const CymLab = (() => {
     const A = CymAudio.analyze(now), src = L.audio.source, speed = live.paused ? 0 : L.view.speed;
     // Meditation: sweeps move the generator, breath shapes the drive.
     let breath = 1;
+    // Frequency movement runs whenever it's set (presets use it too); breath and the timer belong to meditation.
+    if (src === 'gen' && L.med.sweep !== 'off' && L.med.period > 0 && !live.paused) {
+      const m = L.med; if (!live.sweepStart) live.sweepStart = now;
+      const t = Math.max(0, (now - live.sweepStart) / 1000);
+      let f;
+      if (m.sweep === 'glide') f = m.lo * Math.pow(m.hi / m.lo, 0.5 - 0.5 * Math.cos(TAU * t / m.period));
+      else { const R8 = [1, 9 / 8, 5 / 4, 4 / 3, 3 / 2, 5 / 3, 15 / 8, 2, 15 / 8, 5 / 3, 3 / 2, 4 / 3, 5 / 4, 9 / 8], st = m.period / R8.length, i = Math.floor(t / st) % R8.length; f = m.lo * R8[i]; }
+      if (!isFinite(f)) f = m.lo;
+      live.sweepPitch = live.sweepPitch ? live.sweepPitch * Math.pow(f / live.sweepPitch, Math.min(1, dt / Math.max(0.2, m.trans))) : f;
+      CymAudio.P.pitch = live.sweepPitch; CymAudio.retuneGen();
+    } else if (live.sweepPitch) { live.sweepPitch = 0; live.sweepStart = 0; CymAudio.P.pitch = L.audio.pitch; CymAudio.retuneGen(); }
     if (live.medOn) {
       const t = Math.max(0, (now - live.medStart) / 1000), m = L.med;
-      if (src === 'gen' && m.sweep !== 'off' && m.period > 0) {
-        let f;
-        if (m.sweep === 'glide') f = m.lo * Math.pow(m.hi / m.lo, 0.5 - 0.5 * Math.cos(TAU * t / m.period));
-        else { const R8 = [1, 9 / 8, 5 / 4, 4 / 3, 3 / 2, 5 / 3, 15 / 8, 2, 15 / 8, 5 / 3, 3 / 2, 4 / 3, 5 / 4, 9 / 8], st = m.period / R8.length, i = Math.floor(t / st) % R8.length; f = m.lo * R8[i]; }
-        if (!isFinite(f)) f = m.lo;
-        live.sweepPitch = live.sweepPitch ? live.sweepPitch * Math.pow(f / live.sweepPitch, Math.min(1, dt / Math.max(0.2, m.trans))) : f;
-        CymAudio.P.pitch = live.sweepPitch; CymAudio.retuneGen();
-      }
       if (m.breath) { const ph = breathPhases(state), cyc = ph.reduce((a, b) => a + b, 0) || 11; let u = t % cyc, k = 0;
         for (; k < 4; k++) { if (u < ph[k]) break; u -= ph[k]; }
         const x = ph[k] ? u / ph[k] : 0, ease = 0.5 - 0.5 * Math.cos(Math.PI * x);
@@ -182,13 +185,19 @@ const CymLab = (() => {
       const V = L.volume;
       V.src = V.srcAt === 'center' ? [0.02, 0.03, 0.01] : [0.31, 0.17, 0.43];
       live.modes = comps.length ? CymSim.volumeModes(V, comps) : [];
+      // Bake the field into a 3D texture only when the modes change (at most every few frames while sweeping).
+      const n = qi <= 1 && !xrMode ? 64 : 48;
+      if (!vfield || vfield.n !== n) { vfield?.dispose(); vfield = new CymSim.VolField(gl, n); }
+      const key = V.shape + live.modes.map(m => m.t + ':' + m.p.join(',') + ':' + m.amp.toFixed(3) + ':' + m.ph.toFixed(2) + ':' + m.ci).join('|');
+      if (key !== vfield.key && (live.tick - (live.bakeAt || -99) >= 4 || !vfield.key)) { vfield.bake(live.modes); vfield.key = key; live.bakeAt = live.tick; }
+      live.tick++;
       // Sound in air oscillates hundreds of times a second: the moving pressure is shown slowed to 0.4 Hz.
       for (let i = 0; i < 4; i++) live.cph[i] = (live.cph[i] + TAU * 0.4 * dt * speed) % TAU;
       if (L.illum.mode === 'strobe' || L.illum.mode === 'drift') {
         if (L.illum.mode === 'drift') live.phaseAt += L.illum.drift * Math.PI / 180 * dt * speed;
         const p = L.illum.phase * Math.PI / 180 + (L.illum.mode === 'drift' ? live.phaseAt : 0); live.cph = [p, p, p, p];
       }
-      if (V.vis === 'particles' && vparts && live.modes.length && speed > 0) vparts.update(live.modes, live.cph, V.shape, Math.min(0.05, dt * speed), 4, 0.08);
+      if (V.vis === 'particles' && vparts && live.modes.length && speed > 0) vparts.update(vfield, live.cph, V.shape, Math.min(0.05, dt * speed), 4, 0.08);
       live.slowmo = 1; live.steps = 0;
     }
   }
@@ -242,7 +251,7 @@ const CymLab = (() => {
       hScale: Math.min(live.gain, 400) * 0.5, vScale: fit.P / TAU, alpha: lk.alpha, refl: lk.refl, emis: lk.emis, glow: lk.glow,
       tint: isPlate && lk.mat !== 8 ? plateCol : hex(lk.tint), tint2: hex(lk.tint2), mat: isPlate && lk.mat !== 8 ? 9 : lk.mat, qty: lk.qty, contours: lk.contours,
       plateCol, sand: isPlate ? sand : null, sandCol: hex(lk.sand), grain: lk.grain,
-      vshape: L.volume.shape, vis: L.volume.vis, vparts, modes: live.modes, cph: live.cph, iso: L.volume.iso, steps: QUAL[qi].steps
+      vshape: L.volume.shape, vis: L.volume.vis, vparts, field: vfield, modes: live.modes, cph: live.cph, iso: L.volume.iso, steps: Math.round(QUAL[qi].steps * (xrMode ? 0.6 : 1))
     };
   }
 
@@ -309,7 +318,7 @@ const CymLab = (() => {
       await gl.makeXRCompatible();
       xr = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor'] });
     } catch (e) { toast('VR didn\'t start: ' + e.message); return; }
-    xrMode = true; cancelAnimationFrame(raf);
+    xrMode = true; cancelAnimationFrame(raf); ensureSim();
     xr.updateRenderState({ baseLayer: new XRWebGLLayer(xr, gl, { antialias: true }) });
     try { xrRef = await xr.requestReferenceSpace('local-floor'); } catch { xrRef = await xr.requestReferenceSpace('local'); }
     try { const rates = [...(xr.supportedFrameRates || [])]; if (rates.length) xr.updateTargetFrameRate(Math.max(...rates)).catch(() => {}); } catch {}
