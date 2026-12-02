@@ -50,13 +50,13 @@ const CymLab = (() => {
       cfg: { env: 'plate', plate: { material: 'aluminum', size: 400, thick: 0.6, shape: 'circle', q: 15, beatKick: 3, scale: 1 }, ...M_PLATE(60, 500),
         look: { mat: 3, bg: 'void', sand: '#9ef0ff', glow: 0.7 }, view: { pitch: 1.0, spin: 0.05 } } },
     { group: 'music', name: 'Resonant Sphere', note: 'A sphere of air a little over two metres across, sized so bass and melody both land on its resonances. Particles chase the still places.',
-      cfg: { env: 'volume', volume: { shape: 'sphere', size: 1.2, vis: 'particles', count: 24576, q: 25, scale: 1, pull: 1.5, jit: 0.3 }, ...M_BAND(),
+      cfg: { env: 'volume', volume: { shape: 'sphere', size: 1.2, vis: 'particles', count: 16384, q: 25, scale: 0.5, pull: 2.5, jit: 0.17 }, ...M_BAND(),
         look: { tint: '#7fe8ff', glow: 0.7, bg: 'void' }, view: { spin: 0.05 } } },
     { group: 'music', name: 'Sound Cathedral', note: 'A two-metre cube. Translucent walls mark where the music is loudest and rebuild with every chord.',
       cfg: { env: 'volume', volume: { shape: 'cube', size: 1.0, vis: 'iso', qty: 'intensity', iso: 0.55, q: 20, scale: 0.35 }, ...M_BAND(),
         look: { tint: '#ffcf6b', tint2: '#6bc6ff', alpha: 0.8, bg: 'night' }, view: { spin: 0.04, pitch: 0.4 } } },
     { group: 'music', name: 'Pillar of Sound', note: 'A cylinder of air two metres tall. Rings of light stack and shift as the song moves through its modes.',
-      cfg: { env: 'volume', volume: { shape: 'cylinder', size: 1.0, vis: 'particles', count: 24576, q: 25, scale: 0.5, pull: 1.5, jit: 0.3 }, ...M_BAND(),
+      cfg: { env: 'volume', volume: { shape: 'cylinder', size: 1.0, vis: 'particles', count: 16384, q: 25, scale: 0.5, pull: 2.5, jit: 0.17 }, ...M_BAND(),
         look: { tint: '#ffb86b', glow: 0.6, bg: 'void' }, view: { spin: 0.05, pitch: 0.35 } } },
     { group: 'music', name: 'Open Sky', note: 'No walls at all: standing waves from the song hang in open space as colored glow.',
       cfg: { env: 'volume', volume: { shape: 'free', size: 3, vis: 'fog', qty: 'intensity', q: 25, scale: 1 }, ...M_BAND(),
@@ -253,7 +253,7 @@ const CymLab = (() => {
         if (L.illum.mode === 'drift') live.phaseAt += L.illum.drift * Math.PI / 180 * dt * speed;
         const p = L.illum.phase * Math.PI / 180 + (L.illum.mode === 'drift' ? live.phaseAt : 0); live.cph = [p, p, p, p];
       }
-      if (V.vis === 'particles' && vparts && live.modes.length && speed > 0) vparts.update(vfield, live.cph, V.shape, Math.min(0.05, dt * speed), V.pull ?? 4, V.jit ?? 0.08, Math.max(0.05, live.vgain), src === 'gen' ? 0.0005 : 0.004);
+      if (V.vis === 'particles' && vparts && live.modes.length && speed > 0) vparts.update(vfield, live.cph, V.shape, Math.min(0.05, dt * speed), V.pull ?? 4, V.jit ?? 0.08, Math.max(0.05, live.vgain), src === 'gen' ? 0.0005 : 0.0015);
       live.slowmo = 1; live.steps = 0;
     }
   }

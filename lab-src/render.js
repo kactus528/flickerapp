@@ -133,8 +133,8 @@ const CymRender = (() => {
       p = vec3(q.x * 2.0 - 1.0, uBase + 0.004 + hop * 0.02, q.y * 2.0 - 1.0); vA = 1.0;
     } else {   // volume particle
       vec4 q = texelFetch(uP, ivec2(gl_VertexID % uW, gl_VertexID / uW), 0);
-      p = q.xyz; vA = 0.25 + 0.75 * exp(-q.w * 2.0);
-      vC = mix(uTint, vec3(1.0), 0.25 * exp(-q.w * 4.0));
+      p = q.xyz; vA = 0.3 + 0.5 * exp(-q.w * 2.0);   // dimmer each, so thousands overlapping keep their color
+      vC = uTint;
     }
     vec4 w = uM * vec4(p, 1.0); gl_Position = uVP * w;
     gl_PointSize = clamp(uSize * uView / max(gl_Position.w, 0.02), 1.0, 48.0);
@@ -386,7 +386,7 @@ const CymRender = (() => {
           gl.blendFunc(gl.SRC_ALPHA, gl.ONE); gl.depthMask(false);
           gl.useProgram(P.pts.p); const u = P.pts.u;
           gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, Mm); gl.uniform1i(u.uKind, 2); gl.uniform1i(u.uW, V.vparts.W);
-          gl.uniform1f(u.uSize, 0.011 * V.scale * 2); gl.uniform1f(u.uView, view.pxScale); gl.uniform3fv(u.uTint, V.tint);
+          gl.uniform1f(u.uSize, 0.008 * V.scale * 2); gl.uniform1f(u.uView, view.pxScale); gl.uniform3fv(u.uTint, V.tint);
           gl.uniform1f(u.uGlow, V.glow); gl.uniform1f(u.uLightMul, V.lightMul); gl.uniform1i(u.uSoft, 1);
           CymGL.bindTex(gl, 2, V.vparts.tex.t); gl.uniform1i(u.uP, 2);
           gl.bindVertexArray(this.empty); gl.drawArrays(gl.POINTS, 0, V.vparts.count);
