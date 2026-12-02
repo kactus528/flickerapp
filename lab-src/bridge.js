@@ -99,7 +99,10 @@ const CymBridge = (() => {
         if (my !== attempt) return false;
         S.route = secure ? 'secure' : 'plain'; S.transport = o.transport; S.state = 'live'; S.msg = `Receiving (${S.transport === 'webrtc' ? 'WebRTC, Opus' : 'stream, 48 kHz'} over the ${S.route} address)`; S.retry = 0; emit();
         return true;
-      } catch (e) { if (my !== attempt) return false; S.msg = 'Could not connect: ' + (e.message || e); }
+      } catch (e) {
+        if (my !== attempt) return false; S.msg = 'Could not connect: ' + (e.message || e);
+        if (/pairing code/.test(e.message || '')) { S.state = 'error'; S.msg = 'Wrong pairing code: check the code in the PC window (it changes each time the app starts).'; emit(); return false; }   // no point retrying
+      }
     }
     if (my !== attempt) return false;
     S.state = 'error'; emit(); scheduleRetry(); return false;
@@ -160,6 +163,7 @@ const CymBridge = (() => {
       ws.onclose = () => { if (!ok) { clearTimeout(t); rej(new Error('closed during setup')); } };
     });
   }
+  function update(o) { if (S.want) Object.assign(S.want, o); }
   function disconnect() { S.want = null; attempt++; clearTimeout(S.rt); closeAll(); CymAudio.attachExternal(null); S.state = 'idle'; S.msg = ''; emit(); }
-  return { test, connect, disconnect, S, on: f => listeners.add(f), PLAIN, SECURE, url };
+  return { test, connect, disconnect, update, S, on: f => listeners.add(f), PLAIN, SECURE, url };
 })();

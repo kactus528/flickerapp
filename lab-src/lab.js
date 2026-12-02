@@ -902,8 +902,11 @@ const CymLab = (() => {
     $('#cyEnterVR').addEventListener('click', enterVR);
     const addr = $('#cyBrAddr'), code = $('#cyBrCode');
     addr.value = L.audio.bridgeAddr || ''; code.value = L.audio.bridgeCode || '';
-    addr.addEventListener('input', () => { L.audio.bridgeAddr = addr.value.trim(); changed('audio.bridgeAddr'); });
-    code.addEventListener('input', () => { L.audio.bridgeCode = code.value.trim(); changed('audio.bridgeCode'); });
+    // Editing the address or code updates any connection in progress, and a stalled one tries again with them.
+    const brEdit = () => { CymBridge.update({ addr: L.audio.bridgeAddr, code: L.audio.bridgeCode }); clearTimeout(brEdit.t);
+      if (L.audio.source === 'bridge' && CymBridge.S.state === 'error' && L.audio.bridgeAddr && L.audio.bridgeCode.length >= 4) brEdit.t = setTimeout(bridgeConnect, 800); };
+    addr.addEventListener('input', () => { L.audio.bridgeAddr = addr.value.trim(); changed('audio.bridgeAddr'); brEdit(); });
+    code.addEventListener('input', () => { L.audio.bridgeCode = code.value.trim(); changed('audio.bridgeCode'); brEdit(); });
     $('#cyBrTest').addEventListener('click', async () => {
       const res = $('#cyBrRes'); res.textContent = 'Testing…';
       const r = await CymBridge.test(L.audio.bridgeAddr, L.audio.bridgeCode);

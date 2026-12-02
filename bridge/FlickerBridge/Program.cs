@@ -57,7 +57,7 @@ app.Map("/audio", async ctx =>
 {
     if (!ctx.WebSockets.IsWebSocketRequest) { ctx.Response.StatusCode = 400; return; }
     using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
-    if (ctx.Request.Query["code"] != code) { await Ws.Text(ws, "{\"error\":\"wrong pairing code\"}"); await Ws.Close(ws); return; }
+    if (ctx.Request.Query["code"] != code) { Log.Line($"Refused {ctx.Connection.RemoteIpAddress}: wrong pairing code ({ctx.Request.Query["code"]})"); await Ws.Text(ws, "{\"error\":\"wrong pairing code\"}"); await Ws.Close(ws); return; }
     await Ws.Text(ws, "{\"rate\":48000,\"channels\":2}");
     var client = hub.AddPcm();
     Log.Line($"Headset connected from {ctx.Connection.RemoteIpAddress} (stream, {(ctx.Request.IsHttps ? "secure" : "plain")} address)");
@@ -76,7 +76,7 @@ app.Map("/rtc", async ctx =>
 {
     if (!ctx.WebSockets.IsWebSocketRequest) { ctx.Response.StatusCode = 400; return; }
     using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
-    if (ctx.Request.Query["code"] != code) { await Ws.Text(ws, "{\"error\":\"wrong pairing code\"}"); await Ws.Close(ws); return; }
+    if (ctx.Request.Query["code"] != code) { Log.Line($"Refused {ctx.Connection.RemoteIpAddress}: wrong pairing code ({ctx.Request.Query["code"]})"); await Ws.Text(ws, "{\"error\":\"wrong pairing code\"}"); await Ws.Close(ws); return; }
     var pc = new RTCPeerConnection(new RTCConfiguration());
     var fmt = new AudioFormat(AudioCodecsEnum.OPUS, 111, 48000, 2, "minptime=10;useinbandfec=1;stereo=1;sprop-stereo=1");
     pc.addTrack(new MediaStreamTrack(fmt, MediaStreamStatusEnum.SendOnly));
@@ -126,6 +126,22 @@ Console.WriteLine("  PC address (type one of these in the visualizer):");
 foreach (var ip in ips) Console.WriteLine($"                 {ip}");
 if (ips.Count > 0) Console.WriteLine($"  Secure page:   https://{ips[0]}:{SECURE}/   (open once on the Quest and accept the warning)");
 Console.WriteLine("  If Windows asks about network access, allow it on private networks.");
+Console.WriteLine();
+Console.WriteLine("  Output devices (press a number to capture a different one, D to list again):");
+Devices.Print(capture.DeviceId);
+_ = Task.Run(() =>
+{
+    while (true)
+    {
+        var k = Console.ReadKey(true);
+        if (k.Key == ConsoleKey.D) { Devices.Print(capture.DeviceId); continue; }
+        if (k.KeyChar >= '1' && k.KeyChar <= '9')
+        {
+            var list = Devices.List(); int i = k.KeyChar - '1';
+            if (i < list.Count) { try { capture.Switch(list[i]); Log.Line("Now capturing: " + capture.DeviceName); } catch (Exception e) { Log.Line("Could not capture that device: " + e.Message); } }
+        }
+    }
+});
 Console.WriteLine();
 Console.WriteLine("  Waiting for headset connection...");
 _ = Task.Run(async () =>
@@ -225,17 +241,28 @@ class LoopbackCapture
     double phase; float pl, pr; bool primed;
     readonly List<float> outBuf = new(4096);
     long lastData = Environment.TickCount64, emitted, idleStart;
-    public string DeviceName = "(no device)";
+    public string DeviceName = "(no device)", DeviceId = "";
     public LoopbackCapture(Hub h) { hub = h; }
+    // Start with the device you chose last time, if it's still there; otherwise Windows' default output.
     public void Start()
     {
-        var dev = new MMDeviceEnumerator().GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
-        DeviceName = dev.FriendlyName;
-        cap = new WasapiLoopbackCapture(dev);
-        wf = cap.WaveFormat;
-        cap.DataAvailable += OnData;
-        cap.StartRecording();
+        var saved = Devices.SavedId();
+        var dev = Devices.List().FirstOrDefault(d => d.ID == saved) ?? new MMDeviceEnumerator().GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+        Open(dev);
         new Thread(SilenceLoop) { IsBackground = true }.Start();
+    }
+    public void Switch(MMDevice dev) { Open(dev); Devices.Save(dev.ID); }
+    void Open(MMDevice dev)
+    {
+        var old = cap; cap = null;
+        if (old != null) { old.DataAvailable -= OnData; try { old.StopRecording(); } catch { } old.Dispose(); }
+        lock (outBuf) { primed = false; phase = 0; outBuf.Clear(); }
+        DeviceName = dev.FriendlyName; DeviceId = dev.ID;
+        var c = new WasapiLoopbackCapture(dev);
+        wf = c.WaveFormat;
+        c.DataAvailable += OnData;
+        c.StartRecording();
+        cap = c;
     }
     void OnData(object? s, WaveInEventArgs e)
     {
@@ -283,6 +310,19 @@ class LoopbackCapture
         3 => ((b[o] | (b[o + 1] << 8) | ((sbyte)b[o + 2] << 16))) / 8388608f,
         _ => 0f
     };
+}
+
+static class Devices
+{
+    static string Store => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FlickerBridge", "device.txt");
+    public static List<MMDevice> List() => new MMDeviceEnumerator().EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active).ToList();
+    public static void Print(string current)
+    {
+        var l = List();
+        for (int i = 0; i < l.Count && i < 9; i++) Console.WriteLine($"     {i + 1}  {(l[i].ID == current ? "> " : "  ")}{l[i].FriendlyName}");
+    }
+    public static string? SavedId() { try { return File.Exists(Store) ? File.ReadAllText(Store).Trim() : null; } catch { return null; } }
+    public static void Save(string id) { try { Directory.CreateDirectory(Path.GetDirectoryName(Store)!); File.WriteAllText(Store, id); } catch { } }
 }
 
 static class Net
