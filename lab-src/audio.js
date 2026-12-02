@@ -143,7 +143,7 @@ const CymAudio = (() => {
       floorAcc += Math.pow(10, db / 10); floorN++;
     }
     A.floor = floorMins.length ? Math.min(...floorMins) : -120;
-    A.gate = Math.max(P.gateDb, A.floor + 12);
+    A.gate = Math.max(P.gateDb, Math.min(A.floor + 12, -45));   // never above -45 dB: music that never goes quiet must still get through
     A.active = db > A.gate;
     an.getFloatFrequencyData(mag);   // dB
     // Spectral flux (positive changes, linear magnitude) for transients.
