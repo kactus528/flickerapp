@@ -239,14 +239,16 @@ const CymLab = (() => {
       const n = qi <= 1 && !xrMode ? 64 : 48;
       if (!vfield || vfield.n !== n) { vfield?.dispose(); vfield = new CymSim.VolField(gl, n); }
       const key = V.shape + live.modes.map(m => m.t + ':' + m.p.join(',') + ':' + m.amp.toFixed(3) + ':' + m.ph.toFixed(2) + ':' + m.ci).join('|');
-      if (key !== vfield.key && (live.tick - (live.bakeAt || -99) >= 4 || !vfield.key)) { vfield.bake(live.modes); vfield.key = key; live.bakeAt = live.tick; }
+      vfield.step(dt, 0.25);
+      // the next field waits until the current cross-fade has finished
+      if (key !== vfield.key && (vfield.mix >= 1 || !vfield.key) && live.modes.length) { vfield.bake(live.modes); vfield.key = key; live.bakeAt = live.tick; }
       live.tick++;
       // Sound in air oscillates hundreds of times a second: the moving pressure is shown slowed to 0.4 Hz.
       const f0 = comps[0]?.f || 1;
       for (let i = 0; i < 4; i++) live.cph[i] = (live.cph[i] + TAU * 0.4 * ((comps[i]?.f || f0) / f0) * dt * speed) % (TAU * 1000);
       // loudness: the overall level of the drive scales the field (the baked shape is normalized)
       const lvl = Math.min(1.6, comps.reduce((m, c) => Math.max(m, c.a), 0));
-      live.vgain += (lvl - (live.vgain ?? 0)) * Math.min(1, dt * 8);
+      live.vgain += (lvl - (live.vgain ?? 0)) * Math.min(1, dt * (lvl > live.vgain ? 8 : 1.2));
       if (L.illum.mode === 'strobe' || L.illum.mode === 'drift') {
         if (L.illum.mode === 'drift') live.phaseAt += L.illum.drift * Math.PI / 180 * dt * speed;
         const p = L.illum.phase * Math.PI / 180 + (L.illum.mode === 'drift' ? live.phaseAt : 0); live.cph = [p, p, p, p];

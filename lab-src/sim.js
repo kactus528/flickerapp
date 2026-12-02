@@ -372,8 +372,8 @@ const CymSim = (() => {
   // Everything that draws or moves through the volume reads the baked texture: instantaneous pressure at the drive
   // phases uPh = (cos t0, sin t0, cos t1, sin t1), and the time-averaged pressure squared.
   const FIELD_TEX = `
-  uniform highp sampler3D uF; uniform vec4 uPh; uniform float uGain;
-  vec2 field(vec3 p) { vec4 s = texture(uF, p * 0.5 + 0.5) * uGain; return vec2(dot(s, uPh), 0.5 * dot(s, s)); }`;
+  uniform highp sampler3D uF, uF0; uniform vec4 uPh; uniform float uGain, uMixF;
+  vec2 field(vec3 p) { vec3 t = p * 0.5 + 0.5; vec4 s = mix(texture(uF0, t), texture(uF, t), uMixF) * uGain; return vec2(dot(s, uPh), 0.5 * dot(s, s)); }`;
   const BAKE_FS = `#version 300 es
   precision highp float; uniform float uZ; uniform int uN; out vec4 o;
   ${PSI_GLSL}
@@ -381,9 +381,12 @@ const CymSim = (() => {
   class VolField {
     constructor(gl, n) {
       this.gl = gl; this.n = n; this.key = ''; this.vao = gl.createVertexArray();
-      this.t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_3D, this.t);
-      gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA16F, n, n, n, 0, gl.RGBA, gl.HALF_FLOAT, null);
-      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_3D, k, v);
+      // Two fields: a new one is baked into the back texture and cross-faded in, so shapes morph instead of snapping.
+      this.ts = [0, 1].map(() => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_3D, t);
+        gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA16F, n, n, n, 0, gl.RGBA, gl.HALF_FLOAT, null);
+        for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_3D, k, v);
+        return t; });
+      this.cur = 0; this.mix = 1; this.baked = false;
       this.fb = gl.createFramebuffer();
       if (!VolField.prog) VolField.prog = program(gl, FULL_VS, BAKE_FS);
     }
@@ -393,16 +396,22 @@ const CymSim = (() => {
       gl.bindVertexArray(this.vao); gl.useProgram(pr.p); gl.viewport(0, 0, n, n); gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
       modeUniforms(gl, pr.u, modes); gl.uniform1i(pr.u.uN, n);
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.fb);
+      const back = this.baked ? 1 - this.cur : this.cur;
       for (let z = from ?? 0; z < (to ?? n); z++) {
-        gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, this.t, 0, z);
+        gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, this.ts[back], 0, z);
         gl.uniform1f(pr.u.uZ, (z + 0.5) / n); gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      if (this.baked) { this.cur = back; this.mix = 0; } else { this.baked = true; this.mix = 1; }
     }
-    dispose() { this.gl.deleteTexture(this.t); this.gl.deleteFramebuffer(this.fb); }
+    get t() { return this.ts[this.cur]; }
+    get t0() { return this.ts[1 - this.cur]; }
+    step(dt, secs) { this.mix = Math.min(1, this.mix + dt / secs); }
+    dispose() { this.ts.forEach(t => this.gl.deleteTexture(t)); this.gl.deleteFramebuffer(this.fb); }
   }
   function fieldUniforms(gl, u, field, cph, unit, gain) {
     gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_3D, field.t); gl.uniform1i(u.uF, unit); gl.uniform1f(u.uGain, gain ?? 1);
+    gl.activeTexture(gl.TEXTURE0 + 6); gl.bindTexture(gl.TEXTURE_3D, field.t0); gl.uniform1i(u.uF0, 6); gl.uniform1f(u.uMixF, field.mix);
     gl.uniform4f(u.uPh, Math.cos(cph[0]), Math.sin(cph[0]), Math.cos(cph[1]), Math.sin(cph[1]));
   }
   function inVolume(shape, x, y, z) {

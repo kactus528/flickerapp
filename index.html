@@ -4728,7 +4728,7 @@ const CymAudio = (() => {
   // Smoothed analysis results, read by the coupling stage every frame.
   const A = { rms: 0, db: -120, peaks: [], dom: 0, domAmp: 0, f0: 0, harmonics: [], flux: 0, transient: false,
     transientAt: -1e9, centroid: 500, punch: 0, active: false, rate: 48000, td: null };
-  let fluxAvg = 0, lastT = 0;
+  let fluxAvg = 0, lastT = 0, floorSec = -1, floorAcc = 0, floorN = 0; const floorMins = [];
 
   function ensure() {
     if (ctx) return ctx;
@@ -4845,13 +4845,27 @@ const CymAudio = (() => {
     const rms = Math.sqrt(s / (FFT / 2)), db = 20 * Math.log10(rms + 1e-9);
     const k = 1 - Math.pow(1 - Math.min(0.95, Math.max(0, 1 - P.smooth)), dt * 60);   // smoothing per frame, frame-rate independent
     A.rms += (rms - A.rms) * k; A.db = 20 * Math.log10(A.rms + 1e-9);
-    A.active = db > P.gateDb;
+    // Adaptive gate: learn the room's noise floor (falls at once, rises slowly) and open only ~10 dB above it,
+    // so hum, fans and breath between notes don't drive anything.
+    // Noise floor = the quietest second in the last 30 s, ignoring digital silence (nothing playing yet).
+    if (db > -110) {
+      const sec = Math.floor(now / 1000);
+      if (sec !== floorSec) {   // close the last second: its average level
+        if (floorN) { floorMins.push(10 * Math.log10(floorAcc / floorN)); if (floorMins.length > 30) floorMins.shift(); }
+        floorSec = sec; floorAcc = 0; floorN = 0;
+      }
+      floorAcc += Math.pow(10, db / 10); floorN++;
+    }
+    A.floor = floorMins.length ? Math.min(...floorMins) : -120;
+    A.gate = Math.max(P.gateDb, A.floor + 12);
+    A.active = db > A.gate;
     an.getFloatFrequencyData(mag);   // dB
     // Spectral flux (positive changes, linear magnitude) for transients.
     let flux = 0;
     const lo = Math.max(2, Math.floor(P.lo / binHz())), hi = Math.min(FFT / 2 - 2, Math.ceil(P.hi / binHz()));
     let cw = 0, cs = 0;
     for (let i = lo; i < hi; i++) { const m = Math.pow(10, mag[i] / 20), d = m - prevMag[i]; if (d > 0) flux += d; prevMag[i] = m; cw += m * i; cs += m; }
+    for (let i = 0; i < lo; i++) prevMag[i] = 0; for (let i = hi; i < FFT / 2; i++) prevMag[i] = 0;
     if (cs > 1e-6) A.centroid = cw / cs * binHz();   // spectral centroid: how bright the sound is
     fluxAvg += (flux - fluxAvg) * Math.min(1, dt * 3);
     A.flux = flux;
@@ -4887,15 +4901,17 @@ const CymAudio = (() => {
       A.dom = !A.dom || Math.abs(Math.log2(f / A.dom)) > 0.5 ? f : A.dom * Math.pow(f / A.dom, k);
       A.domAmp += (1 - A.domAmp) * k;
     } else A.domAmp += (0 - A.domAmp) * k;
-    // Fundamental: the candidate (a peak or a peak divided by 2-4) whose harmonic series explains the most energy.
-    let best = 0, bestScore = 0;
-    const cands = []; live.slice(0, 6).forEach(q => { for (let d = 1; d <= 4; d++) if (q.f / d >= Math.max(30, P.lo)) cands.push(q.f / d); });
-    for (const f0 of cands) {
-      let sc = 0;
-      for (const q of live) { const h = q.f / f0, n = Math.round(h); if (n >= 1 && n <= 16 && Math.abs(h - n) < 0.03 * n) sc += q.a / Math.sqrt(n); }
-      sc *= 1 + 0.02 * Math.log2(f0);   // slight preference against octave-too-low answers
-      if (sc > bestScore * 1.02) { bestScore = sc; best = f0; }
-    }
+    // Fundamental (the pitch being sung or played): harmonic summation. Every candidate pitch from 50 Hz up is
+    // scored by the energy on its first 8 harmonics (weighted 1/sqrt(n)), so vowels, which only change which
+    // harmonics are loud, don't move it. A candidate an octave down that explains nearly as much wins (octave check).
+    const L = prevMag, bh = binHz(), at = f => { const x = f / bh, k = Math.round(x); return k > 1 && k < FFT / 2 - 1 ? Math.max(L[k - 1], L[k], L[k + 1]) : 0; };
+    const score = c => { let sc = 0; for (let h = 1; h <= 8; h++) { const fh = c * h; if (fh > P.hi) break; sc += at(fh) / Math.sqrt(h); } return sc; };
+    let best = 0, bestScore = 0, sum = 0, nC = 0;
+    const cLo = Math.max(50, P.lo), cHi = Math.min(900, P.hi / 2);
+    if (A.active && cHi > cLo) for (let c = cLo; c < cHi; c *= 1.0072) { const sc = score(c); sum += sc; nC++; if (sc > bestScore) { bestScore = sc; best = c; } }
+    if (best && best / 2 >= cLo && score(best / 2) >= 0.86 * bestScore) best /= 2;
+    A.voiced = !!best && nC > 0 && bestScore > 2.2 * sum / nC;
+    if (!A.voiced) best = 0;
     A.f0 = best ? (!A.f0 || Math.abs(Math.log2(best / A.f0)) > 0.3 ? best : A.f0 * Math.pow(best / A.f0, k)) : A.f0 * 0.98;
     A.harmonics = best ? live.filter(q => { const h = q.f / best, n = Math.round(h); return n >= 1 && Math.abs(h - n) < 0.03 * n; })
       .map(q => ({ n: Math.round(q.f / best), f: q.f, a: q.a })).sort((x, y) => x.n - y.n) : [];
@@ -4926,7 +4942,7 @@ const CymCouple = {
     // The generator's frequencies are known exactly: use them instead of the FFT estimates.
     let parts = src === 'gen' && CymAudio.gen ? CymAudio.gen.freqs.map((f, i) => ({ f, a: i ? 0.8 : 1 })) : A.peaks.map(q => ({ f: q.f, a: q.a }));
     if (src !== 'gen' && !A.active) parts = [];
-    const lvl = src === 'gen' ? 1 : Math.min(1, Math.max(0, (A.db - CymAudio.P.gateDb) / 40));
+    const lvl = src === 'gen' ? 1 : Math.min(1, Math.max(0, (A.db - (A.gate ?? CymAudio.P.gateDb)) / 30));
     const map = f => {
       if (P.mode !== 'map' && !(P.mode === 'bands' && P.squeeze)) return f * P.scale;
       const p = Math.log(P.simHi / P.simLo) / Math.log(P.mapHi / P.mapLo);
@@ -4939,14 +4955,38 @@ const CymCouple = {
       const mx = Math.max(-200, ...bs.map(b => b.db));
       bs.filter(b => b.db > mx - 36).forEach(b => out.push({ f: map(b.f), a: Math.pow(10, (b.db - mx) / 40) * lvl, phys: !P.squeeze }));
     } else if (P.mode === 'dominant') {
-      const f = src === 'gen' ? parts[0]?.f : A.dom;
-      if (f && (src === 'gen' || A.domAmp > 0.05)) out.push({ f: map(f), a: (src === 'gen' ? 1 : A.domAmp) * lvl, phys: true });
+      // Voices and instruments: follow the pitch being sung or played (the fundamental), not whichever harmonic is
+      // loudest at the moment, which jumps between harmonics as vowels change.
+      if (src === 'gen') { const f = parts[0]?.f; if (f) out.push({ f: map(f), a: lvl, phys: true }); }
+      else if (A.voiced && A.f0 > 0) {
+        const f0 = this.hold(A.f0, this.h0 || (this.h0 = {})), fl = A.peaks[0] ? this.hold(A.peaks[0].f, this.h1 || (this.h1 = {})) : 0;
+        out.push({ f: map(f0), a: lvl, phys: true });
+        if (fl && Math.abs(Math.log2(fl / f0)) > 0.1) out.push({ f: map(fl), a: 0.6 * lvl, phys: true });   // the vowel's color
+      } else if (A.dom && A.domAmp > 0.05) out.push({ f: map(this.hold(A.dom, this.h1 || (this.h1 = {}))), a: A.domAmp * lvl, phys: true });
     } else {
       const n = P.mode === 'direct' ? 8 : P.maxN;
       parts.slice(0, n).forEach(q => out.push({ f: map(q.f), a: q.a * lvl, phys: P.mode !== 'map' }));
     }
     out.forEach(c => c.a *= P.strength);
+    // Release: when the sound stops, hold the last drive and fade it over ~1.5 s instead of vanishing at once.
+    const now = performance.now(), dt = Math.min(0.1, (now - (this.lastT || now)) / 1000); this.lastT = now;
+    if (src !== 'gen') {
+      const tot = out.reduce((t, c) => t + c.a, 0);
+      if (out.length && (tot >= 0.6 * (this.lastTot || 0) || this.rel < 1)) { this.last = out.map(c => ({ ...c })); this.lastTot = tot; this.rel = 1; }   // remember the last strong moment, not the fading tail
+      if (out.length) this.rel = 1;
+      else if (this.last && this.rel > 0) { this.rel = Math.max(0, this.rel - dt / 1.5); if (this.rel === 0) this.lastTot = 0; return this.last.map(c => ({ ...c, a: c.a * this.rel * this.rel })); }
+    }
     return out;
+  },
+  // A new pitch must hold for 150 ms before the drive moves to it; small drifts glide.
+  hold(f, H) {
+    const now = performance.now();
+    if (!H.hf) H.hf = f;
+    if (Math.abs(Math.log2(f / H.hf)) > 0.05) {
+      if (!H.cand || Math.abs(Math.log2(f / H.cand)) > 0.05) { H.cand = f; H.candT = now; }
+      if (now - H.candT > 150) { H.hf = f; H.cand = 0; }
+    } else { H.hf *= Math.pow(f / H.hf, 0.25); H.cand = 0; }
+    return H.hf;
   }
 };
 
@@ -5418,8 +5458,8 @@ const CymSim = (() => {
   // Everything that draws or moves through the volume reads the baked texture: instantaneous pressure at the drive
   // phases uPh = (cos t0, sin t0, cos t1, sin t1), and the time-averaged pressure squared.
   const FIELD_TEX = `
-  uniform highp sampler3D uF; uniform vec4 uPh; uniform float uGain;
-  vec2 field(vec3 p) { vec4 s = texture(uF, p * 0.5 + 0.5) * uGain; return vec2(dot(s, uPh), 0.5 * dot(s, s)); }`;
+  uniform highp sampler3D uF, uF0; uniform vec4 uPh; uniform float uGain, uMixF;
+  vec2 field(vec3 p) { vec3 t = p * 0.5 + 0.5; vec4 s = mix(texture(uF0, t), texture(uF, t), uMixF) * uGain; return vec2(dot(s, uPh), 0.5 * dot(s, s)); }`;
   const BAKE_FS = `#version 300 es
   precision highp float; uniform float uZ; uniform int uN; out vec4 o;
   ${PSI_GLSL}
@@ -5427,9 +5467,12 @@ const CymSim = (() => {
   class VolField {
     constructor(gl, n) {
       this.gl = gl; this.n = n; this.key = ''; this.vao = gl.createVertexArray();
-      this.t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_3D, this.t);
-      gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA16F, n, n, n, 0, gl.RGBA, gl.HALF_FLOAT, null);
-      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_3D, k, v);
+      // Two fields: a new one is baked into the back texture and cross-faded in, so shapes morph instead of snapping.
+      this.ts = [0, 1].map(() => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_3D, t);
+        gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA16F, n, n, n, 0, gl.RGBA, gl.HALF_FLOAT, null);
+        for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_3D, k, v);
+        return t; });
+      this.cur = 0; this.mix = 1; this.baked = false;
       this.fb = gl.createFramebuffer();
       if (!VolField.prog) VolField.prog = program(gl, FULL_VS, BAKE_FS);
     }
@@ -5439,16 +5482,22 @@ const CymSim = (() => {
       gl.bindVertexArray(this.vao); gl.useProgram(pr.p); gl.viewport(0, 0, n, n); gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
       modeUniforms(gl, pr.u, modes); gl.uniform1i(pr.u.uN, n);
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.fb);
+      const back = this.baked ? 1 - this.cur : this.cur;
       for (let z = from ?? 0; z < (to ?? n); z++) {
-        gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, this.t, 0, z);
+        gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, this.ts[back], 0, z);
         gl.uniform1f(pr.u.uZ, (z + 0.5) / n); gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      if (this.baked) { this.cur = back; this.mix = 0; } else { this.baked = true; this.mix = 1; }
     }
-    dispose() { this.gl.deleteTexture(this.t); this.gl.deleteFramebuffer(this.fb); }
+    get t() { return this.ts[this.cur]; }
+    get t0() { return this.ts[1 - this.cur]; }
+    step(dt, secs) { this.mix = Math.min(1, this.mix + dt / secs); }
+    dispose() { this.ts.forEach(t => this.gl.deleteTexture(t)); this.gl.deleteFramebuffer(this.fb); }
   }
   function fieldUniforms(gl, u, field, cph, unit, gain) {
     gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_3D, field.t); gl.uniform1i(u.uF, unit); gl.uniform1f(u.uGain, gain ?? 1);
+    gl.activeTexture(gl.TEXTURE0 + 6); gl.bindTexture(gl.TEXTURE_3D, field.t0); gl.uniform1i(u.uF0, 6); gl.uniform1f(u.uMixF, field.mix);
     gl.uniform4f(u.uPh, Math.cos(cph[0]), Math.sin(cph[0]), Math.cos(cph[1]), Math.sin(cph[1]));
   }
   function inVolume(shape, x, y, z) {
@@ -6215,14 +6264,16 @@ const CymLab = (() => {
       const n = qi <= 1 && !xrMode ? 64 : 48;
       if (!vfield || vfield.n !== n) { vfield?.dispose(); vfield = new CymSim.VolField(gl, n); }
       const key = V.shape + live.modes.map(m => m.t + ':' + m.p.join(',') + ':' + m.amp.toFixed(3) + ':' + m.ph.toFixed(2) + ':' + m.ci).join('|');
-      if (key !== vfield.key && (live.tick - (live.bakeAt || -99) >= 4 || !vfield.key)) { vfield.bake(live.modes); vfield.key = key; live.bakeAt = live.tick; }
+      vfield.step(dt, 0.25);
+      // the next field waits until the current cross-fade has finished
+      if (key !== vfield.key && (vfield.mix >= 1 || !vfield.key) && live.modes.length) { vfield.bake(live.modes); vfield.key = key; live.bakeAt = live.tick; }
       live.tick++;
       // Sound in air oscillates hundreds of times a second: the moving pressure is shown slowed to 0.4 Hz.
       const f0 = comps[0]?.f || 1;
       for (let i = 0; i < 4; i++) live.cph[i] = (live.cph[i] + TAU * 0.4 * ((comps[i]?.f || f0) / f0) * dt * speed) % (TAU * 1000);
       // loudness: the overall level of the drive scales the field (the baked shape is normalized)
       const lvl = Math.min(1.6, comps.reduce((m, c) => Math.max(m, c.a), 0));
-      live.vgain += (lvl - (live.vgain ?? 0)) * Math.min(1, dt * 8);
+      live.vgain += (lvl - (live.vgain ?? 0)) * Math.min(1, dt * (lvl > live.vgain ? 8 : 1.2));
       if (L.illum.mode === 'strobe' || L.illum.mode === 'drift') {
         if (L.illum.mode === 'drift') live.phaseAt += L.illum.drift * Math.PI / 180 * dt * speed;
         const p = L.illum.phase * Math.PI / 180 + (L.illum.mode === 'drift' ? live.phaseAt : 0); live.cph = [p, p, p, p];

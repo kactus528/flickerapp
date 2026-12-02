@@ -14,7 +14,7 @@ const CymAudio = (() => {
   // Smoothed analysis results, read by the coupling stage every frame.
   const A = { rms: 0, db: -120, peaks: [], dom: 0, domAmp: 0, f0: 0, harmonics: [], flux: 0, transient: false,
     transientAt: -1e9, centroid: 500, punch: 0, active: false, rate: 48000, td: null };
-  let fluxAvg = 0, lastT = 0;
+  let fluxAvg = 0, lastT = 0, floorSec = -1, floorAcc = 0, floorN = 0; const floorMins = [];
 
   function ensure() {
     if (ctx) return ctx;
@@ -131,13 +131,27 @@ const CymAudio = (() => {
     const rms = Math.sqrt(s / (FFT / 2)), db = 20 * Math.log10(rms + 1e-9);
     const k = 1 - Math.pow(1 - Math.min(0.95, Math.max(0, 1 - P.smooth)), dt * 60);   // smoothing per frame, frame-rate independent
     A.rms += (rms - A.rms) * k; A.db = 20 * Math.log10(A.rms + 1e-9);
-    A.active = db > P.gateDb;
+    // Adaptive gate: learn the room's noise floor (falls at once, rises slowly) and open only ~10 dB above it,
+    // so hum, fans and breath between notes don't drive anything.
+    // Noise floor = the quietest second in the last 30 s, ignoring digital silence (nothing playing yet).
+    if (db > -110) {
+      const sec = Math.floor(now / 1000);
+      if (sec !== floorSec) {   // close the last second: its average level
+        if (floorN) { floorMins.push(10 * Math.log10(floorAcc / floorN)); if (floorMins.length > 30) floorMins.shift(); }
+        floorSec = sec; floorAcc = 0; floorN = 0;
+      }
+      floorAcc += Math.pow(10, db / 10); floorN++;
+    }
+    A.floor = floorMins.length ? Math.min(...floorMins) : -120;
+    A.gate = Math.max(P.gateDb, A.floor + 12);
+    A.active = db > A.gate;
     an.getFloatFrequencyData(mag);   // dB
     // Spectral flux (positive changes, linear magnitude) for transients.
     let flux = 0;
     const lo = Math.max(2, Math.floor(P.lo / binHz())), hi = Math.min(FFT / 2 - 2, Math.ceil(P.hi / binHz()));
     let cw = 0, cs = 0;
     for (let i = lo; i < hi; i++) { const m = Math.pow(10, mag[i] / 20), d = m - prevMag[i]; if (d > 0) flux += d; prevMag[i] = m; cw += m * i; cs += m; }
+    for (let i = 0; i < lo; i++) prevMag[i] = 0; for (let i = hi; i < FFT / 2; i++) prevMag[i] = 0;
     if (cs > 1e-6) A.centroid = cw / cs * binHz();   // spectral centroid: how bright the sound is
     fluxAvg += (flux - fluxAvg) * Math.min(1, dt * 3);
     A.flux = flux;
@@ -173,15 +187,17 @@ const CymAudio = (() => {
       A.dom = !A.dom || Math.abs(Math.log2(f / A.dom)) > 0.5 ? f : A.dom * Math.pow(f / A.dom, k);
       A.domAmp += (1 - A.domAmp) * k;
     } else A.domAmp += (0 - A.domAmp) * k;
-    // Fundamental: the candidate (a peak or a peak divided by 2-4) whose harmonic series explains the most energy.
-    let best = 0, bestScore = 0;
-    const cands = []; live.slice(0, 6).forEach(q => { for (let d = 1; d <= 4; d++) if (q.f / d >= Math.max(30, P.lo)) cands.push(q.f / d); });
-    for (const f0 of cands) {
-      let sc = 0;
-      for (const q of live) { const h = q.f / f0, n = Math.round(h); if (n >= 1 && n <= 16 && Math.abs(h - n) < 0.03 * n) sc += q.a / Math.sqrt(n); }
-      sc *= 1 + 0.02 * Math.log2(f0);   // slight preference against octave-too-low answers
-      if (sc > bestScore * 1.02) { bestScore = sc; best = f0; }
-    }
+    // Fundamental (the pitch being sung or played): harmonic summation. Every candidate pitch from 50 Hz up is
+    // scored by the energy on its first 8 harmonics (weighted 1/sqrt(n)), so vowels, which only change which
+    // harmonics are loud, don't move it. A candidate an octave down that explains nearly as much wins (octave check).
+    const L = prevMag, bh = binHz(), at = f => { const x = f / bh, k = Math.round(x); return k > 1 && k < FFT / 2 - 1 ? Math.max(L[k - 1], L[k], L[k + 1]) : 0; };
+    const score = c => { let sc = 0; for (let h = 1; h <= 8; h++) { const fh = c * h; if (fh > P.hi) break; sc += at(fh) / Math.sqrt(h); } return sc; };
+    let best = 0, bestScore = 0, sum = 0, nC = 0;
+    const cLo = Math.max(50, P.lo), cHi = Math.min(900, P.hi / 2);
+    if (A.active && cHi > cLo) for (let c = cLo; c < cHi; c *= 1.0072) { const sc = score(c); sum += sc; nC++; if (sc > bestScore) { bestScore = sc; best = c; } }
+    if (best && best / 2 >= cLo && score(best / 2) >= 0.86 * bestScore) best /= 2;
+    A.voiced = !!best && nC > 0 && bestScore > 2.2 * sum / nC;
+    if (!A.voiced) best = 0;
     A.f0 = best ? (!A.f0 || Math.abs(Math.log2(best / A.f0)) > 0.3 ? best : A.f0 * Math.pow(best / A.f0, k)) : A.f0 * 0.98;
     A.harmonics = best ? live.filter(q => { const h = q.f / best, n = Math.round(h); return n >= 1 && Math.abs(h - n) < 0.03 * n; })
       .map(q => ({ n: Math.round(q.f / best), f: q.f, a: q.a })).sort((x, y) => x.n - y.n) : [];
@@ -212,7 +228,7 @@ const CymCouple = {
     // The generator's frequencies are known exactly: use them instead of the FFT estimates.
     let parts = src === 'gen' && CymAudio.gen ? CymAudio.gen.freqs.map((f, i) => ({ f, a: i ? 0.8 : 1 })) : A.peaks.map(q => ({ f: q.f, a: q.a }));
     if (src !== 'gen' && !A.active) parts = [];
-    const lvl = src === 'gen' ? 1 : Math.min(1, Math.max(0, (A.db - CymAudio.P.gateDb) / 40));
+    const lvl = src === 'gen' ? 1 : Math.min(1, Math.max(0, (A.db - (A.gate ?? CymAudio.P.gateDb)) / 30));
     const map = f => {
       if (P.mode !== 'map' && !(P.mode === 'bands' && P.squeeze)) return f * P.scale;
       const p = Math.log(P.simHi / P.simLo) / Math.log(P.mapHi / P.mapLo);
@@ -225,13 +241,37 @@ const CymCouple = {
       const mx = Math.max(-200, ...bs.map(b => b.db));
       bs.filter(b => b.db > mx - 36).forEach(b => out.push({ f: map(b.f), a: Math.pow(10, (b.db - mx) / 40) * lvl, phys: !P.squeeze }));
     } else if (P.mode === 'dominant') {
-      const f = src === 'gen' ? parts[0]?.f : A.dom;
-      if (f && (src === 'gen' || A.domAmp > 0.05)) out.push({ f: map(f), a: (src === 'gen' ? 1 : A.domAmp) * lvl, phys: true });
+      // Voices and instruments: follow the pitch being sung or played (the fundamental), not whichever harmonic is
+      // loudest at the moment, which jumps between harmonics as vowels change.
+      if (src === 'gen') { const f = parts[0]?.f; if (f) out.push({ f: map(f), a: lvl, phys: true }); }
+      else if (A.voiced && A.f0 > 0) {
+        const f0 = this.hold(A.f0, this.h0 || (this.h0 = {})), fl = A.peaks[0] ? this.hold(A.peaks[0].f, this.h1 || (this.h1 = {})) : 0;
+        out.push({ f: map(f0), a: lvl, phys: true });
+        if (fl && Math.abs(Math.log2(fl / f0)) > 0.1) out.push({ f: map(fl), a: 0.6 * lvl, phys: true });   // the vowel's color
+      } else if (A.dom && A.domAmp > 0.05) out.push({ f: map(this.hold(A.dom, this.h1 || (this.h1 = {}))), a: A.domAmp * lvl, phys: true });
     } else {
       const n = P.mode === 'direct' ? 8 : P.maxN;
       parts.slice(0, n).forEach(q => out.push({ f: map(q.f), a: q.a * lvl, phys: P.mode !== 'map' }));
     }
     out.forEach(c => c.a *= P.strength);
+    // Release: when the sound stops, hold the last drive and fade it over ~1.5 s instead of vanishing at once.
+    const now = performance.now(), dt = Math.min(0.1, (now - (this.lastT || now)) / 1000); this.lastT = now;
+    if (src !== 'gen') {
+      const tot = out.reduce((t, c) => t + c.a, 0);
+      if (out.length && (tot >= 0.6 * (this.lastTot || 0) || this.rel < 1)) { this.last = out.map(c => ({ ...c })); this.lastTot = tot; this.rel = 1; }   // remember the last strong moment, not the fading tail
+      if (out.length) this.rel = 1;
+      else if (this.last && this.rel > 0) { this.rel = Math.max(0, this.rel - dt / 1.5); if (this.rel === 0) this.lastTot = 0; return this.last.map(c => ({ ...c, a: c.a * this.rel * this.rel })); }
+    }
     return out;
+  },
+  // A new pitch must hold for 150 ms before the drive moves to it; small drifts glide.
+  hold(f, H) {
+    const now = performance.now();
+    if (!H.hf) H.hf = f;
+    if (Math.abs(Math.log2(f / H.hf)) > 0.05) {
+      if (!H.cand || Math.abs(Math.log2(f / H.cand)) > 0.05) { H.cand = f; H.candT = now; }
+      if (now - H.candT > 150) { H.hf = f; H.cand = 0; }
+    } else { H.hf *= Math.pow(f / H.hf, 0.25); H.cand = 0; }
+    return H.hf;
   }
 };
