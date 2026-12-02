@@ -25,10 +25,10 @@ const CymBridge = (() => {
       // keep the buffer near its target: play up to 1% faster when it grows, slower when it shrinks
       const ratio = this.base * (1 + Math.max(-0.01, Math.min(0.01, (this.n - this.target) / this.target * 0.02)));
       for (let i = 0; i < L.length; i++) {
-        if (this.n < 2) { this.primed = false; this.under++; L[i] = R[i] = 0; continue; }
+        if (this.n < 2) { if (this.primed) this.under++; this.primed = false; L[i] = R[i] = 0; continue; }   // count dropouts, not samples
         const a = this.r, b = (this.r + 2) % len, f = this.frac;
         L[i] = this.buf[a] + (this.buf[b] - this.buf[a]) * f; R[i] = this.buf[a + 1] + (this.buf[b + 1] - this.buf[a + 1]) * f;
-        this.frac += ratio; while (this.frac >= 1) { this.frac -= 1; this.r = b; this.n--; }
+        this.frac += ratio; while (this.frac >= 1) { this.frac -= 1; this.r = (this.r + 2) % len; this.n--; }
       }
       if (currentFrame % 9600 < 128) this.port.postMessage({ fill: this.n, under: this.under });
       return true;
@@ -80,22 +80,28 @@ const CymBridge = (() => {
   }
   // Connect to the PC. route: 'secure' | 'plain' | 'auto'; transport: 'stream' | 'webrtc'. Reconnects on its own.
   async function connect(opts) {
-    S.want = opts; S.retry = 0; closeAll(); return open();
+    S.want = opts; S.retry = 0; clearTimeout(S.rt); closeAll(); return open();
   }
+  let attempt = 0;
   async function open() {
     const o = S.want; if (!o) return;
+    const my = ++attempt;   // a newer attempt cancels this one
     const ctx = CymAudio.resumeCtx(); if (!ctx) return;
     S.state = 'connecting'; S.msg = 'Connecting…'; emit();
     const routes = o.route === 'auto' ? [true, false] : [o.route === 'secure'];
     const q = '?code=' + encodeURIComponent(o.code || '');
     for (const secure of routes) {
       try {
+        if (my !== attempt) return false;
+        closeAll();
         if (o.transport === 'webrtc') await openRtc(ctx, wsUrl(o.addr, secure, '/rtc' + q));
         else await openStream(ctx, wsUrl(o.addr, secure, '/audio' + q), o.latency || 80);
+        if (my !== attempt) return false;
         S.route = secure ? 'secure' : 'plain'; S.transport = o.transport; S.state = 'live'; S.msg = `Receiving (${S.transport === 'webrtc' ? 'WebRTC, Opus' : 'stream, 48 kHz'} over the ${S.route} address)`; S.retry = 0; emit();
         return true;
-      } catch (e) { S.msg = 'Could not connect: ' + (e.message || e); }
+      } catch (e) { if (my !== attempt) return false; S.msg = 'Could not connect: ' + (e.message || e); }
     }
+    if (my !== attempt) return false;
     S.state = 'error'; emit(); scheduleRetry(); return false;
   }
   function scheduleRetry() {
@@ -122,7 +128,7 @@ const CymBridge = (() => {
         S.node.port.postMessage(f, [f.buffer]);
       };
       ws.onerror = () => { if (!ok) { clearTimeout(t); rej(new Error('blocked or refused')); } };
-      ws.onclose = () => { if (ok) lost('The PC stopped sending'); };
+      ws.onclose = () => { if (ok && S.ws === ws) lost('The PC stopped sending'); };
     });
   }
   function openRtc(ctx, u) {
@@ -154,6 +160,6 @@ const CymBridge = (() => {
       ws.onclose = () => { if (!ok) { clearTimeout(t); rej(new Error('closed during setup')); } };
     });
   }
-  function disconnect() { S.want = null; clearTimeout(S.rt); closeAll(); CymAudio.attachExternal(null); S.state = 'idle'; S.msg = ''; emit(); }
+  function disconnect() { S.want = null; attempt++; clearTimeout(S.rt); closeAll(); CymAudio.attachExternal(null); S.state = 'idle'; S.msg = ''; emit(); }
   return { test, connect, disconnect, S, on: f => listeners.add(f), PLAIN, SECURE, url };
 })();
