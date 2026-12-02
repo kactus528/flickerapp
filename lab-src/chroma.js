@@ -98,12 +98,13 @@ const CymChroma = (() => {
     map: 'natural', spread: 1, dir: 0, bands: 6, iri: 0, hue: 0, sat: 1, shift: 0, cycle: 0,
     modsOn: true, lumaLock: true, evenL: false, level: 0.7, rate: 1.2, lfo: 0.1, rnd: 0.05,
     mods: DEFAULT_MODS(), custom: null,
-    gen: { harmony: 'analogous', bias: 'any', style: 'neon', order: 'ramp', n: 5, evolve: 0 }
+    gen: { harmony: 'analogous', bias: 'any', style: 'neon', order: 'ramp', n: 5, evolve: 0 },
+    flow: { on: false, speed: 0.04, dir: 'fwd', mode: 'cont', reps: 2, shape: 1, sync: 0, audio: 0, phase: 0, pause: false }
   });
 
   // ---------- runtime state ----------
   const S = { on: false, tex: null, gl: null, bytes: new Uint8Array(1024), cur: null, tgt: new Float32Array(768), t: 0, cyc: 0, env: [], vals: [],
-    spread: 1, iri: 0, mapI: 0, bands: 6, dir: [1, 0, 0], eye: [0, 0, 0], subPk: 0, rnd: { a: 0.5, b: 0.5, t: 0 }, jr: { i: 0, ph: 0 }, palName: '', evo: null, dst: {} };
+    spread: 1, iri: 0, mapI: 0, bands: 6, dir: [1, 0, 0], eye: [0, 0, 0], fph: 0, fth: 0, beatPh: 0, beats: [], bpm: 0, fam: 1, fRate: 0, subPk: 0, rnd: { a: 0.5, b: 0.5, t: 0 }, jr: { i: 0, ph: 0 }, palName: '', evo: null, dst: {} };
   function ensureTex(gl) {
     if (S.tex && S.gl === gl) return;
     S.gl = gl; S.tex = gl.createTexture(); gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, S.tex);
@@ -117,9 +118,10 @@ const CymChroma = (() => {
 
   // Each frame: read the sound, run the modulation matrix, build the color table and send it to the GPU.
   function update(gl, dt, F, A, C) {
-    ensureTex(gl);
+    ensureTex(gl); S.C = C;
     S.on = !!C.on; if (!S.on) return;
     S.t += dt; dt = Math.min(0.1, dt);
+    tempo(F, dt); flowStep(C.flow || {}, F, dt);
     // --- sources (0..1) ---
     const e = F.e || [0, 0, 0, 0], lvl = F.level || 0, src = {};
     let sub = 0; if (F.spec) { for (let i = 0; i < 5; i++) sub += F.spec[i]; sub /= 5; }
@@ -201,6 +203,33 @@ const CymChroma = (() => {
     S.mapI = MAP_I[C.map] ?? 0; S.bands = C.bands || 6;
     const az = (C.dir || 0) * Math.PI / 180; S.dir = [Math.sin(az), 0, Math.cos(az)];
   }
+  // Tempo from the beats: the median gap between recent beats, folded into 70-180 BPM.
+  function tempo(F, dt) {
+    if (F.beat) {
+      const now = S.t, B = S.beats; if (!B.length || now - B[B.length - 1] > 0.2) B.push(now); if (B.length > 17) B.shift();
+      const gaps = []; for (let i = 1; i < B.length; i++) { const g = B[i] - B[i - 1]; if (g > 0.25 && g < 2) gaps.push(g); }
+      if (gaps.length >= 4) { gaps.sort((a, b) => a - b); let bpm = 60 / gaps[gaps.length >> 1]; while (bpm < 70) bpm *= 2; while (bpm > 180) bpm /= 2; S.bpm = S.bpm ? S.bpm + (bpm - S.bpm) * 0.25 : bpm; }
+      if (S.bpm) S.beatPh += (Math.round(S.beatPh) - S.beatPh) * 0.2;   // pull the beat clock onto the beat
+    }
+    if (S.t - (S.beats[S.beats.length - 1] ?? -99) > 8) S.bpm = 0;   // no beats for a while: tempo unknown
+    S.beatPh += dt * (S.bpm || 0) / 60;
+  }
+  // Flow: the phase of the gradient travelling through the geometry. Capped at 1.2 cycles a second, so a color
+  // passing any one point changes at most a couple of times a second, whatever the settings.
+  function flowStep(f, F, dt) {
+    S.flow = !!f.on; if (!f.on) return;
+    const am = f.audio || 0, want = Math.max(0.1, Math.min(3, 1 + am * (2 * (F.level || 0) - 0.6)));
+    S.fam += (want - S.fam) * (1 - Math.exp(-dt / 0.6));
+    const synced = f.sync > 0 && S.bpm > 0;
+    let rate = synced ? S.bpm / 60 / f.sync : (f.speed ?? 0.04);
+    if (!synced || am > 0) rate *= synced ? 1 : S.fam;
+    rate = Math.min(1.2, rate); S.fRate = rate; S.synced = synced;
+    if (f.pause) return;
+    const sign = f.dir === 'rev' ? -1 : 1;
+    if (f.mode === 'osc') { S.fth += rate * dt * 0.5; S.fph = Math.sin(2 * Math.PI * S.fth) * 0.5; }
+    else S.fph += sign * rate * dt;
+    if (Math.abs(S.fph) > 1e4) S.fph = fract(S.fph);
+  }
   // A color from the live table, at a position along the gradient (0 first stop, 1 last stop).
   function sample(u) { const i = Math.max(0, Math.min(255, Math.round(clamp01(u) * 128))); return [S.bytes[i * 4] / 255, S.bytes[i * 4 + 1] / 255, S.bytes[i * 4 + 2] / 255]; }
   const pal4 = () => [0.12, 0.38, 0.64, 0.9].map(sample);
@@ -210,7 +239,8 @@ const CymChroma = (() => {
   // n a normal or direction (zero if none), v the direction toward the eye.
   function glsl(frag) {
     return `
-  uniform sampler2D uLut; uniform int uChroma, uCMap; uniform float uCSpread, uCIri, uCBands; uniform vec3 uCDir;
+  uniform sampler2D uLut; uniform int uChroma, uCMap, uCFlow, uCFRad, uCFBi; uniform float uCSpread, uCIri, uCBands, uCFPh, uCFReps, uCFShape; uniform vec3 uCDir;
+  float cF = -1.0;   // a visual sets its natural flow coordinate here before calling chroma()
   vec3 cLut(float t) { return texture(uLut, vec2(t * 0.5 * uCSpread, 0.5)).rgb; }
   vec3 chroma(float q, float e, vec3 p, vec3 n, vec3 v) {
     float nv = dot(n, n) > 1e-5 && dot(v, v) > 1e-5 ? abs(dot(normalize(n), normalize(v))) : 0.6, rim = 1.0 - nv, t = q;
@@ -221,6 +251,13 @@ const CymChroma = (() => {
     else if (uCMap == 6) t = dot(p, uCDir) * 0.5 + 0.5;
     else if (uCMap == 7) t = q * 0.35 + rim * 1.5;
     else if (uCMap == 8) t = q * 0.2 + rim * 3.0;
+    if (uCFlow == 1) {   // flowing gradient: the palette loop slides along the flow coordinate
+      float c = uCFRad == 1 ? length(p) : (cF > -0.5 ? cF : t);
+      if (uCFBi == 1) c = abs(c - 0.5) * 2.0;
+      float u = fract(c * uCFReps - uCFPh + uCIri * rim * 0.5);
+      u = u < 0.5 ? 0.5 * pow(2.0 * u, uCFShape) : 1.0 - 0.5 * pow(2.0 - 2.0 * u, uCFShape);
+      return texture(uLut, vec2(u, 0.5)).rgb;
+    }
     t += uCIri * rim;
     if (uCMap == 3) {
       float b = t * uCBands, f = fract(b), d = min(f, 1.0 - f);
@@ -240,6 +277,9 @@ const CymChroma = (() => {
     gl.uniform1i(L(u.uLut), 7); gl.uniform1i(L(u.uChroma), S.on ? 1 : 0); gl.uniform1i(L(u.uCMap), S.mapI);
     gl.uniform1f(L(u.uCSpread), S.spread); gl.uniform1f(L(u.uCIri), S.iri); gl.uniform1f(L(u.uCBands), S.bands); gl.uniform3fv(L(u.uCDir), S.dir);
     if (u.uEyeW) gl.uniform3fv(u.uEyeW, S.eye);
+    if (u.uCFlow !== undefined) { const f = (S.C && S.C.flow) || {};
+      gl.uniform1i(u.uCFlow, S.on && S.flow ? 1 : 0); gl.uniform1i(L(u.uCFRad), f.mode === 'radial' ? 1 : 0); gl.uniform1i(L(u.uCFBi), f.dir === 'bi' ? 1 : 0);
+      gl.uniform1f(L(u.uCFPh), S.fph + (f.phase || 0)); gl.uniform1f(L(u.uCFReps), Math.max(1, Math.round(f.reps || 1))); gl.uniform1f(L(u.uCFShape), f.shape || 1); }
   }
 
   // ---------- intelligent randomization ----------

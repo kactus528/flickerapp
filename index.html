@@ -5413,12 +5413,13 @@ const CymChroma = (() => {
     map: 'natural', spread: 1, dir: 0, bands: 6, iri: 0, hue: 0, sat: 1, shift: 0, cycle: 0,
     modsOn: true, lumaLock: true, evenL: false, level: 0.7, rate: 1.2, lfo: 0.1, rnd: 0.05,
     mods: DEFAULT_MODS(), custom: null,
-    gen: { harmony: 'analogous', bias: 'any', style: 'neon', order: 'ramp', n: 5, evolve: 0 }
+    gen: { harmony: 'analogous', bias: 'any', style: 'neon', order: 'ramp', n: 5, evolve: 0 },
+    flow: { on: false, speed: 0.04, dir: 'fwd', mode: 'cont', reps: 2, shape: 1, sync: 0, audio: 0, phase: 0, pause: false }
   });
 
   // ---------- runtime state ----------
   const S = { on: false, tex: null, gl: null, bytes: new Uint8Array(1024), cur: null, tgt: new Float32Array(768), t: 0, cyc: 0, env: [], vals: [],
-    spread: 1, iri: 0, mapI: 0, bands: 6, dir: [1, 0, 0], eye: [0, 0, 0], subPk: 0, rnd: { a: 0.5, b: 0.5, t: 0 }, jr: { i: 0, ph: 0 }, palName: '', evo: null, dst: {} };
+    spread: 1, iri: 0, mapI: 0, bands: 6, dir: [1, 0, 0], eye: [0, 0, 0], fph: 0, fth: 0, beatPh: 0, beats: [], bpm: 0, fam: 1, fRate: 0, subPk: 0, rnd: { a: 0.5, b: 0.5, t: 0 }, jr: { i: 0, ph: 0 }, palName: '', evo: null, dst: {} };
   function ensureTex(gl) {
     if (S.tex && S.gl === gl) return;
     S.gl = gl; S.tex = gl.createTexture(); gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, S.tex);
@@ -5432,9 +5433,10 @@ const CymChroma = (() => {
 
   // Each frame: read the sound, run the modulation matrix, build the color table and send it to the GPU.
   function update(gl, dt, F, A, C) {
-    ensureTex(gl);
+    ensureTex(gl); S.C = C;
     S.on = !!C.on; if (!S.on) return;
     S.t += dt; dt = Math.min(0.1, dt);
+    tempo(F, dt); flowStep(C.flow || {}, F, dt);
     // --- sources (0..1) ---
     const e = F.e || [0, 0, 0, 0], lvl = F.level || 0, src = {};
     let sub = 0; if (F.spec) { for (let i = 0; i < 5; i++) sub += F.spec[i]; sub /= 5; }
@@ -5516,6 +5518,33 @@ const CymChroma = (() => {
     S.mapI = MAP_I[C.map] ?? 0; S.bands = C.bands || 6;
     const az = (C.dir || 0) * Math.PI / 180; S.dir = [Math.sin(az), 0, Math.cos(az)];
   }
+  // Tempo from the beats: the median gap between recent beats, folded into 70-180 BPM.
+  function tempo(F, dt) {
+    if (F.beat) {
+      const now = S.t, B = S.beats; if (!B.length || now - B[B.length - 1] > 0.2) B.push(now); if (B.length > 17) B.shift();
+      const gaps = []; for (let i = 1; i < B.length; i++) { const g = B[i] - B[i - 1]; if (g > 0.25 && g < 2) gaps.push(g); }
+      if (gaps.length >= 4) { gaps.sort((a, b) => a - b); let bpm = 60 / gaps[gaps.length >> 1]; while (bpm < 70) bpm *= 2; while (bpm > 180) bpm /= 2; S.bpm = S.bpm ? S.bpm + (bpm - S.bpm) * 0.25 : bpm; }
+      if (S.bpm) S.beatPh += (Math.round(S.beatPh) - S.beatPh) * 0.2;   // pull the beat clock onto the beat
+    }
+    if (S.t - (S.beats[S.beats.length - 1] ?? -99) > 8) S.bpm = 0;   // no beats for a while: tempo unknown
+    S.beatPh += dt * (S.bpm || 0) / 60;
+  }
+  // Flow: the phase of the gradient travelling through the geometry. Capped at 1.2 cycles a second, so a color
+  // passing any one point changes at most a couple of times a second, whatever the settings.
+  function flowStep(f, F, dt) {
+    S.flow = !!f.on; if (!f.on) return;
+    const am = f.audio || 0, want = Math.max(0.1, Math.min(3, 1 + am * (2 * (F.level || 0) - 0.6)));
+    S.fam += (want - S.fam) * (1 - Math.exp(-dt / 0.6));
+    const synced = f.sync > 0 && S.bpm > 0;
+    let rate = synced ? S.bpm / 60 / f.sync : (f.speed ?? 0.04);
+    if (!synced || am > 0) rate *= synced ? 1 : S.fam;
+    rate = Math.min(1.2, rate); S.fRate = rate; S.synced = synced;
+    if (f.pause) return;
+    const sign = f.dir === 'rev' ? -1 : 1;
+    if (f.mode === 'osc') { S.fth += rate * dt * 0.5; S.fph = Math.sin(2 * Math.PI * S.fth) * 0.5; }
+    else S.fph += sign * rate * dt;
+    if (Math.abs(S.fph) > 1e4) S.fph = fract(S.fph);
+  }
   // A color from the live table, at a position along the gradient (0 first stop, 1 last stop).
   function sample(u) { const i = Math.max(0, Math.min(255, Math.round(clamp01(u) * 128))); return [S.bytes[i * 4] / 255, S.bytes[i * 4 + 1] / 255, S.bytes[i * 4 + 2] / 255]; }
   const pal4 = () => [0.12, 0.38, 0.64, 0.9].map(sample);
@@ -5525,7 +5554,8 @@ const CymChroma = (() => {
   // n a normal or direction (zero if none), v the direction toward the eye.
   function glsl(frag) {
     return `
-  uniform sampler2D uLut; uniform int uChroma, uCMap; uniform float uCSpread, uCIri, uCBands; uniform vec3 uCDir;
+  uniform sampler2D uLut; uniform int uChroma, uCMap, uCFlow, uCFRad, uCFBi; uniform float uCSpread, uCIri, uCBands, uCFPh, uCFReps, uCFShape; uniform vec3 uCDir;
+  float cF = -1.0;   // a visual sets its natural flow coordinate here before calling chroma()
   vec3 cLut(float t) { return texture(uLut, vec2(t * 0.5 * uCSpread, 0.5)).rgb; }
   vec3 chroma(float q, float e, vec3 p, vec3 n, vec3 v) {
     float nv = dot(n, n) > 1e-5 && dot(v, v) > 1e-5 ? abs(dot(normalize(n), normalize(v))) : 0.6, rim = 1.0 - nv, t = q;
@@ -5536,6 +5566,13 @@ const CymChroma = (() => {
     else if (uCMap == 6) t = dot(p, uCDir) * 0.5 + 0.5;
     else if (uCMap == 7) t = q * 0.35 + rim * 1.5;
     else if (uCMap == 8) t = q * 0.2 + rim * 3.0;
+    if (uCFlow == 1) {   // flowing gradient: the palette loop slides along the flow coordinate
+      float c = uCFRad == 1 ? length(p) : (cF > -0.5 ? cF : t);
+      if (uCFBi == 1) c = abs(c - 0.5) * 2.0;
+      float u = fract(c * uCFReps - uCFPh + uCIri * rim * 0.5);
+      u = u < 0.5 ? 0.5 * pow(2.0 * u, uCFShape) : 1.0 - 0.5 * pow(2.0 - 2.0 * u, uCFShape);
+      return texture(uLut, vec2(u, 0.5)).rgb;
+    }
     t += uCIri * rim;
     if (uCMap == 3) {
       float b = t * uCBands, f = fract(b), d = min(f, 1.0 - f);
@@ -5555,6 +5592,9 @@ const CymChroma = (() => {
     gl.uniform1i(L(u.uLut), 7); gl.uniform1i(L(u.uChroma), S.on ? 1 : 0); gl.uniform1i(L(u.uCMap), S.mapI);
     gl.uniform1f(L(u.uCSpread), S.spread); gl.uniform1f(L(u.uCIri), S.iri); gl.uniform1f(L(u.uCBands), S.bands); gl.uniform3fv(L(u.uCDir), S.dir);
     if (u.uEyeW) gl.uniform3fv(u.uEyeW, S.eye);
+    if (u.uCFlow !== undefined) { const f = (S.C && S.C.flow) || {};
+      gl.uniform1i(u.uCFlow, S.on && S.flow ? 1 : 0); gl.uniform1i(L(u.uCFRad), f.mode === 'radial' ? 1 : 0); gl.uniform1i(L(u.uCFBi), f.dir === 'bi' ? 1 : 0);
+      gl.uniform1f(L(u.uCFPh), S.fph + (f.phase || 0)); gl.uniform1f(L(u.uCFReps), Math.max(1, Math.round(f.reps || 1))); gl.uniform1f(L(u.uCFShape), f.shape || 1); }
   }
 
   // ---------- intelligent randomization ----------
@@ -6322,6 +6362,7 @@ const CymRender = (() => {
     vec3 refl = env(r), col; float alpha = 1.0, emis = 0.0;
     // the Chromatic Engine paints every material except the scientific view and bare plate metal
     bool chr = uChroma == 1 && uMat != 8 && uMat != 9;
+    cF = length(vUv * 2.0 - 1.0) * 0.7 + h * 0.15;   // flow: outward through the dish, riding the crests
     vec3 uTint_ = chr ? chroma(clamp(0.5 + h * 0.7, 0.0, 1.0), clamp(abs(vel) * 0.8 + env2 * 0.6, 0.0, 1.0), vec3(vUv.x * 2.0 - 1.0, h, vUv.y * 2.0 - 1.0), n, v) : uTint;
     // what lies under clear material: the dish floor with a faint grid, seen through the bent surface
     vec2 fuv = vUv * 2.0 - 1.0 + nObj.xz * 0.12;
@@ -6380,17 +6421,17 @@ const CymRender = (() => {
       int i = gl_VertexID % (uRes + 1), j = gl_VertexID / (uRes + 1); vec2 uv = vec2(i, j) / float(uRes);
       vec4 s = texture(uS, uv); if (texture(uMask, uv).r < 0.5) { gl_Position = vec4(2, 2, 2, 1); return; }
       p = vec3(uv.x * 2.0 - 1.0, uBase + s.r * uHVis, uv.y * 2.0 - 1.0); vA = 0.35 + clamp(abs(s.r - s.g) * 20.0 + s.b * 0.4, 0.0, 1.2);
-      cq = clamp(0.5 + s.r * uHVis * 6.0, 0.0, 1.0); ce = clamp(vA - 0.35, 0.0, 1.0);
+      cq = clamp(0.5 + s.r * uHVis * 6.0, 0.0, 1.0); ce = clamp(vA - 0.35, 0.0, 1.0); cF = length(p.xz) * 0.7 + s.r * uHVis * 2.0;
     } else if (uKind == 1) {   // sand grain
       vec4 q = texelFetch(uP, ivec2(gl_VertexID % uW, gl_VertexID / uW), 0);
       if (q.x < 0.0) { gl_Position = vec4(2, 2, 2, 1); return; }
       float hop = min(q.z, 1.5) * fract(sin(float(gl_VertexID) * 12.9898) * 43758.5);
       p = vec3(q.x * 2.0 - 1.0, uBase + 0.004 + hop * 0.02, q.y * 2.0 - 1.0); vA = 1.0;
-      cq = clamp(length(p.xz), 0.0, 1.0); ce = clamp(q.z, 0.0, 1.0);
+      cq = clamp(length(p.xz), 0.0, 1.0); ce = clamp(q.z, 0.0, 1.0); cF = length(p.xz) * 0.7;
     } else {   // volume particle
       vec4 q = texelFetch(uP, ivec2(gl_VertexID % uW, gl_VertexID / uW), 0);
       p = q.xyz; vA = 0.3 + 0.5 * exp(-q.w * 2.0);   // dimmer each, so thousands overlapping keep their color
-      vC = uTint; cq = exp(-q.w * 2.0); ce = 1.0 - cq; cn = mat3(uM) * p;
+      vC = uTint; cq = exp(-q.w * 2.0); ce = 1.0 - cq; cn = mat3(uM) * p; cF = length(p) * 0.7;
     }
     vec4 w = uM * vec4(p, 1.0); gl_Position = uVP * w;
     if (uChroma == 1) vC = chroma(cq, ce, p, cn, uEyeW - w.xyz);
@@ -6453,6 +6494,7 @@ const CymRender = (() => {
             vec3 q = ro + rd * (0.5 * (a0 + a1)); float e = 0.04, fq = fv(q);
             vec3 g = vec3(fv(q + vec3(e,0,0)) - fq, fv(q + vec3(0,e,0)) - fq, fv(q + vec3(0,0,e)) - fq);
             vec3 n = normalize(g + 1e-6); float l = 0.35 + 0.65 * abs(dot(n, normalize(vec3(0.4, 0.8, 0.3)))), rim = pow(1.0 - abs(dot(n, rd)), 2.0);
+            cF = length(q) * 0.7;
             vec3 bc = uChroma == 1 ? chroma(uQty == 1 ? length(q) * 0.85 : lv > 0.0 ? 0.85 : 0.2, uIso, q, n, -rd) : (uQty == 1 ? mix(uTint2, uTint, 0.6) : lv > 0.0 ? uTint : uTint2);
             vec3 c = bc * l + rim * 0.5;
             float a = uAlpha * (0.45 + 0.4 * rim);
@@ -6461,6 +6503,7 @@ const CymRender = (() => {
           prev = s; first = false;
         } else {           // glowing fog: brightness from the time-averaged pressure (where the sound is strongest)
           float d = f.y / (0.25 + f.y), dd = d * d;                  // 0..1: quiet regions stay clear
+          cF = length(p) * 0.7;
           vec3 c = uChroma == 1 ? chroma(uQty == 1 ? d : clamp(f.x * 0.5 + 0.5, 0.0, 1.0), d, p, vec3(0.0), -rd) : uQty == 1 ? mix(uTint2, uTint, d) : mix(uTint2, uTint, clamp(f.x * 0.5 + 0.5, 0.0, 1.0));
           float a = 1.0 - exp(-dd * dt * 2.2 * uAlpha);
           acc.rgb += (1.0 - acc.a) * c * a * (0.8 + uGlow * 0.6); acc.a += (1.0 - acc.a) * a * 0.85;
@@ -6482,6 +6525,7 @@ const CymRender = (() => {
     vec2 f = field(vO); float q = f.x * 3.0;
     float c = abs(fract(q + 0.5) - 0.5), w = fwidth(q);
     float line = smoothstep(w * 1.5, 0.0, c), node = smoothstep(0.08, 0.0, sqrt(f.y)) ;   // nodes: where it never moves
+    cF = length(vO) * 0.7;
     vec3 col = (uChroma == 1 ? chroma(clamp(f.x * 0.5 + 0.5, 0.0, 1.0), sqrt(f.y), vO, vec3(0.0), vec3(0.0)) : mix(uTint2, uTint, clamp(f.x * 0.5 + 0.5, 0.0, 1.0))) * (0.15 + line) + vec3(1.0) * node * 0.6;
     o = vec4(col * uLightMul, (0.12 + line * 0.75 + node * 0.4) * uAlpha);
   }`;
@@ -6743,15 +6787,16 @@ const CymVis = (() => {
       float v = texture(uT, uv).g, vx = texture(uT, uv + vec2(tx.x, 0)).g - texture(uT, uv - vec2(tx.x, 0)).g, vy = texture(uT, uv + vec2(0, tx.y)).g - texture(uT, uv - vec2(0, tx.y)).g;
       vec3 n = normalize(vec3(-vx * 6.0, -vy * 6.0, 1.0)); float l = 0.55 + 0.45 * dot(n, normalize(vec3(-0.4, 0.5, 0.75)));
       float t = smoothstep(0.05, 0.42, v);
-      vec3 pc = uChroma == 1 ? chroma(t, clamp(length(vec2(vx, vy)) * 8.0, 0.0, 1.0), vec3(p.x, t * 2.0 - 1.0, p.y), n, vec3(0.0, 0.0, 1.0)) * smoothstep(0.0, 0.25, t + 0.08) : pal(t);
+      cF = length(p) * 0.6 + t * 0.25;   // flow: outward through the window, bending around the cells
+      vec3 pc = uChroma == 1 ? chroma(t, clamp(length(vec2(vx, vy)) * 8.0, 0.0, 1.0), vec3(p.x, t * 2.0 - 1.0, p.y), n, vec3(0.0, 0.0, 1.0)) * (uCFlow == 1 ? smoothstep(0.02, 0.3, t) : smoothstep(0.0, 0.25, t + 0.08)) : pal(t);
       col = pc * l + pow(max(dot(n, normalize(vec3(-0.3, 0.4, 1.0))), 0.0), 40.0) * 0.35 * t;
       col += pc * t * t * uGlow;
     } else {            // dye (liquid light) or phosphor trace: saturating color, bright where colors meet
       vec3 d = texture(uT, uv).rgb;
       float lx = dot(texture(uT, uv + vec2(tx.x, 0)).rgb - texture(uT, uv - vec2(tx.x, 0)).rgb, vec3(0.33)), ly = dot(texture(uT, uv + vec2(0, tx.y)).rgb - texture(uT, uv - vec2(0, tx.y)).rgb, vec3(0.33));
       col = 1.0 - exp(-d * 1.8);
-      if (uChroma == 1 && uCMap != 0) {   // recolor the ink by the chosen mapping, keeping its brightness
-        float lum = max(col.r, max(col.g, col.b));
+      if (uChroma == 1 && (uCMap != 0 || uCFlow == 1)) {   // recolor the ink by the chosen mapping, keeping its brightness
+        float lum = max(col.r, max(col.g, col.b)); cF = length(p) * 0.6 + lum * 0.3;
         col = chroma(lum, clamp(length(vec2(lx, ly)) * 4.0, 0.0, 1.0), vec3(p.x, lum * 2.0 - 1.0, p.y), vec3(-lx * 4.0, -ly * 4.0, 1.0), vec3(0.0, 0.0, 1.0)) * lum;
       }
       col += vec3(1.0) * smoothstep(0.08, 0.5, length(vec2(lx, ly))) * 0.25 * (1.0 + uGlow);
@@ -6925,11 +6970,13 @@ const CymVis = (() => {
     c.xy += nrm * side * uWidth / uRes * c.w;
     gl_Position = c; vS = side;
     vec3 wp = (uM * vec4(endB ? b.xyz : a.xyz, 1.0)).xyz, tg = mat3(uM) * (b.xyz - a.xyz);
+    float along = float(endB ? i + 1 : i) / float(uW - 1);   // flow: along each line, from its start to its end
     if (uAge == 1) { float age = float((uHead - row + uH) % uH) / float(uH); float f = pow(1.0 - age, 2.2);
+      cF = along;
       vC = vec4((uChroma == 1 ? chroma(1.0 - age, f, endB ? b.xyz : a.xyz, tg, uEyeW - wp) : mix(uC0, uC1, age)) * f, f); }
     else {
       vC = texelFetch(uCol, ivec2(endB ? i + 1 : i, row), 0) * (endB ? b.w : a.w);
-      if (uChroma == 1 && uCMap != 0) { float lum = max(vC.r, max(vC.g, vC.b)); vC.rgb = chroma(lum, lum, endB ? b.xyz : a.xyz, tg, uEyeW - wp) * lum; }
+      if (uChroma == 1 && (uCMap != 0 || uCFlow == 1)) { float lum = max(vC.r, max(vC.g, vC.b)); cF = along * 0.5 + length(endB ? b.xyz : a.xyz) * 0.15; vC.rgb = chroma(lum, lum, endB ? b.xyz : a.xyz, tg, uEyeW - wp) * lum; }
     }
   }`;
   const LN_FS = `#version 300 es
@@ -7077,6 +7124,8 @@ const CymVis = (() => {
     if (uVis > 0.5) p = vec3(p.x, p.z, -p.y);   // attractors: z up
     vec4 c = uVP * uM * vec4(p, 1.0); gl_Position = c;
     float k = clamp(s * 1.2, 0.0, 1.0); vC = mix(uC1, uC0, k); vA = 0.35 + 0.65 * k;
+    // flow: attractors around their loops (and up their height), particle clouds around and outward
+    cF = uVis > 0.5 ? atan(-p.z, p.x) / 6.2832 + 0.5 + p.y * 0.15 : atan(p.z, p.x) / 6.2832 + 0.5 + length(p) * 0.3;
     if (uChroma == 1) { vec3 vel = texelFetch(uV, t, 0).xyz; if (uVis > 0.5) vel = vec3(vel.x, vel.z, -vel.y); vC = chroma(k, k, p, mat3(uM) * vel, uEyeW - (uM * vec4(p, 1.0)).xyz); }
     gl_PointSize = clamp(uSize * uView / max(c.w, 0.02), 1.0, 24.0);
   }`;
@@ -7713,6 +7762,7 @@ const CymLab = (() => {
       r.innerHTML = parts.filter(Boolean).join(' · ');
     }
     if (d) { d.hidden = !L.perf.diag; if (L.perf.diag) d.textContent = `${live.fps.toFixed(0)} fps · ${live.ftime.toFixed(1)} ms · quality ${qi} · grid ${grid ? grid.N : '-'} · steps/frame ${live.steps} · ${fit ? (fit.stepsPerSec | 0) + ' steps/s' : ''}${live.flickHz ? ' · flicker ' + live.flickHz.toFixed(1) + ' Hz' : ''}`; }
+    const bn = $('#cyBpm'); if (bn && !bn.closest('.row').hidden) { const S = CymChroma.S; bn.textContent = S.bpm ? `Tempo ${Math.round(S.bpm)} BPM, one cycle every ${L.chroma.flow.sync} beat${L.chroma.flow.sync > 1 ? 's' : ''}${S.fRate >= 1.2 ? ' (slowed to the speed limit)' : ''}.` : 'Listening for a beat… until one is found, the flow speed above is used.'; }
     if (xrMode) drawHud();
   }
 
@@ -7792,7 +7842,7 @@ const CymLab = (() => {
       if (side === 'left') { const y = hold(5);   // Y: tap shows or hides the panel, hold enters or leaves color mode
         if (y === 'hold' || (y === 'tap' && vr.color)) { vr.color = !vr.color; vr.hudOn = true; if (vr.color && !L.chroma.on) { L.chroma.on = true; } changed('chroma.on'); toastVR(vr.color ? 'Color mode' : 'Color mode off'); }
         else if (y === 'tap') vr.hudOn = !vr.hudOn; }
-      if (vr.color) { colorInput(side, ax, tg, press, dt); continue; }
+      if (vr.color) { vr.bHold = hold; colorInput(side, ax, tg, press, dt); continue; }
       if (side === 'right') {
         const zy = -(ax[3] || 0), zx = ax[2] || 0;
         if (Math.abs(zy) > 0.15) zoomAt(pose, Math.exp(zy * dt * 1.6));
@@ -7840,13 +7890,16 @@ const CymLab = (() => {
       if (dz(sy)) { C.sat = Math.max(0, Math.min(2, C.sat + dz(sy) * dt * 0.6)); vr.hudDirty = true; }
       if (tg) { const ids = CymChroma.allIds(); if (C.pal === 'custom') ids.push('custom'); C.pal = step(ids, C.pal, tg === 'tap' ? 1 : -1); if (C.morph === 'journey') C.morph = 'off'; toastVR(CymChroma.nameOf(C.pal, C)); }
       if (press(4)) { C.morph = step(['off', 'drift', 'energy', 'journey'], C.morph, 1); toastVR({ off: 'Morph: manual', drift: 'Morph: slow drift', energy: 'Morph: with the music', journey: 'Morph: journey' }[C.morph]); }
-      if (press(5)) { C.hue = 0; C.sat = 1; C.shift = 0; C.spread = 1; C.iri = 0; toastVR('Colors reset'); }
+      const bb = vr.bHold(5);
+      if (bb === 'tap') { C.flow.on = !C.flow.on; toastVR(C.flow.on ? 'Flowing color' : 'Flow off'); }
+      else if (bb === 'hold') { C.hue = 0; C.sat = 1; C.shift = 0; C.spread = 1; C.iri = 0; toastVR('Colors reset'); }
     } else {
       // left stick: flick sideways for the next mapping, up and down to slide the colors along the gradient
       const fl = vr.flk || (vr.flk = { armed: true });
       if (Math.abs(sx) < 0.3) fl.armed = true;
       else if (fl.armed && Math.abs(sx) > 0.7) { fl.armed = false; C.map = step(CymChroma.MAPS.map(m => m[0]), C.map, sx > 0 ? 1 : -1); toastVR(CymChroma.MAPS.find(m => m[0] === C.map)[1]); }
-      if (dz(sy)) { C.shift = ((C.shift + dz(sy) * dt * 0.25) % 1 + 1) % 1; vr.hudDirty = true; }
+      if (dz(sy) && C.flow.on) { C.flow.speed = Math.max(0.002, Math.min(1.2, C.flow.speed * Math.exp(dz(sy) * dt * 1.5))); vr.hudDirty = true; }
+      else if (dz(sy)) { C.shift = ((C.shift + dz(sy) * dt * 0.25) % 1 + 1) % 1; vr.hudDirty = true; }
       if (tg) { CymChroma.randomize(C); toastVR('New palette'); }
       if (press(4)) { C.modsOn = C.modsOn === false; toastVR(C.modsOn ? 'Music moves the colors' : 'Colors hold still'); }
     }
@@ -7915,9 +7968,10 @@ const CymLab = (() => {
     c.font = '21px system-ui'; c.fillStyle = '#d8d2e6';
     const mapN = CymChroma.MAPS.find(m => m[0] === C.map)?.[1] || C.map, mor = { off: 'manual', drift: 'slow drift', energy: 'with the music', journey: 'journey' }[C.morph];
     c.fillText(`${mapN} · hue ${Math.round(C.hue)}° · saturation ${Math.round(C.sat * 100)}%`, 24, 116);
-    c.fillText(`position ${Math.round(C.shift * 100)}% · morph ${mor} · music ${C.modsOn === false ? 'off' : 'on'}`, 24, 146);
+    c.fillText(C.flow.on ? `flow ${C.flow.speed >= 0.1 ? (1 / C.flow.speed).toFixed(1) + ' s' : (1 / C.flow.speed / 60).toFixed(1) + ' min'}/cycle${C.flow.sync && S.synced ? ' · ' + C.flow.sync + ' beats' : ''} · morph ${mor} · music ${C.modsOn === false ? 'off' : 'on'}`
+      : `position ${Math.round(C.shift * 100)}% · morph ${mor} · music ${C.modsOn === false ? 'off' : 'on'}`, 24, 146);
     c.font = '17px system-ui'; c.fillStyle = '#a49db8';
-    ['R stick: ↔ hue   ↕ saturation', 'L stick: flick ↔ mapping   ↕ slide the colors', 'R trigger: palette (hold: back) · L trigger: new palette', 'A: morph · X: music on/off · B: reset · Y: leave']
+    ['R stick: ↔ hue   ↕ saturation', `L stick: flick ↔ mapping   ↕ ${C.flow.on ? 'flow speed' : 'slide the colors'}`, 'R trigger: palette (hold: back) · L trigger: new palette', 'A: morph · X: music · B: flow (hold: reset) · Y: leave']
       .forEach((t, i) => c.fillText(t, 24, 176 + i * 22));
   }
   const MAT_NAMES = ['Clear water', 'Mercury', 'Iridescent', 'Bioluminescent', 'Liquid gold', 'Emissive geometry', 'Translucent crystal', 'Luminous particles', 'Scientific', 'Plate', 'Chromatic paint'];
@@ -7965,6 +8019,7 @@ const CymLab = (() => {
       else if (L.audio.source === 'gen') { live.sweepPitch = 0; syncAudio(); CymAudio.retuneGen(); }
     }
     if (path === 'flick.on' && L.flick.on) live.flickStopped = false;
+    if (path === 'chroma.flow.on' && L.chroma.flow.on && !L.chroma.on) L.chroma.on = true;
     if (path === 'chroma.gen.evolve' && L.chroma.gen.evolve > 0 && L.chroma.pal !== 'custom') { CymChroma.fork(L.chroma); CymChroma.ui.renderLibrary(); CymChroma.ui.refreshEditor(true); }
     if (path === 'audio.bridgeVol' || path === 'audio.bridgeVisOnly') CymAudio.setExtVolume(L.audio.bridgeVol, L.audio.bridgeVisOnly);
     if ((path === 'audio.bridgeRoute' || path === 'audio.bridgeTransport') && L.audio.source === 'bridge' && L.audio.bridgeAddr) bridgeConnect();
@@ -7978,10 +8033,10 @@ const CymLab = (() => {
   const set = (p, v) => { const ks = p.split('.'), last = ks.pop(); ks.reduce((o, k) => o[k], L)[last] = v; };
   const FMT = {
     hz: v => (v >= 100 ? v.toFixed(0) : v.toFixed(1)) + ' Hz', mm: v => v + ' mm', g: v => v.toFixed(2) + ' g', pct: v => Math.round(v * 100) + '%',
-    x: v => '×' + v, cpm: v => v + '/min', hz2: v => v.toFixed(v < 0.1 ? 3 : 2) + ' Hz', ms: v => v + ' ms', db: v => v + ' dB', deg: v => v + '°', s: v => v + ' s', m: v => v + ' m', ms2: v => v.toFixed(2) + ' m/s²', cst: v => v + ' mm²/s', mnm: v => v + ' mN/m', n: v => String(v), min: v => v + ' min', dps: v => v + '°/s'
+    x: v => '×' + v, cpm: v => v + '/min', cyc: v => v >= 0.1 ? (1 / v).toFixed(1) + ' s per cycle' : (1 / v / 60).toFixed(1) + ' min per cycle', hz2: v => v.toFixed(v < 0.1 ? 3 : 2) + ' Hz', ms: v => v + ' ms', db: v => v + ' dB', deg: v => v + '°', s: v => v + ' s', m: v => v + ' m', ms2: v => v.toFixed(2) + ' m/s²', cst: v => v + ' mm²/s', mnm: v => v + ' mN/m', n: v => String(v), min: v => v + ' min', dps: v => v + '°/s'
   };
   // [section, [rows]] rows: {s: slider path, l, min, max, step, f, note, when} | {c: chips path, l, o: [[value,label]], when} | {t: toggle path, l, when}
-  const CHON = () => L.chroma.on;
+  const CHON = () => L.chroma.on, FLOW = () => L.chroma.on && L.chroma.flow.on;
   const SPEC = [
     ['Simulation', [
       { c: 'env', l: 'Cymatics', o: [['liquid', 'Liquid'], ['volume', 'Volumetric'], ['plate', 'Chladni plate']] },
@@ -8174,8 +8229,22 @@ const CymLab = (() => {
       { t: 'chroma.evenL', l: 'Even brightness (every color equally bright)', when: CHON },
       { s: 'chroma.level', l: 'Brightness', min: 0.3, max: 0.95, step: 0.01, f: 'pct', when: () => L.chroma.on && L.chroma.evenL },
       { s: 'chroma.rate', l: 'Fastest color change', min: 0.2, max: 2.4, step: 0.05, f: 'n', note: 'How quickly any color may move. Even the top of the range keeps color swings under about three a second.', when: CHON },
-      { html: '<p class="note">In VR: hold Y for color mode. The right stick turns hue (sideways) and saturation (up and down); flick the left stick sideways for the next mapping, up and down to slide the colors; right trigger next palette, left trigger a new one, A morphing, X music on or off, B reset. Outside color mode, holding the right trigger also changes palette and holding the left invents one.</p>' }
+      { html: '<p class="note">In VR: hold Y for color mode. The right stick turns hue (sideways) and saturation (up and down); flick the left stick sideways for the next mapping, up and down to slide the colors; right trigger next palette, left trigger a new one, A morphing, X music on or off, B flowing color on or off (hold B to reset). While the color flows, the left stick up and down sets its speed. Outside color mode, holding the right trigger also changes palette and holding the left invents one.</p>' }
     ]],
+    ['Flowing color', [
+      { html: '<p class="note">Colors travel through the structure itself: outward through the dish and the volume, along every trace and line, around an attractor\'s loops, through the cells of Living Geometry. Different parts show different colors at once, like the music moving through it.</p>' },
+      { t: 'chroma.flow.on', l: 'Flowing color on' },
+      { s: 'chroma.flow.speed', l: 'Flow speed', min: 0.002, max: 1.2, step: 0.001, f: 'cyc', log: true, when: FLOW, note: 'From a cycle every eight minutes to a quick ripple. Capped so colors never pass any point more than a couple of times a second.' },
+      { c: 'chroma.flow.dir', l: 'Direction', o: [['fwd', 'Forward'], ['rev', 'Reverse'], ['bi', 'Both ways from the middle']], when: FLOW },
+      { c: 'chroma.flow.mode', l: 'Flow', o: [['cont', 'Continuous'], ['osc', 'Oscillating'], ['radial', 'Outward / inward']], when: FLOW, note: 'Outward / inward ignores the structure and spreads from the center: forward is outward, reverse inward.' },
+      { s: 'chroma.flow.reps', l: 'Gradient repetitions', min: 1, max: 16, step: 1, f: 'n', when: FLOW },
+      { s: 'chroma.flow.shape', l: 'Gradient spread', min: 0.3, max: 3, step: 0.01, f: 'x', log: true, when: FLOW, note: 'Below 1 the colors blend in long soft passages; above 1 the palette\'s outer colors widen into bands with quicker changes between them.' },
+      { c: 'chroma.flow.sync', l: 'Tempo sync (one full cycle every…)', o: [[0, 'Off'], [1, '1 beat'], [2, '2'], [4, '4'], [8, '8'], [16, '16'], [32, '32'], [64, '64 beats']], when: FLOW },
+      { html: '<p class="note" id="cyBpm"></p>', when: () => L.chroma.on && L.chroma.flow.on && L.chroma.flow.sync > 0 },
+      { s: 'chroma.flow.audio', l: 'Music drives the speed', min: 0, max: 2, step: 0.05, f: 'x', when: FLOW, note: 'Louder passages flow faster, quiet ones slow down. Off at 0.' },
+      { s: 'chroma.flow.phase', l: 'Phase offset', min: 0, max: 1, step: 0.01, f: 'pct', when: FLOW },
+      { t: 'chroma.flow.pause', l: 'Pause the flow (the visual keeps moving)', when: FLOW }
+    ], CHON],
     ['Color modulation', [
       { html: '<p class="note">Any feature of the sound can move any color setting, each with its own depth (negative turns it around), attack, release and smoothing. The bar beside each slot shows it moving.</p>' },
       { t: 'chroma.modsOn', l: 'Music moves the colors' },

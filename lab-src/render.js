@@ -77,6 +77,7 @@ const CymRender = (() => {
     vec3 refl = env(r), col; float alpha = 1.0, emis = 0.0;
     // the Chromatic Engine paints every material except the scientific view and bare plate metal
     bool chr = uChroma == 1 && uMat != 8 && uMat != 9;
+    cF = length(vUv * 2.0 - 1.0) * 0.7 + h * 0.15;   // flow: outward through the dish, riding the crests
     vec3 uTint_ = chr ? chroma(clamp(0.5 + h * 0.7, 0.0, 1.0), clamp(abs(vel) * 0.8 + env2 * 0.6, 0.0, 1.0), vec3(vUv.x * 2.0 - 1.0, h, vUv.y * 2.0 - 1.0), n, v) : uTint;
     // what lies under clear material: the dish floor with a faint grid, seen through the bent surface
     vec2 fuv = vUv * 2.0 - 1.0 + nObj.xz * 0.12;
@@ -135,17 +136,17 @@ const CymRender = (() => {
       int i = gl_VertexID % (uRes + 1), j = gl_VertexID / (uRes + 1); vec2 uv = vec2(i, j) / float(uRes);
       vec4 s = texture(uS, uv); if (texture(uMask, uv).r < 0.5) { gl_Position = vec4(2, 2, 2, 1); return; }
       p = vec3(uv.x * 2.0 - 1.0, uBase + s.r * uHVis, uv.y * 2.0 - 1.0); vA = 0.35 + clamp(abs(s.r - s.g) * 20.0 + s.b * 0.4, 0.0, 1.2);
-      cq = clamp(0.5 + s.r * uHVis * 6.0, 0.0, 1.0); ce = clamp(vA - 0.35, 0.0, 1.0);
+      cq = clamp(0.5 + s.r * uHVis * 6.0, 0.0, 1.0); ce = clamp(vA - 0.35, 0.0, 1.0); cF = length(p.xz) * 0.7 + s.r * uHVis * 2.0;
     } else if (uKind == 1) {   // sand grain
       vec4 q = texelFetch(uP, ivec2(gl_VertexID % uW, gl_VertexID / uW), 0);
       if (q.x < 0.0) { gl_Position = vec4(2, 2, 2, 1); return; }
       float hop = min(q.z, 1.5) * fract(sin(float(gl_VertexID) * 12.9898) * 43758.5);
       p = vec3(q.x * 2.0 - 1.0, uBase + 0.004 + hop * 0.02, q.y * 2.0 - 1.0); vA = 1.0;
-      cq = clamp(length(p.xz), 0.0, 1.0); ce = clamp(q.z, 0.0, 1.0);
+      cq = clamp(length(p.xz), 0.0, 1.0); ce = clamp(q.z, 0.0, 1.0); cF = length(p.xz) * 0.7;
     } else {   // volume particle
       vec4 q = texelFetch(uP, ivec2(gl_VertexID % uW, gl_VertexID / uW), 0);
       p = q.xyz; vA = 0.3 + 0.5 * exp(-q.w * 2.0);   // dimmer each, so thousands overlapping keep their color
-      vC = uTint; cq = exp(-q.w * 2.0); ce = 1.0 - cq; cn = mat3(uM) * p;
+      vC = uTint; cq = exp(-q.w * 2.0); ce = 1.0 - cq; cn = mat3(uM) * p; cF = length(p) * 0.7;
     }
     vec4 w = uM * vec4(p, 1.0); gl_Position = uVP * w;
     if (uChroma == 1) vC = chroma(cq, ce, p, cn, uEyeW - w.xyz);
@@ -208,6 +209,7 @@ const CymRender = (() => {
             vec3 q = ro + rd * (0.5 * (a0 + a1)); float e = 0.04, fq = fv(q);
             vec3 g = vec3(fv(q + vec3(e,0,0)) - fq, fv(q + vec3(0,e,0)) - fq, fv(q + vec3(0,0,e)) - fq);
             vec3 n = normalize(g + 1e-6); float l = 0.35 + 0.65 * abs(dot(n, normalize(vec3(0.4, 0.8, 0.3)))), rim = pow(1.0 - abs(dot(n, rd)), 2.0);
+            cF = length(q) * 0.7;
             vec3 bc = uChroma == 1 ? chroma(uQty == 1 ? length(q) * 0.85 : lv > 0.0 ? 0.85 : 0.2, uIso, q, n, -rd) : (uQty == 1 ? mix(uTint2, uTint, 0.6) : lv > 0.0 ? uTint : uTint2);
             vec3 c = bc * l + rim * 0.5;
             float a = uAlpha * (0.45 + 0.4 * rim);
@@ -216,6 +218,7 @@ const CymRender = (() => {
           prev = s; first = false;
         } else {           // glowing fog: brightness from the time-averaged pressure (where the sound is strongest)
           float d = f.y / (0.25 + f.y), dd = d * d;                  // 0..1: quiet regions stay clear
+          cF = length(p) * 0.7;
           vec3 c = uChroma == 1 ? chroma(uQty == 1 ? d : clamp(f.x * 0.5 + 0.5, 0.0, 1.0), d, p, vec3(0.0), -rd) : uQty == 1 ? mix(uTint2, uTint, d) : mix(uTint2, uTint, clamp(f.x * 0.5 + 0.5, 0.0, 1.0));
           float a = 1.0 - exp(-dd * dt * 2.2 * uAlpha);
           acc.rgb += (1.0 - acc.a) * c * a * (0.8 + uGlow * 0.6); acc.a += (1.0 - acc.a) * a * 0.85;
@@ -237,6 +240,7 @@ const CymRender = (() => {
     vec2 f = field(vO); float q = f.x * 3.0;
     float c = abs(fract(q + 0.5) - 0.5), w = fwidth(q);
     float line = smoothstep(w * 1.5, 0.0, c), node = smoothstep(0.08, 0.0, sqrt(f.y)) ;   // nodes: where it never moves
+    cF = length(vO) * 0.7;
     vec3 col = (uChroma == 1 ? chroma(clamp(f.x * 0.5 + 0.5, 0.0, 1.0), sqrt(f.y), vO, vec3(0.0), vec3(0.0)) : mix(uTint2, uTint, clamp(f.x * 0.5 + 0.5, 0.0, 1.0))) * (0.15 + line) + vec3(1.0) * node * 0.6;
     o = vec4(col * uLightMul, (0.12 + line * 0.75 + node * 0.4) * uAlpha);
   }`;

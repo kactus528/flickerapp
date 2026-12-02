@@ -460,6 +460,7 @@ const CymLab = (() => {
       r.innerHTML = parts.filter(Boolean).join(' · ');
     }
     if (d) { d.hidden = !L.perf.diag; if (L.perf.diag) d.textContent = `${live.fps.toFixed(0)} fps · ${live.ftime.toFixed(1)} ms · quality ${qi} · grid ${grid ? grid.N : '-'} · steps/frame ${live.steps} · ${fit ? (fit.stepsPerSec | 0) + ' steps/s' : ''}${live.flickHz ? ' · flicker ' + live.flickHz.toFixed(1) + ' Hz' : ''}`; }
+    const bn = $('#cyBpm'); if (bn && !bn.closest('.row').hidden) { const S = CymChroma.S; bn.textContent = S.bpm ? `Tempo ${Math.round(S.bpm)} BPM, one cycle every ${L.chroma.flow.sync} beat${L.chroma.flow.sync > 1 ? 's' : ''}${S.fRate >= 1.2 ? ' (slowed to the speed limit)' : ''}.` : 'Listening for a beat… until one is found, the flow speed above is used.'; }
     if (xrMode) drawHud();
   }
 
@@ -539,7 +540,7 @@ const CymLab = (() => {
       if (side === 'left') { const y = hold(5);   // Y: tap shows or hides the panel, hold enters or leaves color mode
         if (y === 'hold' || (y === 'tap' && vr.color)) { vr.color = !vr.color; vr.hudOn = true; if (vr.color && !L.chroma.on) { L.chroma.on = true; } changed('chroma.on'); toastVR(vr.color ? 'Color mode' : 'Color mode off'); }
         else if (y === 'tap') vr.hudOn = !vr.hudOn; }
-      if (vr.color) { colorInput(side, ax, tg, press, dt); continue; }
+      if (vr.color) { vr.bHold = hold; colorInput(side, ax, tg, press, dt); continue; }
       if (side === 'right') {
         const zy = -(ax[3] || 0), zx = ax[2] || 0;
         if (Math.abs(zy) > 0.15) zoomAt(pose, Math.exp(zy * dt * 1.6));
@@ -587,13 +588,16 @@ const CymLab = (() => {
       if (dz(sy)) { C.sat = Math.max(0, Math.min(2, C.sat + dz(sy) * dt * 0.6)); vr.hudDirty = true; }
       if (tg) { const ids = CymChroma.allIds(); if (C.pal === 'custom') ids.push('custom'); C.pal = step(ids, C.pal, tg === 'tap' ? 1 : -1); if (C.morph === 'journey') C.morph = 'off'; toastVR(CymChroma.nameOf(C.pal, C)); }
       if (press(4)) { C.morph = step(['off', 'drift', 'energy', 'journey'], C.morph, 1); toastVR({ off: 'Morph: manual', drift: 'Morph: slow drift', energy: 'Morph: with the music', journey: 'Morph: journey' }[C.morph]); }
-      if (press(5)) { C.hue = 0; C.sat = 1; C.shift = 0; C.spread = 1; C.iri = 0; toastVR('Colors reset'); }
+      const bb = vr.bHold(5);
+      if (bb === 'tap') { C.flow.on = !C.flow.on; toastVR(C.flow.on ? 'Flowing color' : 'Flow off'); }
+      else if (bb === 'hold') { C.hue = 0; C.sat = 1; C.shift = 0; C.spread = 1; C.iri = 0; toastVR('Colors reset'); }
     } else {
       // left stick: flick sideways for the next mapping, up and down to slide the colors along the gradient
       const fl = vr.flk || (vr.flk = { armed: true });
       if (Math.abs(sx) < 0.3) fl.armed = true;
       else if (fl.armed && Math.abs(sx) > 0.7) { fl.armed = false; C.map = step(CymChroma.MAPS.map(m => m[0]), C.map, sx > 0 ? 1 : -1); toastVR(CymChroma.MAPS.find(m => m[0] === C.map)[1]); }
-      if (dz(sy)) { C.shift = ((C.shift + dz(sy) * dt * 0.25) % 1 + 1) % 1; vr.hudDirty = true; }
+      if (dz(sy) && C.flow.on) { C.flow.speed = Math.max(0.002, Math.min(1.2, C.flow.speed * Math.exp(dz(sy) * dt * 1.5))); vr.hudDirty = true; }
+      else if (dz(sy)) { C.shift = ((C.shift + dz(sy) * dt * 0.25) % 1 + 1) % 1; vr.hudDirty = true; }
       if (tg) { CymChroma.randomize(C); toastVR('New palette'); }
       if (press(4)) { C.modsOn = C.modsOn === false; toastVR(C.modsOn ? 'Music moves the colors' : 'Colors hold still'); }
     }
@@ -662,9 +666,10 @@ const CymLab = (() => {
     c.font = '21px system-ui'; c.fillStyle = '#d8d2e6';
     const mapN = CymChroma.MAPS.find(m => m[0] === C.map)?.[1] || C.map, mor = { off: 'manual', drift: 'slow drift', energy: 'with the music', journey: 'journey' }[C.morph];
     c.fillText(`${mapN} · hue ${Math.round(C.hue)}° · saturation ${Math.round(C.sat * 100)}%`, 24, 116);
-    c.fillText(`position ${Math.round(C.shift * 100)}% · morph ${mor} · music ${C.modsOn === false ? 'off' : 'on'}`, 24, 146);
+    c.fillText(C.flow.on ? `flow ${C.flow.speed >= 0.1 ? (1 / C.flow.speed).toFixed(1) + ' s' : (1 / C.flow.speed / 60).toFixed(1) + ' min'}/cycle${C.flow.sync && S.synced ? ' · ' + C.flow.sync + ' beats' : ''} · morph ${mor} · music ${C.modsOn === false ? 'off' : 'on'}`
+      : `position ${Math.round(C.shift * 100)}% · morph ${mor} · music ${C.modsOn === false ? 'off' : 'on'}`, 24, 146);
     c.font = '17px system-ui'; c.fillStyle = '#a49db8';
-    ['R stick: ↔ hue   ↕ saturation', 'L stick: flick ↔ mapping   ↕ slide the colors', 'R trigger: palette (hold: back) · L trigger: new palette', 'A: morph · X: music on/off · B: reset · Y: leave']
+    ['R stick: ↔ hue   ↕ saturation', `L stick: flick ↔ mapping   ↕ ${C.flow.on ? 'flow speed' : 'slide the colors'}`, 'R trigger: palette (hold: back) · L trigger: new palette', 'A: morph · X: music · B: flow (hold: reset) · Y: leave']
       .forEach((t, i) => c.fillText(t, 24, 176 + i * 22));
   }
   const MAT_NAMES = ['Clear water', 'Mercury', 'Iridescent', 'Bioluminescent', 'Liquid gold', 'Emissive geometry', 'Translucent crystal', 'Luminous particles', 'Scientific', 'Plate', 'Chromatic paint'];
@@ -712,6 +717,7 @@ const CymLab = (() => {
       else if (L.audio.source === 'gen') { live.sweepPitch = 0; syncAudio(); CymAudio.retuneGen(); }
     }
     if (path === 'flick.on' && L.flick.on) live.flickStopped = false;
+    if (path === 'chroma.flow.on' && L.chroma.flow.on && !L.chroma.on) L.chroma.on = true;
     if (path === 'chroma.gen.evolve' && L.chroma.gen.evolve > 0 && L.chroma.pal !== 'custom') { CymChroma.fork(L.chroma); CymChroma.ui.renderLibrary(); CymChroma.ui.refreshEditor(true); }
     if (path === 'audio.bridgeVol' || path === 'audio.bridgeVisOnly') CymAudio.setExtVolume(L.audio.bridgeVol, L.audio.bridgeVisOnly);
     if ((path === 'audio.bridgeRoute' || path === 'audio.bridgeTransport') && L.audio.source === 'bridge' && L.audio.bridgeAddr) bridgeConnect();
@@ -725,10 +731,10 @@ const CymLab = (() => {
   const set = (p, v) => { const ks = p.split('.'), last = ks.pop(); ks.reduce((o, k) => o[k], L)[last] = v; };
   const FMT = {
     hz: v => (v >= 100 ? v.toFixed(0) : v.toFixed(1)) + ' Hz', mm: v => v + ' mm', g: v => v.toFixed(2) + ' g', pct: v => Math.round(v * 100) + '%',
-    x: v => '×' + v, cpm: v => v + '/min', hz2: v => v.toFixed(v < 0.1 ? 3 : 2) + ' Hz', ms: v => v + ' ms', db: v => v + ' dB', deg: v => v + '°', s: v => v + ' s', m: v => v + ' m', ms2: v => v.toFixed(2) + ' m/s²', cst: v => v + ' mm²/s', mnm: v => v + ' mN/m', n: v => String(v), min: v => v + ' min', dps: v => v + '°/s'
+    x: v => '×' + v, cpm: v => v + '/min', cyc: v => v >= 0.1 ? (1 / v).toFixed(1) + ' s per cycle' : (1 / v / 60).toFixed(1) + ' min per cycle', hz2: v => v.toFixed(v < 0.1 ? 3 : 2) + ' Hz', ms: v => v + ' ms', db: v => v + ' dB', deg: v => v + '°', s: v => v + ' s', m: v => v + ' m', ms2: v => v.toFixed(2) + ' m/s²', cst: v => v + ' mm²/s', mnm: v => v + ' mN/m', n: v => String(v), min: v => v + ' min', dps: v => v + '°/s'
   };
   // [section, [rows]] rows: {s: slider path, l, min, max, step, f, note, when} | {c: chips path, l, o: [[value,label]], when} | {t: toggle path, l, when}
-  const CHON = () => L.chroma.on;
+  const CHON = () => L.chroma.on, FLOW = () => L.chroma.on && L.chroma.flow.on;
   const SPEC = [
     ['Simulation', [
       { c: 'env', l: 'Cymatics', o: [['liquid', 'Liquid'], ['volume', 'Volumetric'], ['plate', 'Chladni plate']] },
@@ -921,8 +927,22 @@ const CymLab = (() => {
       { t: 'chroma.evenL', l: 'Even brightness (every color equally bright)', when: CHON },
       { s: 'chroma.level', l: 'Brightness', min: 0.3, max: 0.95, step: 0.01, f: 'pct', when: () => L.chroma.on && L.chroma.evenL },
       { s: 'chroma.rate', l: 'Fastest color change', min: 0.2, max: 2.4, step: 0.05, f: 'n', note: 'How quickly any color may move. Even the top of the range keeps color swings under about three a second.', when: CHON },
-      { html: '<p class="note">In VR: hold Y for color mode. The right stick turns hue (sideways) and saturation (up and down); flick the left stick sideways for the next mapping, up and down to slide the colors; right trigger next palette, left trigger a new one, A morphing, X music on or off, B reset. Outside color mode, holding the right trigger also changes palette and holding the left invents one.</p>' }
+      { html: '<p class="note">In VR: hold Y for color mode. The right stick turns hue (sideways) and saturation (up and down); flick the left stick sideways for the next mapping, up and down to slide the colors; right trigger next palette, left trigger a new one, A morphing, X music on or off, B flowing color on or off (hold B to reset). While the color flows, the left stick up and down sets its speed. Outside color mode, holding the right trigger also changes palette and holding the left invents one.</p>' }
     ]],
+    ['Flowing color', [
+      { html: '<p class="note">Colors travel through the structure itself: outward through the dish and the volume, along every trace and line, around an attractor\'s loops, through the cells of Living Geometry. Different parts show different colors at once, like the music moving through it.</p>' },
+      { t: 'chroma.flow.on', l: 'Flowing color on' },
+      { s: 'chroma.flow.speed', l: 'Flow speed', min: 0.002, max: 1.2, step: 0.001, f: 'cyc', log: true, when: FLOW, note: 'From a cycle every eight minutes to a quick ripple. Capped so colors never pass any point more than a couple of times a second.' },
+      { c: 'chroma.flow.dir', l: 'Direction', o: [['fwd', 'Forward'], ['rev', 'Reverse'], ['bi', 'Both ways from the middle']], when: FLOW },
+      { c: 'chroma.flow.mode', l: 'Flow', o: [['cont', 'Continuous'], ['osc', 'Oscillating'], ['radial', 'Outward / inward']], when: FLOW, note: 'Outward / inward ignores the structure and spreads from the center: forward is outward, reverse inward.' },
+      { s: 'chroma.flow.reps', l: 'Gradient repetitions', min: 1, max: 16, step: 1, f: 'n', when: FLOW },
+      { s: 'chroma.flow.shape', l: 'Gradient spread', min: 0.3, max: 3, step: 0.01, f: 'x', log: true, when: FLOW, note: 'Below 1 the colors blend in long soft passages; above 1 the palette\'s outer colors widen into bands with quicker changes between them.' },
+      { c: 'chroma.flow.sync', l: 'Tempo sync (one full cycle every…)', o: [[0, 'Off'], [1, '1 beat'], [2, '2'], [4, '4'], [8, '8'], [16, '16'], [32, '32'], [64, '64 beats']], when: FLOW },
+      { html: '<p class="note" id="cyBpm"></p>', when: () => L.chroma.on && L.chroma.flow.on && L.chroma.flow.sync > 0 },
+      { s: 'chroma.flow.audio', l: 'Music drives the speed', min: 0, max: 2, step: 0.05, f: 'x', when: FLOW, note: 'Louder passages flow faster, quiet ones slow down. Off at 0.' },
+      { s: 'chroma.flow.phase', l: 'Phase offset', min: 0, max: 1, step: 0.01, f: 'pct', when: FLOW },
+      { t: 'chroma.flow.pause', l: 'Pause the flow (the visual keeps moving)', when: FLOW }
+    ], CHON],
     ['Color modulation', [
       { html: '<p class="note">Any feature of the sound can move any color setting, each with its own depth (negative turns it around), attack, release and smoothing. The bar beside each slot shows it moving.</p>' },
       { t: 'chroma.modsOn', l: 'Music moves the colors' },

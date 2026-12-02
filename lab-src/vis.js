@@ -40,15 +40,16 @@ const CymVis = (() => {
       float v = texture(uT, uv).g, vx = texture(uT, uv + vec2(tx.x, 0)).g - texture(uT, uv - vec2(tx.x, 0)).g, vy = texture(uT, uv + vec2(0, tx.y)).g - texture(uT, uv - vec2(0, tx.y)).g;
       vec3 n = normalize(vec3(-vx * 6.0, -vy * 6.0, 1.0)); float l = 0.55 + 0.45 * dot(n, normalize(vec3(-0.4, 0.5, 0.75)));
       float t = smoothstep(0.05, 0.42, v);
-      vec3 pc = uChroma == 1 ? chroma(t, clamp(length(vec2(vx, vy)) * 8.0, 0.0, 1.0), vec3(p.x, t * 2.0 - 1.0, p.y), n, vec3(0.0, 0.0, 1.0)) * smoothstep(0.0, 0.25, t + 0.08) : pal(t);
+      cF = length(p) * 0.6 + t * 0.25;   // flow: outward through the window, bending around the cells
+      vec3 pc = uChroma == 1 ? chroma(t, clamp(length(vec2(vx, vy)) * 8.0, 0.0, 1.0), vec3(p.x, t * 2.0 - 1.0, p.y), n, vec3(0.0, 0.0, 1.0)) * (uCFlow == 1 ? smoothstep(0.02, 0.3, t) : smoothstep(0.0, 0.25, t + 0.08)) : pal(t);
       col = pc * l + pow(max(dot(n, normalize(vec3(-0.3, 0.4, 1.0))), 0.0), 40.0) * 0.35 * t;
       col += pc * t * t * uGlow;
     } else {            // dye (liquid light) or phosphor trace: saturating color, bright where colors meet
       vec3 d = texture(uT, uv).rgb;
       float lx = dot(texture(uT, uv + vec2(tx.x, 0)).rgb - texture(uT, uv - vec2(tx.x, 0)).rgb, vec3(0.33)), ly = dot(texture(uT, uv + vec2(0, tx.y)).rgb - texture(uT, uv - vec2(0, tx.y)).rgb, vec3(0.33));
       col = 1.0 - exp(-d * 1.8);
-      if (uChroma == 1 && uCMap != 0) {   // recolor the ink by the chosen mapping, keeping its brightness
-        float lum = max(col.r, max(col.g, col.b));
+      if (uChroma == 1 && (uCMap != 0 || uCFlow == 1)) {   // recolor the ink by the chosen mapping, keeping its brightness
+        float lum = max(col.r, max(col.g, col.b)); cF = length(p) * 0.6 + lum * 0.3;
         col = chroma(lum, clamp(length(vec2(lx, ly)) * 4.0, 0.0, 1.0), vec3(p.x, lum * 2.0 - 1.0, p.y), vec3(-lx * 4.0, -ly * 4.0, 1.0), vec3(0.0, 0.0, 1.0)) * lum;
       }
       col += vec3(1.0) * smoothstep(0.08, 0.5, length(vec2(lx, ly))) * 0.25 * (1.0 + uGlow);
@@ -222,11 +223,13 @@ const CymVis = (() => {
     c.xy += nrm * side * uWidth / uRes * c.w;
     gl_Position = c; vS = side;
     vec3 wp = (uM * vec4(endB ? b.xyz : a.xyz, 1.0)).xyz, tg = mat3(uM) * (b.xyz - a.xyz);
+    float along = float(endB ? i + 1 : i) / float(uW - 1);   // flow: along each line, from its start to its end
     if (uAge == 1) { float age = float((uHead - row + uH) % uH) / float(uH); float f = pow(1.0 - age, 2.2);
+      cF = along;
       vC = vec4((uChroma == 1 ? chroma(1.0 - age, f, endB ? b.xyz : a.xyz, tg, uEyeW - wp) : mix(uC0, uC1, age)) * f, f); }
     else {
       vC = texelFetch(uCol, ivec2(endB ? i + 1 : i, row), 0) * (endB ? b.w : a.w);
-      if (uChroma == 1 && uCMap != 0) { float lum = max(vC.r, max(vC.g, vC.b)); vC.rgb = chroma(lum, lum, endB ? b.xyz : a.xyz, tg, uEyeW - wp) * lum; }
+      if (uChroma == 1 && (uCMap != 0 || uCFlow == 1)) { float lum = max(vC.r, max(vC.g, vC.b)); cF = along * 0.5 + length(endB ? b.xyz : a.xyz) * 0.15; vC.rgb = chroma(lum, lum, endB ? b.xyz : a.xyz, tg, uEyeW - wp) * lum; }
     }
   }`;
   const LN_FS = `#version 300 es
@@ -374,6 +377,8 @@ const CymVis = (() => {
     if (uVis > 0.5) p = vec3(p.x, p.z, -p.y);   // attractors: z up
     vec4 c = uVP * uM * vec4(p, 1.0); gl_Position = c;
     float k = clamp(s * 1.2, 0.0, 1.0); vC = mix(uC1, uC0, k); vA = 0.35 + 0.65 * k;
+    // flow: attractors around their loops (and up their height), particle clouds around and outward
+    cF = uVis > 0.5 ? atan(-p.z, p.x) / 6.2832 + 0.5 + p.y * 0.15 : atan(p.z, p.x) / 6.2832 + 0.5 + length(p) * 0.3;
     if (uChroma == 1) { vec3 vel = texelFetch(uV, t, 0).xyz; if (uVis > 0.5) vel = vec3(vel.x, vel.z, -vel.y); vC = chroma(k, k, p, mat3(uM) * vel, uEyeW - (uM * vec4(p, 1.0)).xyz); }
     gl_PointSize = clamp(uSize * uView / max(c.w, 0.02), 1.0, 24.0);
   }`;
