@@ -481,6 +481,208 @@ const CymVis = (() => {
     draw(R, view, VP, V) { V._emptyVao = R.empty; const s = this.S[this.cur], A = this.A || ATTR.lorenz; drawPoints(this.gl, VP, V.model, s.p, s.v, this.W, this.count, 0.011 * V.scale, view, V, [...A.c, A.s], true); }
   }
 
+  // ---------- Particle Odyssey ----------
+  // A cloud of GPU particles that the music keeps building into enormous structures and tearing down again. Each
+  // particle has its own place on the current structure (worked out from its index, so nothing is stored); springs
+  // pull it there, curl-like turbulence swirls it, beats send shockwaves out from the structure's heart. Loudness and
+  // bass hold a structure together, quiet passages loosen it into a drifting cloud, and when the music changes section
+  // the structure scatters while the next one (new kind, new random proportions) gathers from the debris.
+  const ODY_KINDS = ['temple', 'garden', 'leviathan', 'arch', 'well', 'forest'];
+  const ODY_NAMES = { temple: 'Particle temple', garden: 'Celestial garden', leviathan: 'Cosmic leviathan', arch: 'Impossible architecture', well: 'Gravity well', forest: 'Crystal forest' };
+  const ODY_FS = `#version 300 es
+  precision highp float;
+  uniform sampler2D uP, uV; uniform int uW, uKind, uKind0;
+  uniform float uDt, uT, uForm, uTurb, uFlowZ, uMel, uBloom, uOrbit, uDust, uInit, uMix, uScale, uShockA;
+  uniform vec4 uSeed, uSeed0, uE, uShock; uniform vec3 uAnchor, uAnchor0;
+  layout(location = 0) out vec4 oP; layout(location = 1) out vec4 oV;
+  const float TAU = 6.2831853;
+  float h(float n) { return fract(sin(n * 12.9898 + 4.1414) * 43758.5453); }
+  vec3 axv(int i) { return i == 0 ? vec3(1.0, 0.0, 0.0) : i == 1 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0); }
+  bool tele = false;
+  vec3 spine(float s, vec4 S, float Lb) {
+    float sw = uT * (0.6 + S.y * 0.4);
+    return vec3((s - 0.5) * Lb + sin(uT * 0.07 + S.z * 6.0) * 1.2, 0.3 + sin(s * 7.0 - sw * 2.0) * 0.45 * (0.3 + s) + (S.w - 0.5), cos(s * 4.0 - sw) * 0.5);
+  }
+  // the place of one particle (hashes a, b, c, d) on structure 'kind' with random proportions S; w = its position along the structure 0..1
+  vec4 shape(int kind, vec4 S, float a, float b, float c, float d) {
+    vec3 p; float q;
+    if (kind == 0) {   // temple: a ring of columns, arches between them, a ribbed dome, a floor of rings
+      float nC = 8.0 + floor(S.x * 6.0), R = 2.6 + S.y * 1.4, top = 1.8 + S.z * 1.2, bot = -1.7, rot = S.w * 3.0;
+      if (a < 0.55) { float an = floor(b * nC) / nC * TAU + rot, ba = c * TAU, rc = 0.15 + 0.08 * step(0.9, abs(d * 2.0 - 1.0));
+        p = vec3(cos(an) * R + cos(ba) * rc, mix(bot, top, d), sin(an) * R + sin(ba) * rc); q = d * 0.6; }
+      else if (a < 0.75) { float i = floor(b * nC), a0 = i / nC * TAU + rot, a1 = (i + 1.0) / nC * TAU + rot;
+        vec3 p0 = vec3(cos(a0) * R, top, sin(a0) * R), p1 = vec3(cos(a1) * R, top, sin(a1) * R), m = (p0 + p1) * 0.5; float r = length(p1 - p0) * 0.5, t = c * 3.14159;
+        p = m + normalize(p1 - p0) * cos(t) * r + vec3(0.0, sin(t) * r * 0.9, 0.0) + (d - 0.5) * 0.12 * normalize(m + 1e-4); q = 0.6 + 0.15 * sin(t); }
+      else if (a < 0.95) { float el = c * 1.5708, th = b < 0.6 ? floor(d * 16.0) / 16.0 * TAU + rot : d * TAU, Rd = R * 1.08;
+        p = vec3(cos(th) * cos(el) * Rd, top + 0.25 + sin(el) * Rd * 0.75, sin(th) * cos(el) * Rd); q = 0.75 + el / 1.5708 * 0.25; }
+      else { float r = floor(R * 1.25 * sqrt(b) * 3.0) / 3.0 + d * 0.04, th = c * TAU; p = vec3(cos(th) * r, bot, sin(th) * r); q = 0.0; }
+    } else if (kind == 1) {   // celestial garden: phyllotaxis flowers facing you, with smaller flowers sprouting from their rims
+      float nF = 5.0 + floor(S.x * 5.0), f = floor(b * nF), f1 = h(f + S.y * 91.0), f2 = h(f * 3.7 + S.z * 17.0), f3 = h(f * 7.1 + S.w * 5.0);
+      vec3 ctr = vec3((f1 - 0.5) * 8.0, -0.6 + f2 * 2.6, (f3 - 0.5) * 5.0);
+      float Rf = (0.7 + f2 * 0.9) * (0.35 + 0.65 * uBloom), petals = 5.0 + floor(f1 * 4.0);
+      if (a < 0.8) { float n = floor(c * 700.0), r = sqrt(n / 700.0), th = n * 2.39996 + f1 * 6.0, pr = r * (0.55 + 0.45 * abs(cos(petals * th * 0.5)));
+        vec3 lp = vec3(cos(th) * pr, sin(th) * pr, r * r * 0.6 * uBloom) * Rf;
+        if (d < 0.25 && r > 0.7) { float t2 = d * 4.0 * TAU * 3.0; lp += vec3(cos(t2), sin(t2), 0.0) * 0.2 * Rf * (0.5 + 0.5 * abs(cos(5.0 * t2))); }
+        p = ctr + lp; q = r; }
+      else { float t = c; vec3 base = vec3(ctr.x + (f1 - 0.5) * 1.5, -1.8, ctr.z);
+        p = mix(base, ctr, t) + vec3(sin(t * 3.14159) * 0.5 * (f2 - 0.5), 0.0, 0.0) + (vec3(d, h(d * 13.0), h(d * 5.0)) - 0.5) * 0.05; q = 0.1 + t * 0.2; }
+    } else if (kind == 2) {   // cosmic leviathan: an undulating body, flapping fins, a tail fan, swimming past
+      float Lb = 7.0 + S.x * 3.0, rb0 = 0.55 + S.y * 0.3;
+      if (a < 0.78) { float s = b, rb = rb0 * pow(sin(3.14159 * clamp(s * 0.95 + 0.04, 0.0, 1.0)), 0.7) * (1.0 + 0.12 * sin(s * 60.0)), ba = c * TAU;
+        p = spine(s, S, Lb) + vec3(0.0, cos(ba) * rb, sin(ba) * rb); q = s; }
+      else if (a < 0.93) { float side = d < 0.5 ? -1.0 : 1.0, fl = fract(d * 2.0), sr = 0.3 + c * 0.15, flap = sin(uT * 1.3 + S.x * 5.0) * 0.7;
+        p = spine(sr, S, Lb) + vec3(fl * 0.9, sin(flap) * fl * 1.4, side * (rb0 + fl * 2.0)); q = 0.5 + fl * 0.5; }
+      else { float v = (d - 0.5) * 1.4; p = spine(1.0, S, Lb) + vec3(c * 1.6, sin(v) * c * 1.3, cos(v * 2.0) * c * 0.3); q = 1.0; }
+    } else if (kind == 3) {   // impossible architecture: a Menger frame whose cubes slide, breathe and telescope, rebuilding itself
+      float ci = floor(a * 20.0), cnt = 0.0; vec3 g = vec3(0.0);
+      for (int i = 0; i < 27; i++) { vec3 gg = vec3(float(i % 3), float((i / 3) % 3), float(i / 9)); float ones = dot(vec3(equal(gg, vec3(1.0))), vec3(1.0)); if (ones >= 2.0) continue; if (cnt == ci) { g = gg; break; } cnt += 1.0; }
+      g -= 1.0;
+      float ph = h(ci + S.x * 37.0) * TAU, spc = 1.6 + S.y * 0.6, sz = 0.55 + 0.25 * sin(uT * 0.31 + ph * 1.7);
+      vec3 cc = g * spc + axv(int(mod(ci + floor(S.z * 3.0), 3.0))) * sin(uT * 0.25 + ph) * 0.7 * step(0.5, h(ci * 1.3 + S.w));
+      float e = floor(b * 12.0), t = c * 2.0 - 1.0; int ei = int(e), ax = ei / 4; float u1 = ei % 2 == 0 ? -1.0 : 1.0, u2 = (ei / 2) % 2 == 0 ? -1.0 : 1.0;
+      vec3 ep = ax == 0 ? vec3(t, u1, u2) : ax == 1 ? vec3(u1, t, u2) : vec3(u1, u2, t);
+      float grow = 0.5 + 0.5 * sin(uT * 0.4 + ph + e);
+      ep *= mix(vec3(1.0), vec3(mix(0.25, 1.0, grow)), axv(ax));
+      p = cc + ep * sz + (vec3(d, h(d * 7.0), h(d * 3.0)) - 0.5) * 0.03 + vec3(0.0, 0.4, 0.0); q = (g.y + 1.0) * 0.4 + grow * 0.2;
+    } else if (kind == 4) {   // gravity well: a luminous sphere; particles stream inward along fixed spiral arms and out of the poles
+      float Rs = 0.8 + S.x * 0.4, tilt = 0.25 + S.z * 0.3, arms = 2.0 + floor(S.y * 3.0); vec3 c0 = vec3(0.0, 0.4, 0.0), dp;
+      if (a < 0.22) { float z = c * 2.0 - 1.0, th = b * TAU; dp = vec3(sqrt(1.0 - z * z) * cos(th), z, sqrt(1.0 - z * z) * sin(th)) * Rs * (1.0 + uE.x * 0.15); q = 1.0; }
+      else if (a < 0.88) { float ph = fract(c + uT * uOrbit * 0.08); tele = ph < uOrbit * 0.08 * uDt * 1.5 + 1e-5;
+        float r = mix(Rs * 1.4 + 4.0 + S.w * 2.0, Rs * 1.3, pow(ph, 0.6)), th = floor(b * arms) / arms * TAU + 2.2 * log(r) + (d - 0.5) * 0.5;
+        dp = vec3(cos(th) * r, (d - 0.5) * 0.06 * r, sin(th) * r); q = 1.0 - ph * 0.6; }
+      else { float side = d < 0.5 ? -1.0 : 1.0, y = fract(c + uT * uOrbit * 0.1) * 4.5; tele = y < 0.05; float th = b * TAU + y * 2.0, rr = 0.08 + y * 0.12;
+        dp = vec3(cos(th) * rr, side * (Rs + y), sin(th) * rr); q = 0.9 - y * 0.12; }
+      p = c0 + vec3(dp.x, dp.y * cos(tilt) - dp.z * sin(tilt), dp.y * sin(tilt) + dp.z * cos(tilt));
+    } else {   // crystal forest: branching trees that grow deeper as the music swells
+      float nT = 6.0 + floor(S.x * 6.0), ti = floor(a * nT), t1 = h(ti + S.y * 13.0), t2 = h(ti * 2.3 + S.z * 7.0);
+      vec3 pos = vec3((t1 - 0.5) * 9.0, -1.8, (t2 - 0.5) * 6.0), dir = vec3(0.0, 1.0, 0.0), side0 = normalize(vec3(h(ti * 3.3) - 0.5, 0.0, h(ti * 4.4) - 0.5) + 1e-3);
+      float len = (1.0 + h(ti * 5.1) * 0.8) * (0.5 + 0.5 * uBloom), lev = min(floor(b * 6.0), floor(2.0 + uBloom * 4.0)), bits = floor(d * 64.0);
+      for (int i = 0; i < 6; i++) {
+        if (float(i) >= lev) break;
+        pos += dir * len;
+        float bit = mod(floor(bits / pow(2.0, float(i))), 2.0) * 2.0 - 1.0, ang = (0.45 + 0.2 * h(ti + float(i) * 1.7)) * bit;
+        vec3 ax = normalize(cross(dir, side0) + 1e-4);
+        dir = normalize(dir * cos(ang) + cross(ax, dir) * sin(ang)); side0 = normalize(cross(ax, dir) + 1e-4); len *= 0.72;
+      }
+      float t = c; vec3 pr = normalize(cross(dir, vec3(0.3, 0.1, 1.0))), pr2 = cross(dir, pr); float an = floor(h(c * 91.0) * 6.0) / 6.0 * TAU, w = 0.05 * (1.0 - t * 0.6) * (1.0 - lev * 0.12);
+      p = pos + dir * len * t + (pr * cos(an) + pr2 * sin(an)) * w; q = (lev + t) / 6.0;
+    }
+    return vec4(p, q);
+  }
+  void main() {
+    ivec2 id = ivec2(gl_FragCoord.xy); vec4 P = texelFetch(uP, id, 0), V = texelFetch(uV, id, 0);
+    float k = float(id.y * uW + id.x), a = h(k * 0.731 + 1.3), b = h(k * 1.37 + 2.1), c = h(k * 2.11 + 3.7), d = h(k * 0.917 + 5.3), w = h(k * 3.17 + 9.1), sw = h(k * 1.93 + 7.7);
+    vec3 p = P.xyz, v = V.xyz; bool dust = w < uDust;
+    if (uInit > 0.5 || P.w <= 0.0 || any(isnan(p)) || any(isnan(v)) || p.z > 3.0 || length(p) > 45.0) {   // (re)born ahead of you
+      p = vec3((a - 0.5) * 18.0, (b - 0.5) * 10.0, -5.0 - c * 24.0); v = vec3(0.0);
+    }
+    bool nw = sw < uMix;   // each particle moves to the new structure at its own moment: a wave of reorganization
+    vec4 T = nw ? shape(uKind, uSeed, a, b, c, d) : shape(uKind0, uSeed0, a, b, c, d);
+    vec3 tgt = (nw ? uAnchor : uAnchor0) + T.xyz * uScale;
+    float K = dust ? 0.0 : uForm * 9.0;
+    vec3 acc = (tgt - p) * K - v * (0.6 + sqrt(K) * 1.1);
+    vec3 q3 = p * 0.33 + vec3(0.0, uT * 0.07, uMel);   // turbulence, its flow bent by the melody
+    vec3 n1 = vec3(sin(q3.y * 1.3 + sin(q3.z * 0.9)), sin(q3.z * 1.1 + sin(q3.x * 1.2)), sin(q3.x * 1.5 + sin(q3.y * 0.8)));
+    acc += vec3(n1.z - n1.y, n1.x - n1.z, n1.y - n1.x) * uTurb * (dust ? 0.4 : 1.5);
+    vec3 sd = p - uShock.xyz; float dd = length(sd);   // the beat's shockwave: an expanding shell pushing outward
+    acc += sd / max(dd, 0.1) * exp(-pow((dd - uShock.w) / 0.7, 2.0)) * uShockA * 30.0;
+    vec3 eh = p - vec3(0.0, 0.0, 0.2); float de = length(eh);   // a little room around your head
+    if (de < 1.2) acc += eh / max(de, 0.05) * (1.2 - de) * 18.0;
+    v += acc * uDt; float sp = length(v); if (sp > 14.0) { v *= 14.0 / sp; sp = 14.0; }
+    p += v * uDt + vec3(0.0, 0.0, uFlowZ * uDt);   // as you travel, the world flows toward you
+    if (nw && tele) { p = tgt; v = vec3(0.0); }   // the gravity well's streams jump back to their start
+    oP = vec4(p, dust ? 3.0 : 1.0 + clamp(T.w, 0.0, 1.0)); oV = vec4(v, sp);
+  }`;
+  const ODY_VS = `#version 300 es
+  uniform sampler2D uP, uV; uniform int uW; uniform mat4 uVP, uM; uniform float uSize, uView, uPalOff; uniform vec3 uC0, uC1, uC2, uC3, uEyeW;
+  out vec3 vC; out float vA;
+  ${CymChroma.glsl(false)}
+  vec3 pal4(float t) { t = fract(t) * 4.0; float f = fract(t); f = f * f * (3.0 - 2.0 * f);
+    return t < 1.0 ? mix(uC0, uC1, f) : t < 2.0 ? mix(uC1, uC2, f) : t < 3.0 ? mix(uC2, uC3, f) : mix(uC3, uC0, f); }
+  void main() {
+    ivec2 t = ivec2(gl_VertexID % uW, gl_VertexID / uW); vec4 P = texelFetch(uP, t, 0), Vv = texelFetch(uV, t, 0);
+    bool dust = P.w > 2.5; float q = dust ? 0.5 : clamp(P.w - 1.0, 0.0, 1.0), e = clamp(Vv.w * 0.22, 0.0, 1.0);
+    vec4 w = uM * vec4(P.xyz, 1.0), c = uVP * w; gl_Position = c;
+    cF = q;   // flowing color runs up the columns, along the leviathan, out along the branches
+    vC = uChroma == 1 ? chroma(q, e, P.xyz * 0.25, mat3(uM) * Vv.xyz, uEyeW - w.xyz) : pal4(q * 0.75 + uPalOff);
+    vC *= 0.75 + 0.6 * e;
+    if (dust) vC = mix(vec3(0.75, 0.82, 1.0), vC, 0.45);
+    vA = (dust ? 0.3 : 0.5 + 0.5 * e) * smoothstep(0.15, 0.7, c.w) * (1.0 - smoothstep(24.0, 34.0, c.w));
+    gl_PointSize = clamp(uSize * (dust ? 0.6 : 1.0) * uView / max(c.w, 0.05), 1.0, 14.0);
+  }`;
+  let odyDraw = null;
+  class Odyssey {
+    constructor(gl, count) {
+      this.gl = gl; this.W = 128; this.H = Math.max(1, Math.ceil(count / 128)); this.count = this.W * this.H;
+      this.S = mrtPair(gl, this.W, this.H); this.cur = 0; this.vao = gl.createVertexArray(); this.prog = program(gl, FULL_VS, ODY_FS);
+      this.t = 0; this.init = true; this.form = 0; this.scatter = 0.6; this.mix = 1; this.secT = 0; this.mel = 0; this.bloom = 0.5; this.lvl = 0; this.eS = 0; this.eL = 0; this.palOff = 0;
+      this.shock = { c: [0, 0, -6], r: 99, a: 0 }; this.lastShock = 0;
+      this.kind = 'temple'; this.seed = this.rs(); this.anchor = [0, 0, -6.5]; this.kind0 = this.kind; this.seed0 = this.seed; this.anchor0 = this.anchor.slice(); this.started = false;
+    }
+    rs() { return [Math.random(), Math.random(), Math.random(), Math.random()]; }
+    pick(P) { const on = ODY_KINDS.filter(k => !P.kinds || P.kinds[k] !== false), pool = on.length ? on : ODY_KINDS, c = pool.filter(k => k !== this.kind); const l = c.length ? c : pool; return l[Math.floor(Math.random() * l.length)]; }
+    get name() { return ODY_NAMES[this.kind]; }
+    // the current structure scatters; the next gathers (in place, or ahead of you while you travel)
+    next(P, ahead) {
+      this.kind0 = this.kind; this.seed0 = this.seed; this.anchor0 = this.anchor.slice(); this.mix = 0;
+      this.kind = this.pick(P); this.seed = this.rs(); this.secT = 0; this.scatter = 1;
+      this.anchor = ahead ? [0, 0, -12] : this.anchor[2] < -4 ? this.anchor.slice() : [0, 0, -6.5];
+      this.shock = { c: [this.anchor0[0], this.anchor0[1] + 0.4, this.anchor0[2]], r: 0.3, a: 1.2 * (P.shock ?? 1) };
+      return this.name;
+    }
+    update(dt, F, P, pal) {
+      const gl = this.gl; dt = Math.min(0.033, dt); this.t += dt;
+      if (!this.started) { this.started = true; this.kind = this.pick(P); this.kind0 = this.kind; }
+      const e = F.e, lvl = F.level || 0, kS = 1 - Math.exp(-dt / 1), kL = 1 - Math.exp(-dt / 10);
+      this.lvl += (lvl - this.lvl) * (1 - Math.exp(-dt / 0.4)); this.eS += (lvl - this.eS) * kS; this.eL += (lvl - this.eL) * kL;
+      // travel: the structures move toward you; pass one and the next gathers ahead
+      const travel = (P.travel || 0) * (P.musicTravel ? 0.4 + 1.2 * lvl : 1);
+      this.anchor[2] += travel * dt; this.anchor0[2] += travel * dt; this.shock.c[2] += travel * dt;
+      if (travel > 0.01 && this.anchor[2] > 2.0) this.toast = this.next(P, true);
+      // sections: a jump in energy after a while, or a long enough stretch (64 beats when the tempo is known)
+      this.secT += dt;
+      const bpm = CymChroma.S.bpm, maxHold = P.change === 'timer' ? P.every : bpm ? Math.max(25, Math.min(75, 64 * 60 / bpm)) : 45;
+      if (P.change === 'timer' && this.secT > P.every) this.toast = this.next(P, travel > 0.01 && this.anchor[2] > -4);
+      else if (P.change === 'music' && this.secT > 16 && ((F.beat && this.eS > this.eL * 1.35 + 0.05) || this.secT > maxHold)) this.toast = this.next(P, travel > 0.01 && this.anchor[2] > -4);
+      this.mix = Math.min(1, this.mix + dt / 5);
+      this.scatter = Math.max(0, this.scatter - dt * 0.35);
+      // the music holds it together: loudness and bass tighten, quiet passages loosen into a cloud
+      const hold = (P.cohesion ?? 1) * (0.3 + 0.7 * Math.min(1, this.lvl * 2.2)) * (0.7 + 0.8 * e[0]);
+      this.form += (hold * (1 - this.scatter * 0.85) - this.form) * (1 - Math.exp(-dt / 0.5));
+      const turb = (P.turb ?? 1) * (0.15 + 0.5 * e[2] + this.scatter * 2.5 + (1 - Math.min(1, this.lvl * 2.2)) * 0.4);
+      this.bloom += (0.3 + 0.7 * Math.min(1, lvl * 1.6 + e[0] * 0.3) - this.bloom) * (1 - Math.exp(-dt / 1.5));
+      this.mel += dt * (0.15 + e[2] * 0.6 + e[3] * 0.4) * 0.35 + ((F.hue ?? 0.7) - 0.7) * dt * 0.5;
+      this.palOff += dt * 0.01 + ((F.hue ?? 0.7) - 0.7) * dt * 0.05;
+      if (F.beat && this.t - this.lastShock > 0.35 && (P.shock ?? 1) > 0) { this.lastShock = this.t; this.shock = { c: [this.anchor[0], this.anchor[1] + 0.4, this.anchor[2]], r: 0.3, a: Math.min(1, (F.punch || 3) / 4) * (P.shock ?? 1) }; }
+      this.shock.r += dt * 7; this.shock.a *= Math.exp(-dt * 2);
+      this.pal = pal || (PALETTES[P.palette] || PALETTES.psychedelic).map(hex3);
+      // one physics step on the GPU
+      const pr = this.prog, u = pr.u, src = this.S[this.cur], dst = this.S[1 - this.cur], K = ODY_KINDS;
+      gl.bindVertexArray(this.vao); gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); gl.useProgram(pr.p);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fb); gl.viewport(0, 0, this.W, this.H);
+      bindTex(gl, 0, src.p); bindTex(gl, 1, src.v); gl.uniform1i(u.uP, 0); gl.uniform1i(u.uV, 1); gl.uniform1i(u.uW, this.W);
+      gl.uniform1i(u.uKind, K.indexOf(this.kind)); gl.uniform1i(u.uKind0, K.indexOf(this.kind0)); gl.uniform4fv(u.uSeed, this.seed); gl.uniform4fv(u.uSeed0, this.seed0);
+      gl.uniform3fv(u.uAnchor, this.anchor); gl.uniform3fv(u.uAnchor0, this.anchor0); gl.uniform1f(u.uMix, this.mix); gl.uniform1f(u.uScale, P.scale ?? 1);
+      gl.uniform1f(u.uDt, dt); gl.uniform1f(u.uT, this.t); gl.uniform1f(u.uForm, this.form); gl.uniform1f(u.uTurb, turb); gl.uniform1f(u.uFlowZ, travel);
+      gl.uniform1f(u.uMel, this.mel); gl.uniform1f(u.uBloom, this.bloom); gl.uniform1f(u.uOrbit, P.orbit ?? 0.35); gl.uniform1f(u.uDust, P.dust === false ? 0 : 0.12);
+      gl.uniform1f(u.uInit, this.init ? 1 : 0); gl.uniform4fv(u.uE, e); gl.uniform4f(u.uShock, ...this.shock.c, this.shock.r); gl.uniform1f(u.uShockA, this.shock.a);
+      gl.drawArrays(gl.TRIANGLES, 0, 3); this.cur = 1 - this.cur; this.init = false;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+    draw(R, view, VP, V) {
+      const gl = this.gl, s = this.S[this.cur], P = V.visP || {};
+      if (!odyDraw) odyDraw = program(gl, ODY_VS, PT_FS);
+      const u = odyDraw.u; gl.useProgram(odyDraw.p); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE); gl.depthMask(false); CymChroma.bind(gl, u);
+      gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, V.model); gl.uniform1i(u.uW, this.W);
+      gl.uniform1f(u.uSize, 0.04 * (P.size ?? 1) * V.scale); gl.uniform1f(u.uView, view.pxScale); gl.uniform1f(u.uPalOff, this.palOff);
+      const c = this.pal || PALETTES.psychedelic.map(hex3); gl.uniform3fv(u.uC0, c[0]); gl.uniform3fv(u.uC1, c[1]); gl.uniform3fv(u.uC2, c[2]); gl.uniform3fv(u.uC3, c[3]);
+      gl.uniform1f(u.uLightMul, V.lightMul); gl.uniform1f(u.uGlow, V.glow);
+      bindTex(gl, 0, s.p); bindTex(gl, 1, s.v); gl.uniform1i(u.uP, 0); gl.uniform1i(u.uV, 1);
+      gl.bindVertexArray(R.empty); gl.drawArrays(gl.POINTS, 0, this.count);
+      gl.depthMask(true); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    }
+  }
+
   // ---------- Vector Dreamscape ----------
   // A fixed floor grid (your anchor), a spectrum wall, ribbons, pulsing wire shapes and a hexagon tunnel, all glowing
   // lines. Travel (flying into the tunnel) is off unless you turn it on, at the speed you choose.
@@ -550,5 +752,5 @@ const CymVis = (() => {
     }
   }
 
-  return { RD, Fluid, Scope, Swarm, Attractor, Vector, Kaleido, PALETTES, RD_PATTERNS, ATTR, hex3 };
+  return { RD, Fluid, Scope, Swarm, Attractor, Vector, Odyssey, ODY_KINDS, ODY_NAMES, Kaleido, PALETTES, RD_PATTERNS, ATTR, hex3 };
 })();

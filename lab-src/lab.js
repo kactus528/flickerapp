@@ -20,13 +20,15 @@ const CymLab = (() => {
     scope: { delay: 2.5, trail: 36, gain: 1, stereo: true, width: 2.5 },
     swarm: { mode: 'field', count: 16384, speed: 1, k1: 1, k2: 1, k3: 1 },
     attr: { system: 'lorenz', count: 16384, speed: 1, mod: 1 },
+    odyssey: { count: 16384, travel: 0, musicTravel: false, change: 'music', every: 40, scale: 1, cohesion: 1, turb: 1, shock: 1, orbit: 0.35, dust: true, size: 1, palette: 'psychedelic',
+      kinds: { temple: true, garden: true, leviathan: true, arch: true, well: true, forest: true } },
     vector: { palette: 'psychedelic', travel: 0, musicTravel: false, spin: 0, grid: true, wall: true, ribbons: true, shapes: true, tunnel: true },
     perf: { res: 256, quality: 'auto', diag: false },
     chroma: CymChroma.DEF()
   };
   const clone = o => JSON.parse(JSON.stringify(o));
-  const VIS_ENVS = ['rd', 'fluid', 'kal', 'scope', 'swarm', 'attr', 'vector'], WIN_ENVS = ['rd', 'fluid', 'kal'];
-  const ENV_NAMES = { liquid: 'Liquid', volume: 'Volume', plate: 'Chladni plate', rd: 'Living Geometry', fluid: 'Liquid Light', kal: 'Kaleidoscope', scope: 'Oscilloscope', swarm: 'Particles', attr: 'Strange Attractor', vector: 'Vector Dreamscape' };
+  const VIS_ENVS = ['rd', 'fluid', 'kal', 'scope', 'swarm', 'attr', 'vector', 'odyssey'], WIN_ENVS = ['rd', 'fluid', 'kal'];
+  const ENV_NAMES = { liquid: 'Liquid', volume: 'Volume', plate: 'Chladni plate', rd: 'Living Geometry', fluid: 'Liquid Light', kal: 'Kaleidoscope', scope: 'Oscilloscope', swarm: 'Particles', attr: 'Strange Attractor', vector: 'Vector Dreamscape', odyssey: 'Particle Odyssey' };
   const isVis = () => VIS_ENVS.includes(L.env);
   const merge = (a, b) => { for (const k in b) { if (b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && a[k] && typeof a[k] === 'object') merge(a[k], b[k]); else a[k] = b[k]; } return a; };
   const L = merge(clone(DEF), store.get('gf-cym-last') || {});
@@ -103,6 +105,10 @@ const CymLab = (() => {
       cfg: { env: 'vector', vector: { palette: 'psychedelic', travel: 0 }, ...M_VIS(), look: { glow: 0.4, bg: 'void' }, view: { yaw: 0, pitch: 0 } } },
     { group: 'music', name: 'Vector Flight', note: 'The dreamscape with travel on: you drift into the tunnel, faster when the music is loud. Left stick sets the speed; pull it back to stop.',
       cfg: { env: 'vector', vector: { palette: 'sunset', travel: 0.5, musicTravel: true }, ...M_VIS(), look: { glow: 0.4, bg: 'void' }, view: { yaw: 0, pitch: 0 } } },
+    { group: 'music', name: 'Particle Odyssey', note: 'Enormous structures (temples, gardens, leviathans, impossible architecture, gravity wells, crystal forests) built from particles by the music and torn down when it changes. You stay still; the structures come to you.',
+      cfg: { env: 'odyssey', odyssey: { travel: 0, palette: 'psychedelic' }, ...M_VIS(), look: { glow: 0.45, bg: 'void' }, view: { yaw: 0, pitch: 0 } } },
+    { group: 'music', name: 'Odyssey Flight', note: 'The odyssey as a journey: you drift forward through each structure, faster when the music is loud, and the next one gathers ahead. Left stick sets the speed; pull it back to stop.',
+      cfg: { env: 'odyssey', odyssey: { travel: 0.7, musicTravel: true, palette: 'sunset' }, ...M_VIS(), look: { glow: 0.45, bg: 'void' }, view: { yaw: 0, pitch: 0 } } },
     // ---- Explore: single tones and physics showcases ----
     { group: 'explore', name: 'Liquid Mandala', note: 'Water in a round dish shaken at 60 Hz: Faraday waves settle into a ring-bound mandala.',
       cfg: { env: 'liquid', liquid: { fluid: 'water', size: 90, depth: 4, shape: 'circle', accel: 1.6, wall: 0.08, nl: 0.7, scale: 0.25 }, audio: { source: 'gen', pitch: 240, gmode: 'single' }, look: { mat: 0, bg: 'night', tint: '#8fd3ff' }, illum: { mode: 'continuous' }, view: { mag: 1 } } },
@@ -169,7 +175,7 @@ const CymLab = (() => {
   function ensureVis() {
     const e = L.env, parts = Math.round(QUAL[qi].parts * (xrMode ? 0.75 : 1.5));
     let o = visObjs[e];
-    if (e === 'swarm' || e === 'attr') { const want = Math.min(L[e].count, parts); if (o && Math.abs(o.count - want) > 2048) { o = null; } if (!o) o = e === 'swarm' ? new CymVis.Swarm(gl, want) : new CymVis.Attractor(gl, want); }
+    if (e === 'swarm' || e === 'attr' || e === 'odyssey') { const want = Math.min(L[e].count, parts); if (o && Math.abs(o.count - want) > 2048) { o = null; } if (!o) o = e === 'swarm' ? new CymVis.Swarm(gl, want) : e === 'odyssey' ? new CymVis.Odyssey(gl, want) : new CymVis.Attractor(gl, want); }
     if (!o) o = e === 'rd' ? new CymVis.RD(gl, 256) : e === 'fluid' ? new CymVis.Fluid(gl, 128, 256) : e === 'kal' ? new CymVis.Kaleido(gl) : e === 'scope' ? new CymVis.Scope(gl) : new CymVis.Vector(gl);
     visObjs[e] = o; return o;
   }
@@ -418,7 +424,7 @@ const CymLab = (() => {
     if (L.view.spin && !cam.dragging && !live.paused) L.view.yaw += L.view.spin * dt;
     const cy = Math.cos(L.view.pitch);
     let eye = [cam.tx + dist * cy * Math.sin(L.view.yaw), cam.ty + dist * Math.sin(L.view.pitch) + 0.02 / mag, cam.tz + dist * cy * Math.cos(L.view.yaw)], look = [cam.tx, cam.ty, cam.tz];
-    if (L.env === 'vector') { eye = [0, 0, 0.6]; look = [eye[0] - Math.sin(L.view.yaw) * cy, eye[1] + Math.sin(L.view.pitch), eye[2] - Math.cos(L.view.yaw) * cy]; }
+    if (L.env === 'vector' || L.env === 'odyssey') { eye = [0, 0, 0.6]; look = [eye[0] - Math.sin(L.view.yaw) * cy, eye[1] + Math.sin(L.view.pitch), eye[2] - Math.cos(L.view.yaw) * cy]; }
     const view = { view: M.look(eye, look, [0, 1, 0]), proj: M.persp(0.75, w / h, Math.max(1e-4, dist * 0.02), 60), eye, pxScale: h / (2 * Math.tan(0.375)) };
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     R.draw(view, frameDesc(M.ident(), 1, light));
@@ -493,7 +499,7 @@ const CymLab = (() => {
     else if (vr.kind === 'object') { vr.anchor = [p.x + fx * 0.75, p.y - 0.1, p.z + fz * 0.75]; vr.size = 0.3; }             // a sculpture in front of you
     else { vr.anchor = [p.x + fx * 0.5, p.y - 0.32, p.z + fz * 0.5]; vr.size = 0.18 * Math.max(1, L.view.mag) ** 0.5; }
   }
-  const vrKind = () => WIN_ENVS.includes(L.env) ? 'window' : L.env === 'vector' ? 'world' : ['scope', 'swarm', 'attr'].includes(L.env) ? 'object' : 'table';
+  const vrKind = () => WIN_ENVS.includes(L.env) ? 'window' : L.env === 'vector' || L.env === 'odyssey' ? 'world' : ['scope', 'swarm', 'attr'].includes(L.env) ? 'object' : 'table';
   function xrFrame(now, frame) {
     if (!xr) return;
     xr.requestAnimationFrame(xrFrame);
@@ -551,7 +557,7 @@ const CymLab = (() => {
         else if (tg === 'hold') { const C = L.chroma, ids = CymChroma.allIds(), i = ids.indexOf(C.pal); C.pal = ids[(i + 1) % ids.length]; if (C.morph === 'journey') C.morph = 'off'; C.on = true; changed('chroma.pal'); toastVR(CymChroma.nameOf(C.pal, C)); }
       } else if (side === 'left') {
         const fy = -(ax[3] || 0), fx = ax[2] || 0;
-        if (Math.abs(fy) > 0.15 && L.env === 'vector') { L.vector.travel = Math.max(0, Math.min(3, L.vector.travel + fy * dt * 0.8)); if (fy < 0 && L.vector.travel < 0.03) L.vector.travel = 0; vr.hudDirty = true; }
+        if (Math.abs(fy) > 0.15 && (L.env === 'vector' || L.env === 'odyssey')) { const o = L[L.env], mx = L.env === 'odyssey' ? 2.5 : 3; o.travel = Math.max(0, Math.min(mx, o.travel + fy * dt * 0.8)); if (fy < 0 && o.travel < 0.03) o.travel = 0; vr.hudDirty = true; }
         else if (Math.abs(fy) > 0.15 && L.audio.source === 'gen') { L.audio.pitch = Math.max(30, Math.min(2000, L.audio.pitch * Math.exp(fy * dt * 0.5))); live.sweepPitch = 0; syncAudio(); CymAudio.retuneGen(); vr.hudDirty = true; }
         if (Math.abs(fx) > 0.3) { const k = L.env === 'liquid' ? 'liquid' : null; if (k) { L.liquid.accel = Math.max(0, Math.min(4, L.liquid.accel + fx * dt * 0.6)); } else CymCouple.P.strength = L.couple.strength = Math.max(0, Math.min(3, L.couple.strength + fx * dt * 0.6)); }
         if (press(4)) { const sp = [1, 0.5, 0.25, 0.1], i = sp.indexOf(L.view.speed); L.view.speed = sp[(i + 1) % sp.length]; toastVR('Speed ×' + L.view.speed); }
@@ -620,6 +626,7 @@ const CymLab = (() => {
     else if (e === 'rd') { L.rd.pattern = cyc(Object.keys(CymVis.RD_PATTERNS), L.rd.pattern); name = L.rd.pattern[0].toUpperCase() + L.rd.pattern.slice(1); visObjs.rd?.dispose(); delete visObjs.rd; }
     else if (e === 'swarm') { L.swarm.mode = L.swarm.mode === 'flock' ? 'field' : 'flock'; name = L.swarm.mode === 'flock' ? 'Swarm' : 'Magnetic Universe'; }
     else if (e === 'attr') { L.attr.system = cyc(Object.keys(CymVis.ATTR), L.attr.system); name = { lorenz: 'Lorenz', rossler: 'Rössler', aizawa: 'Aizawa', thomas: 'Thomas', halvorsen: 'Halvorsen' }[L.attr.system]; }
+    else if (e === 'odyssey') { const o = visObjs.odyssey; name = o ? o.next(L.odyssey, L.odyssey.travel > 0.01 && o.anchor[2] > -4) : ''; }
     else if (VARS[e]) { const list = VARS[e]; live.vi = live.vi || {}; const i = ((live.vi[e] ?? 0) + 1) % list.length; live.vi[e] = i; Object.assign(L[e], list[i][1]); name = list[i][0]; }
     changed(e + '.variation'); return name || '';
   }
@@ -644,7 +651,7 @@ const CymLab = (() => {
     c.font = '22px system-ui'; c.fillStyle = '#b9b3c9';
     const comps = live.comps, f = n => n >= 100 ? n.toFixed(0) : n.toFixed(1);
     const lines = [
-      `${ENV_NAMES[L.env]}${L.env === 'vector' ? ' · travel ' + (L.vector.travel ? L.vector.travel.toFixed(2) : 'off') : ''} · ${L.audio.source === 'gen' ? 'tone ' + f(L.audio.pitch) + ' Hz' : L.audio.source === 'mic' ? 'microphone' : 'audio file'}`,
+      `${L.env === 'odyssey' ? (visObjs.odyssey?.name || ENV_NAMES.odyssey) : ENV_NAMES[L.env]}${L.env === 'vector' || L.env === 'odyssey' ? ' · travel ' + (L[L.env].travel ? L[L.env].travel.toFixed(2) : 'off') : ''} · ${L.audio.source === 'gen' ? 'tone ' + f(L.audio.pitch) + ' Hz' : L.audio.source === 'mic' ? 'microphone' : 'audio file'}`,
       comps.length ? `drive ${comps.slice(0, 3).map(c => f(c.f)).join(', ')} Hz${live.slowmo > 1.05 ? ' · slow ×' + live.slowmo.toFixed(1) : ''}` : 'no drive (quiet)',
       `${live.paused ? 'PAUSED · ' : ''}speed ×${L.view.speed} · ${L.flick.on ? 'flicker ' + (live.flickHz || L.flick.hz).toFixed(1) + ' Hz' : 'no flicker'}`,
       L.chroma.on ? 'colors: ' + CymChroma.S.palName : 'colors: the visual\'s own',
@@ -738,7 +745,7 @@ const CymLab = (() => {
   const SPEC = [
     ['Simulation', [
       { c: 'env', l: 'Cymatics', o: [['liquid', 'Liquid'], ['volume', 'Volumetric'], ['plate', 'Chladni plate']] },
-      { c: 'env', l: 'Music visuals', o: [['rd', 'Living Geometry'], ['fluid', 'Liquid Light'], ['kal', 'Kaleidoscope'], ['scope', 'Oscilloscope'], ['swarm', 'Particles'], ['attr', 'Strange Attractors'], ['vector', 'Vector Dreamscape']] },
+      { c: 'env', l: 'Music visuals', o: [['rd', 'Living Geometry'], ['fluid', 'Liquid Light'], ['kal', 'Kaleidoscope'], ['scope', 'Oscilloscope'], ['swarm', 'Particles'], ['attr', 'Strange Attractors'], ['vector', 'Vector Dreamscape'], ['odyssey', 'Particle Odyssey']] },
       { html: '<p class="note">Liquid: Faraday waves in a shaken dish. Volumetric: standing sound waves inside a space. Chladni: sand on a vibrating plate. Patterns come out of the physics; none are drawn from templates.</p>' }
     ]],
     ['Liquid', [
@@ -831,6 +838,25 @@ const CymLab = (() => {
       { s: 'attr.speed', l: 'Flow speed', min: 0.2, max: 3, step: 0.05, f: 'x' },
       { s: 'attr.mod', l: 'How much the music changes it', min: 0, max: 1, step: 0.05, f: 'pct' }
     ], () => L.env === 'attr'],
+    ['Particle Odyssey', [
+      { html: '<p class="note">Structures built from particles by the music. Loudness and bass hold them together, beats send shockwaves through them, the melody bends the particles\' paths, and when the music changes the structure scatters and the next one gathers from the debris. Every structure gets new random proportions, so no two journeys are the same.</p>' },
+      { btn: 'Next structure', act: () => { const n = nextVariation(); if (n) toast(n); } },
+      { c: 'odyssey.change', l: 'Structures change', o: [['music', 'With the music'], ['timer', 'On a timer'], ['manual', 'Only when I ask']], note: 'With the music: on a surge of energy after a while, or every 64 beats or so. In VR the right trigger also moves on.' },
+      { s: 'odyssey.every', l: 'Timer', min: 10, max: 180, step: 5, f: 's', when: () => L.odyssey.change === 'timer' },
+      { t: 'odyssey.kinds.temple', l: 'Particle temples' }, { t: 'odyssey.kinds.garden', l: 'Celestial gardens' }, { t: 'odyssey.kinds.leviathan', l: 'Cosmic leviathans' },
+      { t: 'odyssey.kinds.arch', l: 'Impossible architecture' }, { t: 'odyssey.kinds.well', l: 'Gravity wells' }, { t: 'odyssey.kinds.forest', l: 'Crystal forests' },
+      { s: 'odyssey.travel', l: 'Flying speed (off at 0)', min: 0, max: 2.5, step: 0.01, f: 'n', note: 'Moving through space, in meters a second. Off, the structures come to you. In VR the left stick sets this; pull it all the way back to stop.' },
+      { t: 'odyssey.musicTravel', l: 'Music sets the flying speed (loud = faster)', when: () => L.odyssey.travel > 0 },
+      { s: 'odyssey.scale', l: 'Size of the structures', min: 0.5, max: 2, step: 0.01, f: 'x' },
+      { s: 'odyssey.cohesion', l: 'How firmly they hold together', min: 0, max: 2, step: 0.01, f: 'x' },
+      { s: 'odyssey.turb', l: 'Swirl', min: 0, max: 2.5, step: 0.01, f: 'x' },
+      { s: 'odyssey.shock', l: 'Beat shockwaves', min: 0, max: 2, step: 0.01, f: 'x' },
+      { s: 'odyssey.orbit', l: 'Gravity well streams', min: 0, max: 1.5, step: 0.01, f: 'x', note: 'How fast particles stream inward along the well\'s spiral arms. The arms themselves never turn.' },
+      { t: 'odyssey.dust', l: 'Drifting dust (shows your motion when flying)' },
+      { s: 'odyssey.size', l: 'Particle size', min: 0.4, max: 2.5, step: 0.01, f: 'x' },
+      { c: 'odyssey.palette', l: 'Colors', o: Object.keys(CymVis.PALETTES).map(k => [k, k[0].toUpperCase() + k.slice(1)]), when: () => !L.chroma.on },
+      { s: 'odyssey.count', l: 'Particles (most)', min: 4096, max: 32768, step: 4096, f: 'n', note: 'The lab lowers this by itself if the headset starts to struggle.' }
+    ], () => L.env === 'odyssey'],
     ['Vector Dreamscape', [
       { c: 'vector.palette', l: 'Colors', o: Object.keys(CymVis.PALETTES).map(k => [k, k[0].toUpperCase() + k.slice(1)]), when: () => !L.chroma.on },
       { s: 'vector.travel', l: 'Travel into the tunnel (off at 0)', min: 0, max: 3, step: 0.01, f: 'n', note: 'Moving through space. In VR the left stick sets this speed; pull it all the way back to stop.' },
@@ -1176,5 +1202,5 @@ const CymLab = (() => {
     $('#cyPause')?.addEventListener('click', () => { live.paused = !live.paused; render(); });
     $('#cyMeditate')?.addEventListener('click', startMeditation);
   }
-  return { setup, L, PRESETS, applyPreset, live, open, close, get gl() { return gl; }, enterVR, startMeditation, endMeditation, _test: { vr, xrFrame, nextVariation, colorInput, drawHud, mockXR(sess, ref) { xr = sess; xrRef = ref; xrMode = true; cancelAnimationFrame(raf); vr.placed = false; vr.hudCv = document.createElement('canvas'); vr.hudCv.width = 512; vr.hudCv.height = 256; vr.hudTex = CymGL.tex(gl, 512, 256, 'rgba8', null, gl.LINEAR); }, simFrame, frameDesc, get R() { return R; }, get grid() { return grid; }, ensureSim, measure, QUAL, setQ: v => qi = v } };
+  return { setup, L, PRESETS, applyPreset, live, open, close, get gl() { return gl; }, enterVR, startMeditation, endMeditation, _test: { vr, xrFrame, nextVariation, colorInput, drawHud, visObjs, mockXR(sess, ref) { xr = sess; xrRef = ref; xrMode = true; cancelAnimationFrame(raf); vr.placed = false; vr.hudCv = document.createElement('canvas'); vr.hudCv.width = 512; vr.hudCv.height = 256; vr.hudTex = CymGL.tex(gl, 512, 256, 'rgba8', null, gl.LINEAR); }, simFrame, frameDesc, get R() { return R; }, get grid() { return grid; }, ensureSim, measure, QUAL, setQ: v => qi = v } };
 })();
