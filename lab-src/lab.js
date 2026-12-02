@@ -8,7 +8,7 @@ const CymLab = (() => {
     plate: { material: 'steel', thick: 1, size: 240, shape: 'square', sides: 5, q: 60, grains: 16384, grain: 1, scale: 1, beatKick: 0 },
     volume: { shape: 'sphere', size: 0.5, sound: 343, q: 30, srcAt: 'off', vis: 'particles', qty: 'intensity', count: 16384, iso: 0.35, scale: 1, pull: 4, jit: 0.08 },
     couple: { mode: 'dominant', strength: 1, maxN: 6, mapLo: 80, mapHi: 1000, simLo: 12, simHi: 90, squeeze: false },
-    audio: { source: 'gen', pitch: 200, beat: 0, gmode: 'single', wave: 'sine', vol: 35, sens: 1, gateDb: -72, lo: 40, hi: 5000, smooth: 0.6, taps: true, tapStrength: 1 },
+    audio: { source: 'gen', pitch: 200, beat: 0, gmode: 'single', wave: 'sine', vol: 35, sens: 1, gateDb: -72, lo: 40, hi: 5000, smooth: 0.6, taps: true, tapStrength: 1, bridgeAddr: '', bridgeCode: '', bridgeRoute: 'auto', bridgeTransport: 'stream', bridgeLatency: 80, bridgeVisOnly: false, bridgeVol: 0.9 },
     look: { mat: 0, tint: '#8fd3ff', tint2: '#ff8a5c', alpha: 1, refl: 1, emis: 1, glow: 0.4, bg: 'night', lightAz: 35, lightEl: 50, qty: 0, contours: false, height: 1, sand: '#f2e6c8', grain: 1, react: false, dyn: 0 },
     view: { mag: 1, yaw: 0.7, pitch: 0.62, speed: 1, spin: 0 },
     illum: { mode: 'continuous', phase: 0, drift: 15, pat: 1, patAmt: 0.5 },
@@ -204,13 +204,23 @@ const CymLab = (() => {
   async function applySource() {
     syncAudio();
     try {
+      if (L.audio.source !== 'bridge') CymBridge.disconnect();
       await CymAudio.setSource(L.audio.source);
+      if (L.audio.source === 'bridge') { CymAudio.setExtVolume(L.audio.bridgeVol, L.audio.bridgeVisOnly); if (L.audio.bridgeAddr) bridgeConnect(); }
       $('#cyMicNote').textContent = L.audio.source === 'mic' ? 'Listening. The microphone is analyzed on this device only: nothing is recorded, sent or played back.' : L.audio.source === 'file' && !CymAudio.file ? 'Choose a song below to start.' : '';
     } catch (e) {
       $('#cyMicNote').textContent = 'The microphone isn\'t available: ' + (e.message || e.name) + (xrMode ? '. Allow it outside VR first.' : '');
     }
   }
 
+  function bridgeConnect() {
+    const a = L.audio; CymBridge.connect({ addr: a.bridgeAddr, code: a.bridgeCode, route: a.bridgeRoute, transport: a.bridgeTransport, latency: a.bridgeLatency });
+  }
+  function bridgeUI() {
+    const st = $('#cyBrState'), res = $('#cyBrRes'), cert = $('#cyBrCert'); if (!st) return;
+    const S = CymBridge.S; st.textContent = S.msg + (S.state === 'live' && S.transport === 'stream' ? ` · buffer ${Math.round(S.fill)} ms${S.under ? ' · ' + S.under + ' gaps' : ''}` : '');
+    if (cert && L.audio.bridgeAddr) cert.href = CymBridge.url(L.audio.bridgeAddr, true, '/');
+  }
   // ---------- one simulation frame ----------
   function simFrame(now, dt, refresh) {
     const A = CymAudio.analyze(now), src = L.audio.source, speed = live.paused ? 0 : L.view.speed;
@@ -627,6 +637,9 @@ const CymLab = (() => {
       else if (L.audio.source === 'gen') { live.sweepPitch = 0; syncAudio(); CymAudio.retuneGen(); }
     }
     if (path === 'flick.on' && L.flick.on) live.flickStopped = false;
+    if (path === 'audio.bridgeVol' || path === 'audio.bridgeVisOnly') CymAudio.setExtVolume(L.audio.bridgeVol, L.audio.bridgeVisOnly);
+    if ((path === 'audio.bridgeRoute' || path === 'audio.bridgeTransport') && L.audio.source === 'bridge' && L.audio.bridgeAddr) bridgeConnect();
+    if (path === 'audio.bridgeLatency' && CymBridge.S.node) CymBridge.S.node.port.postMessage({ target: Math.round(48000 * L.audio.bridgeLatency / 1000) });
     clearTimeout(changed._t); changed._t = setTimeout(() => store.set('gf-cym-last', L), 400);
     render();
   }
@@ -743,7 +756,18 @@ const CymLab = (() => {
       { s: 'vector.spin', l: 'Wire shapes turn (off at 0)', min: 0, max: 1.5, step: 0.01, f: 'n' }
     ], () => L.env === 'vector'],
     ['Sound source', [
-      { c: 'audio.source', l: 'Source', o: [['gen', 'Tone generator'], ['mic', 'Microphone'], ['file', 'Audio file']] },
+      { c: 'audio.source', l: 'Source', o: [['gen', 'Tone generator'], ['mic', 'Microphone'], ['file', 'Audio file'], ['bridge', 'PC audio (Bridge)']] },
+      { html: `<div class="cybridge">
+        <p class="note">Plays and visualizes whatever your Windows PC is playing, through the Flicker Audio Bridge app on the same Wi-Fi. <a href="https://github.com/kactus528/flickerapp/releases/tag/bridge-test" target="_blank" rel="noopener">Get the PC app</a>.</p>
+        <div class="cysave"><input id="cyBrAddr" placeholder="PC address, e.g. 192.168.1.105" inputmode="decimal" autocomplete="off"><input id="cyBrCode" placeholder="Code" maxlength="6" inputmode="numeric" autocomplete="off" style="max-width:6.5em"></div>
+        <div class="presets" style="margin-top:8px"><button class="chip" type="button" id="cyBrTest">Test connection</button><button class="chip" type="button" id="cyBrGo">Connect</button><button class="chip" type="button" id="cyBrStop">Disconnect</button></div>
+        <div id="cyBrRes" class="cybrres"></div><p class="note" id="cyBrState"></p>
+        <p class="note">If the secure address is blocked, open <a id="cyBrCert" target="_blank" rel="noopener">the PC's secure page</a> once, accept the warning, and test again.</p></div>`, when: () => L.audio.source === 'bridge' },
+      { c: 'audio.bridgeRoute', l: 'Reach the PC by', o: [['auto', 'Best available'], ['secure', 'Secure address'], ['plain', 'Plain address']], when: () => L.audio.source === 'bridge' },
+      { c: 'audio.bridgeTransport', l: 'Send audio as', o: [['stream', 'Stream (48 kHz)'], ['webrtc', 'WebRTC (Opus)']], when: () => L.audio.source === 'bridge' },
+      { s: 'audio.bridgeLatency', l: 'Buffer (stream)', min: 30, max: 400, step: 5, f: 'ms', when: () => L.audio.source === 'bridge' && L.audio.bridgeTransport === 'stream', note: 'Smaller reacts sooner; larger rides out Wi-Fi hiccups.' },
+      { t: 'audio.bridgeVisOnly', l: 'Visualize only (don\'t play it in the headset)', when: () => L.audio.source === 'bridge' },
+      { s: 'audio.bridgeVol', l: 'Headset volume', min: 0, max: 1.5, step: 0.01, f: 'pct', when: () => L.audio.source === 'bridge' && !L.audio.bridgeVisOnly },
       { html: '<p class="note" id="cyMicNote"></p>' },
       { s: 'audio.pitch', l: 'Tone', min: 30, max: 2000, step: 0.1, f: 'hz', log: true, when: () => L.audio.source === 'gen' },
       { c: 'audio.gmode', l: 'Second tone', o: [['single', 'None'], ['mono', 'Both ears'], ['bin', 'Binaural'], ['iso', 'Isochronic']], when: () => L.audio.source === 'gen', note: 'The app\'s own tone engine. Binaural puts the second tone in the other ear.' },
@@ -876,6 +900,19 @@ const CymLab = (() => {
       mine.push({ name, cfg: c }); store.set('gf-cym-mine', mine); $('#cyName').value = ''; renderMine(); toast('Saved: ' + name);
     });
     $('#cyEnterVR').addEventListener('click', enterVR);
+    const addr = $('#cyBrAddr'), code = $('#cyBrCode');
+    addr.value = L.audio.bridgeAddr || ''; code.value = L.audio.bridgeCode || '';
+    addr.addEventListener('input', () => { L.audio.bridgeAddr = addr.value.trim(); changed('audio.bridgeAddr'); });
+    code.addEventListener('input', () => { L.audio.bridgeCode = code.value.trim(); changed('audio.bridgeCode'); });
+    $('#cyBrTest').addEventListener('click', async () => {
+      const res = $('#cyBrRes'); res.textContent = 'Testing…';
+      const r = await CymBridge.test(L.audio.bridgeAddr, L.audio.bridgeCode);
+      res.innerHTML = r.map(x => `<div><span class="${x.ok ? 'okc' : 'warnc'}">${x.ok ? '✓' : '✗'}</span> ${x.name}${x.ok ? '' : ' <span class="note">(' + String(x.why).replace(/</g, '&lt;') + ')</span>'}</div>`).join('');
+      bridgeUI();
+    });
+    $('#cyBrGo').addEventListener('click', async () => { await CymAudio.resume(); if (L.audio.source !== 'bridge') { L.audio.source = 'bridge'; changed('audio.source'); } else bridgeConnect(); });
+    $('#cyBrStop').addEventListener('click', () => CymBridge.disconnect());
+    CymBridge.on(bridgeUI);
     $('#cyStart').addEventListener('click', async () => { await CymAudio.resume(); await applySource(); $('#cyStart').hidden = true; });
     // orbit / zoom / pan on the canvas
     const cv = $('#cyCanvas'), pts = new Map();

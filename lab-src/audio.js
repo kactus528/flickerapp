@@ -114,10 +114,22 @@ const CymAudio = (() => {
   }
   function fileConnect(on) { if (!fileNode) return; try { fileNode.disconnect(inBus); } catch {} if (on) fileNode.connect(inBus); }
 
+  // ---- external source (the PC audio bridge): analyzed, and heard unless "visualize only" ----
+  let ext = null, extGain = null;
+  function attachExternal(node) {
+    ensure();
+    if (ext && ext !== node) { try { ext.disconnect(); } catch {} }
+    ext = node; if (!node) return;
+    if (!extGain) { extGain = ctx.createGain(); extGain.connect(out); }
+    try { node.disconnect(); } catch {}
+    node.connect(inBus); node.connect(extGain);
+  }
+  function setExtVolume(v, visOnly) { ensure(); if (!extGain) { extGain = ctx.createGain(); extGain.connect(out); } extGain.gain.setTargetAtTime(visOnly ? 0 : v, ctx.currentTime, 0.05); }
   async function setSource(s) {
     ensure(); await ctx.resume();
     source = s;
     if (s !== 'mic') stopMic();
+    if (s !== 'bridge' && ext) { try { ext.disconnect(); } catch {} ext = null; }
     if (s !== 'gen') stopGen();
     fileConnect(s === 'file');
     if (s !== 'file' && fileEl && !fileEl.paused) fileEl.pause();
@@ -226,7 +238,8 @@ const CymAudio = (() => {
   return {
     P, A, analyze, band, setSource, stopAll, loadFile, applyFilters, retuneGen, genFreqs,
     get ctx() { return ctx; }, get source() { return source; }, get file() { return fileEl; }, get gen() { return gen; },
-    resume() { ensure(); return ctx?.resume(); }
+    resume() { ensure(); return ctx?.resume(); },
+    resumeCtx() { ensure(); ctx?.resume(); return ctx; }, attachExternal, setExtVolume
   };
 })();
 

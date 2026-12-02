@@ -1,0 +1,29 @@
+name: Build Flicker Audio Bridge
+on:
+  push:
+    paths: ['bridge/**', '.github/workflows/bridge.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Publish
+        run: dotnet publish bridge/FlickerBridge/FlickerBridge.csproj -c Release -o out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FlickerBridge
+          path: out/FlickerBridge.exe
+      - name: Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: bridge-test
+          name: Flicker Audio Bridge (test build)
+          prerelease: true
+          files: out/FlickerBridge.exe
+          body: "Test build of the Flicker Audio Bridge. Download FlickerBridge.exe, run it, and allow network access on private networks if Windows asks. Windows may warn that the app is unrecognized (it isn't signed yet): choose More info, then Run anyway."
