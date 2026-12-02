@@ -14,9 +14,19 @@ const CymLab = (() => {
     illum: { mode: 'continuous', phase: 0, drift: 15, pat: 1, patAmt: 0.5 },
     flick: { on: false, hz: 8, duty: 0.5, intensity: 0.35, phase: 0, target: 'scene' },
     med: { sweep: 'off', lo: 160, hi: 320, period: 90, trans: 6, breath: false, mins: 15 },
+    rd: { pattern: 'coral', speed: 20, mod: 1, seeds: true },
+    fluid: { palette: 'psychedelic', force: 1, ink: 1, swirl: 1, fade: 0.35 },
+    kal: { src: 'fluid', n: 8, mirror: true, rec: false, zoom: 0, rot: 0 },
+    scope: { delay: 2.5, trail: 36, gain: 1, stereo: true, width: 2.5 },
+    swarm: { mode: 'field', count: 16384, speed: 1, k1: 1, k2: 1, k3: 1 },
+    attr: { system: 'lorenz', count: 16384, speed: 1, mod: 1 },
+    vector: { palette: 'psychedelic', travel: 0, musicTravel: false, spin: 0, grid: true, wall: true, ribbons: true, shapes: true, tunnel: true },
     perf: { res: 256, quality: 'auto', diag: false }
   };
   const clone = o => JSON.parse(JSON.stringify(o));
+  const VIS_ENVS = ['rd', 'fluid', 'kal', 'scope', 'swarm', 'attr', 'vector'], WIN_ENVS = ['rd', 'fluid', 'kal'];
+  const ENV_NAMES = { liquid: 'Liquid', volume: 'Volume', plate: 'Chladni plate', rd: 'Living Geometry', fluid: 'Liquid Light', kal: 'Kaleidoscope', scope: 'Oscilloscope', swarm: 'Particles', attr: 'Strange Attractor', vector: 'Vector Dreamscape' };
+  const isVis = () => VIS_ENVS.includes(L.env);
   const merge = (a, b) => { for (const k in b) { if (b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && a[k] && typeof a[k] === 'object') merge(a[k], b[k]); else a[k] = b[k]; } return a; };
   const L = merge(clone(DEF), store.get('gf-cym-last') || {});
   if (!store.get('gf-cym-last')) { L.audio.pitch = state.pitch || 200; L.audio.vol = state.toneVol ?? 35; L.audio.gmode = state.bin ? 'bin' : state.mono ? 'mono' : state.iso ? 'iso' : 'single'; if (L.audio.gmode !== 'single' && L.audio.gmode !== 'iso') L.audio.beat = Math.min(40, state.hz || 10); }
@@ -25,6 +35,7 @@ const CymLab = (() => {
   // Music presets share their sound settings: band coupling, song source, beat ripples.
   const M_LIQ = (lo, hi, tap) => ({ audio: { source: 'file', smooth: 0.3, taps: true, tapStrength: tap ?? 2.2 }, couple: { mode: 'bands', squeeze: true, mapLo: 35, mapHi: 4000, simLo: lo, simHi: hi, strength: 1.3 } });
   const M_PLATE = (lo, hi) => ({ audio: { source: 'file', smooth: 0.3, taps: true }, couple: { mode: 'bands', squeeze: true, mapLo: 35, mapHi: 4000, simLo: lo, simHi: hi, strength: 1.2 } });
+  const M_VIS = () => ({ audio: { source: 'file', smooth: 0.3, taps: true } });
   const M_BAND = () => ({ audio: { source: 'file', smooth: 0.3, taps: true }, couple: { mode: 'bands', squeeze: false, strength: 1.2 } });
   const PRESETS = [
     // ---- Music: made for songs (choose one under Sound source). Each tunes one medium to react to a full mix. ----
@@ -61,6 +72,36 @@ const CymLab = (() => {
     { group: 'music', name: 'Open Sky', note: 'No walls at all: standing waves from the song hang in open space as colored glow.',
       cfg: { env: 'volume', volume: { shape: 'free', size: 3, vis: 'fog', qty: 'intensity', q: 25, scale: 1 }, ...M_BAND(),
         look: { tint: '#b48cff', tint2: '#3dd6ff', glow: 0.5, bg: 'void' }, view: { spin: 0.03, pitch: 0.3 } } },
+    { group: 'music', name: 'Alien Culture', note: 'A living culture grows coral-like cells. Bass feeds it, highs dissolve it, beats seed new colonies.',
+      cfg: { env: 'rd', rd: { pattern: 'coral', speed: 22, mod: 1, seeds: true }, ...M_VIS(), look: { tint: '#2de0b0', tint2: '#f3ff9a', glow: 0.4, react: true, bg: 'void' }, view: { yaw: 0, pitch: 0 } } },
+    { group: 'music', name: 'Mitosis', note: 'Cells divide and divide again in time with the bass, and dissolve on bright, busy passages.',
+      cfg: { env: 'rd', rd: { pattern: 'mitosis', speed: 22, mod: 0.8, seeds: true }, ...M_VIS(), look: { tint: '#ff5fa8', tint2: '#fff0f7', glow: 0.5, react: false, bg: 'void' }, view: { yaw: 0, pitch: 0 } } },
+    { group: 'music', name: 'Liquid Light Show', note: 'Four colored inks, one per band, poured from four sides and swirled by the music, like a 1960s overhead projector show.',
+      cfg: { env: 'fluid', fluid: { palette: 'psychedelic', force: 1, ink: 1, swirl: 1, fade: 0.35 }, ...M_VIS(), look: { glow: 0.4, bg: 'void' }, view: { yaw: 0, pitch: 0 } } },
+    { group: 'music', name: 'Ink Bloom', note: 'Deep blue and violet inks that linger and curl slowly into each other.',
+      cfg: { env: 'fluid', fluid: { palette: 'ink', force: 0.7, ink: 1.2, swirl: 1.8, fade: 0.12 }, ...M_VIS(), look: { glow: 0.3, bg: 'void' }, view: { yaw: 0, pitch: 0 } } },
+    { group: 'music', name: 'Kaleidoscope', note: 'The liquid light show seen through eight mirrored segments.',
+      cfg: { env: 'kal', kal: { src: 'fluid', n: 8, mirror: true, rec: false, zoom: 0, rot: 0 }, fluid: { palette: 'psychedelic', force: 1.1, ink: 1.1, swirl: 1.2, fade: 0.3 }, ...M_VIS(), look: { glow: 0.4, bg: 'void' }, view: { yaw: 0, pitch: 0 } } },
+    { group: 'music', name: 'Living Mandala', note: 'A growing cell culture mirrored six ways and nested inside itself.',
+      cfg: { env: 'kal', kal: { src: 'rd', n: 6, mirror: true, rec: true, zoom: 0, rot: 0 }, rd: { pattern: 'coral', speed: 22, mod: 1, seeds: true }, ...M_VIS(), look: { tint: '#9b7bff', tint2: '#ffe9a8', glow: 0.5, react: true, bg: 'void' }, view: { yaw: 0, pitch: 0 } } },
+    { group: 'music', name: 'Phosphor Mandala', note: 'The waveform traced on a glowing phosphor screen, mirrored ten ways.',
+      cfg: { env: 'kal', kal: { src: 'scope', n: 10, mirror: true, rec: false, zoom: 0, rot: 0 }, scope: { delay: 2.5, trail: 30, gain: 1, stereo: true, width: 2.5 }, ...M_VIS(), look: { tint: '#57f2ff', tint2: '#ff4fd8', glow: 0.5, bg: 'void' }, view: { yaw: 0, pitch: 0 } } },
+    { group: 'music', name: 'Hyperdimensional Scope', note: 'The sound wave itself as a glowing 3D sculpture, leaving trails as it changes. Grab it and look inside.',
+      cfg: { env: 'scope', scope: { delay: 2.5, trail: 36, gain: 1, stereo: true, width: 2.5 }, ...M_VIS(), look: { tint: '#57f2ff', tint2: '#ff4fd8', glow: 0.6, bg: 'void' }, view: { yaw: 0.5, pitch: 0.3 } } },
+    { group: 'music', name: 'Magnetic Universe', note: 'Thousands of particles in invisible fields: the bass pulls, the mids spin opposite vortices, the highs push and stir.',
+      cfg: { env: 'swarm', swarm: { mode: 'field', count: 24576, speed: 1, k1: 1, k2: 1, k3: 1 }, ...M_VIS(), look: { tint: '#8fd6ff', tint2: '#ff3df2', glow: 0.5, bg: 'void' }, view: { yaw: 0.4, pitch: 0.25 } } },
+    { group: 'music', name: 'Swarm', note: 'A living flock. The bass draws it into one body, the highs scatter it, the mids turn it, every beat bursts it apart.',
+      cfg: { env: 'swarm', swarm: { mode: 'flock', count: 16384, speed: 1, k1: 1, k2: 1, k3: 1 }, ...M_VIS(), look: { tint: '#ffd36b', tint2: '#ff5e3a', glow: 0.5, bg: 'night' }, view: { yaw: 0.4, pitch: 0.25 } } },
+    { group: 'music', name: 'Lorenz Dance', note: 'The Lorenz butterfly. The bass pushes it back and forth across the edge of chaos.',
+      cfg: { env: 'attr', attr: { system: 'lorenz', count: 24576, speed: 1, mod: 1 }, ...M_VIS(), look: { tint: '#7cf3ff', tint2: '#ff4fa8', glow: 0.5, bg: 'void' }, view: { yaw: 0.3, pitch: 0.2 } } },
+    { group: 'music', name: 'Aizawa Bloom', note: 'A glowing seed-pod shape that opens and tightens with the bass.',
+      cfg: { env: 'attr', attr: { system: 'aizawa', count: 24576, speed: 1, mod: 1 }, ...M_VIS(), look: { tint: '#c8ff7a', tint2: '#3d7bff', glow: 0.5, bg: 'void' }, view: { yaw: 0.3, pitch: 0.2 } } },
+    { group: 'music', name: 'Thomas Lattice', note: 'A cyclically symmetric attractor: loud bass tips it into chaos, quiet passages fold it into orbits.',
+      cfg: { env: 'attr', attr: { system: 'thomas', count: 24576, speed: 1, mod: 1 }, ...M_VIS(), look: { tint: '#ffb36b', tint2: '#8f6bff', glow: 0.5, bg: 'void' }, view: { yaw: 0.3, pitch: 0.2 } } },
+    { group: 'music', name: 'Vector Dreamscape', note: 'Neon ribbons, a spectrum wall, pulsing wire shapes and a hexagon tunnel around you. You stay still unless you turn on travel.',
+      cfg: { env: 'vector', vector: { palette: 'psychedelic', travel: 0 }, ...M_VIS(), look: { glow: 0.4, bg: 'void' }, view: { yaw: 0, pitch: 0 } } },
+    { group: 'music', name: 'Vector Flight', note: 'The dreamscape with travel on: you drift into the tunnel, faster when the music is loud. Left stick sets the speed; pull it back to stop.',
+      cfg: { env: 'vector', vector: { palette: 'sunset', travel: 0.5, musicTravel: true }, ...M_VIS(), look: { glow: 0.4, bg: 'void' }, view: { yaw: 0, pitch: 0 } } },
     // ---- Explore: single tones and physics showcases ----
     { group: 'explore', name: 'Liquid Mandala', note: 'Water in a round dish shaken at 60 Hz: Faraday waves settle into a ring-bound mandala.',
       cfg: { env: 'liquid', liquid: { fluid: 'water', size: 90, depth: 4, shape: 'circle', accel: 1.6, wall: 0.08, nl: 0.7, scale: 0.25 }, audio: { source: 'gen', pitch: 240, gmode: 'single' }, look: { mat: 0, bg: 'night', tint: '#8fd3ff' }, illum: { mode: 'continuous' }, view: { mag: 1 } } },
@@ -122,7 +163,16 @@ const CymLab = (() => {
     try { R = new CymRender.Renderer(gl); } catch (e) { err = e.message; return false; }
     return true;
   }
+  const visObjs = {};
+  function ensureVis() {
+    const e = L.env, parts = Math.round(QUAL[qi].parts * (xrMode ? 0.75 : 1.5));
+    let o = visObjs[e];
+    if (e === 'swarm' || e === 'attr') { const want = Math.min(L[e].count, parts); if (o && Math.abs(o.count - want) > 2048) { o = null; } if (!o) o = e === 'swarm' ? new CymVis.Swarm(gl, want) : new CymVis.Attractor(gl, want); }
+    if (!o) o = e === 'rd' ? new CymVis.RD(gl, 256) : e === 'fluid' ? new CymVis.Fluid(gl, 128, 256) : e === 'kal' ? new CymVis.Kaleido(gl) : e === 'scope' ? new CymVis.Scope(gl) : new CymVis.Vector(gl);
+    visObjs[e] = o; return o;
+  }
   function ensureSim() {
+    if (isVis()) { try { ensureVis(); } catch (er) { console.error(er); toast('This visual could not start: ' + er.message); } return; }
     if (L.env === 'liquid' || L.env === 'plate') {
       const kind = L.env === 'plate' ? 'plate' : 'liquid';
       const N = kind === 'plate' ? (live.plateN || 64) : L.perf.res;
@@ -255,8 +305,29 @@ const CymLab = (() => {
       }
       if (V.vis === 'particles' && vparts && live.modes.length && speed > 0) vparts.update(vfield, live.cph, V.shape, Math.min(0.05, dt * speed), V.pull ?? 4, V.jit ?? 0.08, Math.max(0.05, live.vgain), src === 'gen' ? 0.0005 : 0.0015);
       live.slowmo = 1; live.steps = 0;
+    } else if (isVis()) {
+      const o = visObjs[L.env] || ensureVis(), F = features(A, src, dt);
+      if (speed > 0) {
+        const vdt = dt * speed;
+        if (L.env === 'kal') o.update(vdt, F, L.kal, L, { rd: L.rd, fluid: L.fluid, scope: L.scope, tint: hexC(L.look.tint), tint2: hexC(L.look.tint2) });
+        else if (L.env === 'vector') o.update(vdt, F, L.vector, (CymVis.PALETTES[L.vector.palette] || CymVis.PALETTES.psychedelic).map(CymVis.hex3).map(c => L.look.react ? reactTint(c) : c));
+        else o.update(vdt, F, L[L.env]);
+      }
+      live.slowmo = 1; live.steps = 0; live.F = F;
     }
   }
+  // Audio features every music visual shares: energy per band (relative to its own recent peak), beats, color.
+  function features(A, src, dt) {
+    const db = A.bandDb || [-120, -120, -120, -120];
+    live.bpk = live.bpk || [-60, -60, -60, -60]; live.be = live.be || [0, 0, 0, 0];
+    const e = db.map((d, i) => {
+      live.bpk[i] = Math.max(d, live.bpk[i] - 4 * dt);
+      const v = A.active || src === 'gen' ? Math.max(0, Math.min(1, (d - (live.bpk[i] - 30)) / 30)) : 0;
+      live.be[i] += (v - live.be[i]) * Math.min(1, dt * (v > live.be[i] ? 14 : 4)); return live.be[i];
+    });
+    return { e, level: Math.min(1, live.level || 0), punch: A.punch || 0, beat: src !== 'gen' && !!A.transient && L.audio.taps !== false, hue: live.hue, tdL: A.tdL, tdR: A.tdR, rate: A.rate || 48000, spec: A.spec, t: performance.now() / 1000 };
+  }
+  const hexC = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
   function measure() {
     try {
       const N = grid.N, buf = new Float32Array(N * 4), st = grid.display;
@@ -300,6 +371,7 @@ const CymLab = (() => {
     const c = [f(0), f(8), f(4)]; return base.map((v, i) => v * 0.35 + c[i] * 0.75);
   }
   function frameDesc(model, scale, light) {
+    const visObj = isVis() ? visObjs[L.env] : null;
     const lk = L.look, bg = BGS[lk.bg] || BGS.night, az = lk.lightAz * Math.PI / 180, el = lk.lightEl * Math.PI / 180;
     const env = L.env, isPlate = env === 'plate';
     const plateCol = { steel: [0.55, 0.57, 0.6], aluminum: [0.7, 0.72, 0.75], brass: [0.72, 0.55, 0.25], glass: [0.3, 0.38, 0.4], wood: [0.45, 0.3, 0.17] }[L.plate.material] || [0.5, 0.5, 0.5];
@@ -313,6 +385,7 @@ const CymLab = (() => {
       hScale: Math.min(live.gain, 400) * 0.5, vScale: fit.P / TAU, alpha: lk.alpha, refl: lk.refl, emis: lk.emis * (lk.react ? 0.5 + 0.6 * Math.min(1, live.level || 0) : 1), glow: lk.glow,
       tint: isPlate && lk.mat !== 8 ? plateCol : lk.react ? reactTint(hex(lk.tint)) : hex(lk.tint), tint2: hex(lk.tint2), mat: isPlate && lk.mat !== 8 ? 9 : lk.mat, qty: lk.qty, contours: lk.contours,
       plateCol, sand: isPlate ? sand : null, sandCol: hex(lk.sand), grain: lk.grain,
+      visObj, visP: L[L.env], lineW: (L.scope.width || 2.5) * (xrMode ? 1.6 : 1) * (window.devicePixelRatio > 1 ? 1.5 : 1), pal: [[0.012, 0.014, 0.025], lk.react ? reactTint(hex(lk.tint)) : hex(lk.tint), lk.react ? reactTint(hex(lk.tint2)) : hex(lk.tint2)],
       vshape: L.volume.shape, vis: L.volume.vis, vparts, field: vfield, vqty: L.volume.qty, vgain: live.vgain ?? 1, modes: live.modes, cph: live.cph, iso: L.volume.iso, steps: Math.round(QUAL[qi].steps * (xrMode ? 0.5 : 0.75)), volScale: xrMode ? (qi >= 3 ? 0.35 : 0.45) : (qi >= 3 ? 0.5 : 0.65)
     };
   }
@@ -328,8 +401,10 @@ const CymLab = (() => {
     const light = lightFor(refresh);
     const w = canvas.width, h = canvas.height, mag = L.view.mag, dist = (L.env === 'volume' ? 4.8 : 3.1) / mag;
     if (L.view.spin && !cam.dragging && !live.paused) L.view.yaw += L.view.spin * dt;
-    const cy = Math.cos(L.view.pitch), eye = [cam.tx + dist * cy * Math.sin(L.view.yaw), cam.ty + dist * Math.sin(L.view.pitch) + 0.02 / mag, cam.tz + dist * cy * Math.cos(L.view.yaw)];
-    const view = { view: M.look(eye, [cam.tx, cam.ty, cam.tz], [0, 1, 0]), proj: M.persp(0.75, w / h, Math.max(1e-4, dist * 0.02), 60), eye, pxScale: h / (2 * Math.tan(0.375)) };
+    const cy = Math.cos(L.view.pitch);
+    let eye = [cam.tx + dist * cy * Math.sin(L.view.yaw), cam.ty + dist * Math.sin(L.view.pitch) + 0.02 / mag, cam.tz + dist * cy * Math.cos(L.view.yaw)], look = [cam.tx, cam.ty, cam.tz];
+    if (L.env === 'vector') { eye = [0, 0, 0.6]; look = [eye[0] - Math.sin(L.view.yaw) * cy, eye[1] + Math.sin(L.view.pitch), eye[2] - Math.cos(L.view.yaw) * cy]; }
+    const view = { view: M.look(eye, look, [0, 1, 0]), proj: M.persp(0.75, w / h, Math.max(1e-4, dist * 0.02), 60), eye, pxScale: h / (2 * Math.tan(0.375)) };
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     R.draw(view, frameDesc(M.ident(), 1, light));
     adapt(dt, refresh); diag(now);
@@ -349,6 +424,7 @@ const CymLab = (() => {
     else if (live.ftime < target * 1.05) { fastT += dt; slowT = 0; if (fastT > 4 && qi > 0) { qi--; fastT = 0; ensureSim(); } }
     else { slowT = 0; fastT = 0; }
   }
+  const bar = v => '▮'.repeat(Math.round(v * 6)) + '▯'.repeat(6 - Math.round(v * 6));
   function diag(now) {
     if (now - (live.diagAt || 0) < 250) return; live.diagAt = now;
     const A = CymAudio.A, fit = live.fit, d = $('#cyDiag'), r = $('#cyRead');
@@ -358,7 +434,8 @@ const CymLab = (() => {
       parts.push(`<b>${L.audio.source === 'gen' ? 'Tone' : L.audio.source === 'mic' ? 'Mic' : 'File'}</b> ${A.active || L.audio.source === 'gen' ? '' : '(quiet)'}`);
       if (L.audio.source !== 'gen') parts.push(`level ${A.db.toFixed(0)} dB`, A.dom ? `strongest ${f(A.dom)} Hz` : '', A.f0 ? `pitch ${f(A.f0)} Hz` : '', A.harmonics.length > 1 ? `harmonics ${A.harmonics.map(h => h.n).join(' ')}` : '');
       else parts.push(CymAudio.gen ? CymAudio.gen.freqs.map(x => f(x) + ' Hz').join(' + ') : '');
-      parts.push(live.comps.length ? `drive ${live.comps.slice(0, 4).map(c => f(c.f)).join(', ')} Hz${live.comps[0].phys === false ? ' (artistic mapping)' : ''}` : 'no drive');
+      if (!isVis()) parts.push(live.comps.length ? `drive ${live.comps.slice(0, 4).map(c => f(c.f)).join(', ')} Hz${live.comps[0].phys === false ? ' (artistic mapping)' : ''}` : 'no drive');
+      if (isVis() && live.F) parts.push('bass ' + bar(live.F.e[0]) + ' low ' + bar(live.F.e[1]) + ' mid ' + bar(live.F.e[2]) + ' high ' + bar(live.F.e[3]));
       if (fit && L.env === 'liquid') parts.push(`waves ${fit.wavelength.toFixed(1)} mm (${fit.regime}) at ${f(fit.fr)} Hz`, `threshold ≈ ${fit.aThr.toFixed(2)} g`);
       if (fit && L.env === 'plate') parts.push(`bending waves ${fit.wavelength.toFixed(0)} mm`);
       if (fit && !fit.resolved && L.env !== 'volume') parts.push('<span class="warnc">finer than the grid can show: drawn at the resolution limit</span>');
@@ -393,15 +470,20 @@ const CymLab = (() => {
   function resetVR(pose) {
     const p = pose.transform.position, o = pose.transform.orientation;
     const f = Q.rot([o.x, o.y, o.z, o.w], [0, 0, -1]), yaw = Math.atan2(f[0], f[2]) + Math.PI;
-    vr.anchor = [p.x + Math.sin(yaw + Math.PI) * 0.5, p.y - 0.32, p.z + Math.cos(yaw + Math.PI) * 0.5];
-    vr.rot = Q.axis([0, 1, 0], yaw); vr.size = 0.18 * Math.max(1, L.view.mag) ** 0.5; vr.placed = true;
+    const fx = Math.sin(yaw + Math.PI), fz = Math.cos(yaw + Math.PI);
+    vr.rot = Q.axis([0, 1, 0], yaw); vr.placed = true; vr.kind = vrKind();
+    if (vr.kind === 'window') { vr.anchor = [p.x + fx * 1.15, p.y - 0.05, p.z + fz * 1.15]; vr.size = 0.6; }                 // a round window at eye level
+    else if (vr.kind === 'world') { vr.anchor = [p.x, p.y, p.z]; vr.size = 1; }                                                // a space around you
+    else if (vr.kind === 'object') { vr.anchor = [p.x + fx * 0.75, p.y - 0.1, p.z + fz * 0.75]; vr.size = 0.3; }             // a sculpture in front of you
+    else { vr.anchor = [p.x + fx * 0.5, p.y - 0.32, p.z + fz * 0.5]; vr.size = 0.18 * Math.max(1, L.view.mag) ** 0.5; }
   }
+  const vrKind = () => WIN_ENVS.includes(L.env) ? 'window' : L.env === 'vector' ? 'world' : ['scope', 'swarm', 'attr'].includes(L.env) ? 'object' : 'table';
   function xrFrame(now, frame) {
     if (!xr) return;
     xr.requestAnimationFrame(xrFrame);
     const dt = Math.min(0.1, (now - (lastNow || now)) / 1000); lastNow = now;
     const pose = frame.getViewerPose(xrRef); if (!pose) return;
-    if (!vr.placed) resetVR(pose);
+    if (!vr.placed || vr.kind !== vrKind()) resetVR(pose);
     const refresh = xr.frameRate || 72;
     handleInput(frame, pose, dt);
     // No automatic rotation in the headset: a turning world is a motion-sickness trigger. Orbit is flat-screen only.
@@ -443,7 +525,8 @@ const CymLab = (() => {
           else { L.look.mat = (L.look.mat + 1) % 9; toastVR(MAT_NAMES[L.look.mat]); } changed('look.mat'); }
       } else if (side === 'left') {
         const fy = -(ax[3] || 0), fx = ax[2] || 0;
-        if (Math.abs(fy) > 0.15 && L.audio.source === 'gen') { L.audio.pitch = Math.max(30, Math.min(2000, L.audio.pitch * Math.exp(fy * dt * 0.5))); live.sweepPitch = 0; syncAudio(); CymAudio.retuneGen(); vr.hudDirty = true; }
+        if (Math.abs(fy) > 0.15 && L.env === 'vector') { L.vector.travel = Math.max(0, Math.min(3, L.vector.travel + fy * dt * 0.8)); if (fy < 0 && L.vector.travel < 0.03) L.vector.travel = 0; vr.hudDirty = true; }
+        else if (Math.abs(fy) > 0.15 && L.audio.source === 'gen') { L.audio.pitch = Math.max(30, Math.min(2000, L.audio.pitch * Math.exp(fy * dt * 0.5))); live.sweepPitch = 0; syncAudio(); CymAudio.retuneGen(); vr.hudDirty = true; }
         if (Math.abs(fx) > 0.3) { const k = L.env === 'liquid' ? 'liquid' : null; if (k) { L.liquid.accel = Math.max(0, Math.min(4, L.liquid.accel + fx * dt * 0.6)); } else CymCouple.P.strength = L.couple.strength = Math.max(0, Math.min(3, L.couple.strength + fx * dt * 0.6)); }
         if (press(4)) { const sp = [1, 0.5, 0.25, 0.1], i = sp.indexOf(L.view.speed); L.view.speed = sp[(i + 1) % sp.length]; toastVR('Speed ×' + L.view.speed); }
         if (press(5)) { vr.hudOn = !vr.hudOn; }
@@ -490,7 +573,7 @@ const CymLab = (() => {
     c.font = '22px system-ui'; c.fillStyle = '#b9b3c9';
     const comps = live.comps, f = n => n >= 100 ? n.toFixed(0) : n.toFixed(1);
     const lines = [
-      `${L.env === 'liquid' ? 'Liquid' : L.env === 'plate' ? 'Chladni plate' : 'Volume'} · ${L.audio.source === 'gen' ? 'tone ' + f(L.audio.pitch) + ' Hz' : L.audio.source === 'mic' ? 'microphone' : 'audio file'}`,
+      `${ENV_NAMES[L.env]}${L.env === 'vector' ? ' · travel ' + (L.vector.travel ? L.vector.travel.toFixed(2) : 'off') : ''} · ${L.audio.source === 'gen' ? 'tone ' + f(L.audio.pitch) + ' Hz' : L.audio.source === 'mic' ? 'microphone' : 'audio file'}`,
       comps.length ? `drive ${comps.slice(0, 3).map(c => f(c.f)).join(', ')} Hz${live.slowmo > 1.05 ? ' · slow ×' + live.slowmo.toFixed(1) : ''}` : 'no drive (quiet)',
       `${live.paused ? 'PAUSED · ' : ''}speed ×${L.view.speed} · ${L.flick.on ? 'flicker ' + (live.flickHz || L.flick.hz).toFixed(1) + ' Hz' : 'no flicker'}`,
       L.perf.diag ? `${live.fps.toFixed(0)} fps · q${qi} · ${live.steps} steps` : 'grip: move · both grips: scale · L-trigger: preset'
@@ -553,12 +636,13 @@ const CymLab = (() => {
   const set = (p, v) => { const ks = p.split('.'), last = ks.pop(); ks.reduce((o, k) => o[k], L)[last] = v; };
   const FMT = {
     hz: v => (v >= 100 ? v.toFixed(0) : v.toFixed(1)) + ' Hz', mm: v => v + ' mm', g: v => v.toFixed(2) + ' g', pct: v => Math.round(v * 100) + '%',
-    x: v => '×' + v, db: v => v + ' dB', deg: v => v + '°', s: v => v + ' s', m: v => v + ' m', ms2: v => v.toFixed(2) + ' m/s²', cst: v => v + ' mm²/s', mnm: v => v + ' mN/m', n: v => String(v), min: v => v + ' min', dps: v => v + '°/s'
+    x: v => '×' + v, ms: v => v + ' ms', db: v => v + ' dB', deg: v => v + '°', s: v => v + ' s', m: v => v + ' m', ms2: v => v.toFixed(2) + ' m/s²', cst: v => v + ' mm²/s', mnm: v => v + ' mN/m', n: v => String(v), min: v => v + ' min', dps: v => v + '°/s'
   };
   // [section, [rows]] rows: {s: slider path, l, min, max, step, f, note, when} | {c: chips path, l, o: [[value,label]], when} | {t: toggle path, l, when}
   const SPEC = [
     ['Simulation', [
-      { c: 'env', l: 'Environment', o: [['liquid', 'Liquid'], ['volume', 'Volumetric'], ['plate', 'Chladni plate']] },
+      { c: 'env', l: 'Cymatics', o: [['liquid', 'Liquid'], ['volume', 'Volumetric'], ['plate', 'Chladni plate']] },
+      { c: 'env', l: 'Music visuals', o: [['rd', 'Living Geometry'], ['fluid', 'Liquid Light'], ['kal', 'Kaleidoscope'], ['scope', 'Oscilloscope'], ['swarm', 'Particles'], ['attr', 'Strange Attractors'], ['vector', 'Vector Dreamscape']] },
       { html: '<p class="note">Liquid: Faraday waves in a shaken dish. Volumetric: standing sound waves inside a space. Chladni: sand on a vibrating plate. Patterns come out of the physics; none are drawn from templates.</p>' }
     ]],
     ['Liquid', [
@@ -603,6 +687,61 @@ const CymLab = (() => {
       { s: 'plate.beatKick', l: 'Sand jumps on beats', min: 0, max: 4, step: 0.1, f: 'x' },
       { btn: 'Scatter the sand again', act: () => sand?.scatter() }
     ], () => L.env === 'plate'],
+    ['Living Geometry', [
+      { html: '<p class="note">Reaction-diffusion: two chemicals that feed, react and spread grow living cell patterns. Bass feeds growth, highs dissolve, mids speed it up, beats plant new seeds.</p>' },
+      { c: 'rd.pattern', l: 'Species', o: [['coral', 'Coral'], ['mitosis', 'Mitosis'], ['worms', 'Worms'], ['spots', 'Spots'], ['maze', 'Maze'], ['waves', 'Waves']] },
+      { s: 'rd.speed', l: 'Growth speed', min: 2, max: 30, step: 1, f: 'n' },
+      { s: 'rd.mod', l: 'How much the music changes it', min: 0, max: 2, step: 0.05, f: 'x' },
+      { t: 'rd.seeds', l: 'Beats plant new seeds' },
+      { btn: 'Start a new culture', act: () => { visObjs.rd?.dispose(); delete visObjs.rd; } }
+    ], () => L.env === 'rd' || (L.env === 'kal' && L.kal.src === 'rd')],
+    ['Liquid Light', [
+      { html: '<p class="note">After the 1960s liquid light shows: each band pours its own colored ink from its own side (bass from below, highs from above), and the currents swirl it together. Beats drop new ink.</p>' },
+      { c: 'fluid.palette', l: 'Inks', o: Object.keys(CymVis.PALETTES).map(k => [k, k[0].toUpperCase() + k.slice(1)]) },
+      { s: 'fluid.force', l: 'Current strength', min: 0.1, max: 3, step: 0.05, f: 'x' },
+      { s: 'fluid.ink', l: 'Ink amount', min: 0.1, max: 3, step: 0.05, f: 'x' },
+      { s: 'fluid.swirl', l: 'Swirl', min: 0, max: 3, step: 0.05, f: 'x' },
+      { s: 'fluid.fade', l: 'Ink fades', min: 0, max: 2, step: 0.05, f: 'n' }
+    ], () => L.env === 'fluid' || (L.env === 'kal' && L.kal.src === 'fluid')],
+    ['Kaleidoscope', [
+      { c: 'kal.src', l: 'Looking at', o: [['fluid', 'Liquid Light'], ['rd', 'Living Geometry'], ['scope', 'Oscilloscope trace']] },
+      { s: 'kal.n', l: 'Mirror segments', min: 3, max: 16, step: 1, f: 'n' },
+      { t: 'kal.mirror', l: 'Mirror each segment' },
+      { t: 'kal.rec', l: 'Nested copies (recursive mirrors)' },
+      { s: 'kal.zoom', l: 'Zoom into the nest (motion, off at 0)', min: -0.4, max: 0.4, step: 0.01, f: 'n', when: () => L.kal.rec },
+      { s: 'kal.rot', l: 'Turn the mirrors', min: 0, max: 359, step: 1, f: 'deg' }
+    ], () => L.env === 'kal'],
+    ['Oscilloscope', [
+      { html: '<p class="note">The sound wave itself in three dimensions: left channel, right channel (or the wave a moment earlier), and the wave twice that delay earlier. A pure tone draws a ring, two tones a knot, a voice or a chord a sculpture.</p>' },
+      { s: 'scope.delay', l: 'Delay between axes', min: 0.2, max: 12, step: 0.1, f: 'ms' },
+      { s: 'scope.trail', l: 'Trail length', min: 4, max: 64, step: 1, f: 'n' },
+      { s: 'scope.gain', l: 'Size', min: 0.3, max: 3, step: 0.05, f: 'x' },
+      { s: 'scope.width', l: 'Line width', min: 1, max: 6, step: 0.1, f: 'n' },
+      { t: 'scope.stereo', l: 'Use the right channel when the sound is stereo' }
+    ], () => L.env === 'scope' || (L.env === 'kal' && L.kal.src === 'scope')],
+    ['Particles', [
+      { c: 'swarm.mode', l: 'Behavior', o: [['field', 'Magnetic Universe'], ['flock', 'Swarm']] },
+      { html: '<p class="note">Magnetic Universe: bass pulls, low mids and mids spin opposite vortices, highs push and stir. Swarm: a flock that aligns and gathers; bass draws it together, highs scatter it, mids turn it, beats burst it.</p>' },
+      { s: 'swarm.count', l: 'Particles', min: 4096, max: 65536, step: 1024, f: 'n' },
+      { s: 'swarm.speed', l: 'Speed', min: 0.2, max: 3, step: 0.05, f: 'x' },
+      { s: 'swarm.k1', l: 'Pull together (bass)', min: 0, max: 3, step: 0.05, f: 'x' },
+      { s: 'swarm.k2', l: 'Turning (mids)', min: 0, max: 3, step: 0.05, f: 'x' },
+      { s: 'swarm.k3', l: 'Push apart (highs)', min: 0, max: 3, step: 0.05, f: 'x' }
+    ], () => L.env === 'swarm'],
+    ['Strange Attractors', [
+      { c: 'attr.system', l: 'Attractor', o: [['lorenz', 'Lorenz'], ['rossler', 'Rössler'], ['aizawa', 'Aizawa'], ['thomas', 'Thomas'], ['halvorsen', 'Halvorsen']] },
+      { html: '<p class="note">Thousands of particles follow chaotic equations. The bass moves one parameter across the edge between order and chaos, so the shape tightens into loops and breaks into chaos with the music. Mids speed the flow; beats knock particles loose.</p>' },
+      { s: 'attr.count', l: 'Particles', min: 4096, max: 65536, step: 1024, f: 'n' },
+      { s: 'attr.speed', l: 'Flow speed', min: 0.2, max: 3, step: 0.05, f: 'x' },
+      { s: 'attr.mod', l: 'How much the music changes it', min: 0, max: 1, step: 0.05, f: 'pct' }
+    ], () => L.env === 'attr'],
+    ['Vector Dreamscape', [
+      { c: 'vector.palette', l: 'Colors', o: Object.keys(CymVis.PALETTES).map(k => [k, k[0].toUpperCase() + k.slice(1)]) },
+      { s: 'vector.travel', l: 'Travel into the tunnel (off at 0)', min: 0, max: 3, step: 0.01, f: 'n', note: 'Moving through space. In VR the left stick sets this speed; pull it all the way back to stop.' },
+      { t: 'vector.musicTravel', l: 'Music sets the travel speed (loud = faster)', when: () => L.vector.travel > 0 },
+      { t: 'vector.grid', l: 'Floor grid' }, { t: 'vector.wall', l: 'Spectrum wall' }, { t: 'vector.ribbons', l: 'Ribbons' }, { t: 'vector.shapes', l: 'Wire shapes' }, { t: 'vector.tunnel', l: 'Tunnel' },
+      { s: 'vector.spin', l: 'Wire shapes turn (off at 0)', min: 0, max: 1.5, step: 0.01, f: 'n' }
+    ], () => L.env === 'vector'],
     ['Sound source', [
       { c: 'audio.source', l: 'Source', o: [['gen', 'Tone generator'], ['mic', 'Microphone'], ['file', 'Audio file']] },
       { html: '<p class="note" id="cyMicNote"></p>' },
@@ -630,7 +769,7 @@ const CymLab = (() => {
       { s: 'couple.mapHi', l: 'Audio range to', min: 100, max: 12000, step: 10, f: 'hz', log: true, when: () => L.couple.mode === 'map' || (L.couple.mode === 'bands' && L.couple.squeeze) },
       { s: 'couple.simLo', l: 'Simulation range from', min: 2, max: 500, step: 0.5, f: 'hz', log: true, when: () => L.couple.mode === 'map' || (L.couple.mode === 'bands' && L.couple.squeeze) },
       { s: 'couple.simHi', l: 'Simulation range to', min: 5, max: 2000, step: 1, f: 'hz', log: true, when: () => L.couple.mode === 'map' }
-    ]],
+    ], () => !isVis()],
     ['View', [
       { s: 'view.mag', l: 'Magnification', min: 0.5, max: 400, step: 0.1, f: 'x', log: true, note: 'Only the view changes; the physics stays the same.' },
       { s: 'view.spin', l: 'Slow orbit (flat screen only, never in VR)', min: 0, max: 0.4, step: 0.01, f: 'n' },
@@ -644,15 +783,15 @@ const CymLab = (() => {
       { c: 'look.mat', l: 'Look', o: [[9, 'Plate and sand'], [8, 'Scientific'], [3, 'Glowing sand']], when: () => L.env === 'plate' },
       { c: 'look.qty', l: 'Scientific view shows', o: [[0, 'Wave height'], [1, 'Velocity (pressure)'], [2, 'Displacement amplitude']], when: () => L.look.mat === 8 && L.env !== 'volume' },
       { t: 'look.contours', l: 'Contour lines', when: () => L.look.mat === 8 },
-      { color: 'look.tint', l: 'Color' }, { color: 'look.tint2', l: 'Second color', when: () => L.env === 'volume' },
+      { color: 'look.tint', l: 'Color' }, { color: 'look.tint2', l: 'Second color', when: () => L.env !== 'liquid' && L.env !== 'plate' },
       { color: 'look.sand', l: 'Sand color', when: () => L.env === 'plate' },
-      { s: 'look.alpha', l: 'Opacity', min: 0.1, max: 1, step: 0.01, f: 'pct' },
-      { s: 'look.refl', l: 'Reflectivity', min: 0, max: 1.5, step: 0.01, f: 'pct' },
-      { s: 'look.emis', l: 'Emissivity', min: 0, max: 3, step: 0.05, f: 'x' },
+      { s: 'look.alpha', l: 'Opacity', min: 0.1, max: 1, step: 0.01, f: 'pct', when: () => !isVis() },
+      { s: 'look.refl', l: 'Reflectivity', min: 0, max: 1.5, step: 0.01, f: 'pct', when: () => !isVis() },
+      { s: 'look.emis', l: 'Emissivity', min: 0, max: 3, step: 0.05, f: 'x', when: () => !isVis() },
       { s: 'look.glow', l: 'Bloom', min: 0, max: 2, step: 0.05, f: 'x' },
       { t: 'look.react', l: 'Color and glow follow the music (artistic, not physics)' },
       { s: 'look.dyn', l: 'Show loudness', min: 0, max: 1, step: 0.05, f: 'pct', note: 'At 0 the picture is always scaled to look its best. Higher keeps loud and quiet passages looking loud and quiet.', when: () => L.env !== 'volume' },
-      { s: 'look.height', l: 'Wave height (visual)', min: 0.2, max: 4, step: 0.05, f: 'x', when: () => L.env !== 'volume' },
+      { s: 'look.height', l: 'Wave height (visual)', min: 0.2, max: 4, step: 0.05, f: 'x', when: () => L.env === 'liquid' || L.env === 'plate' },
       { s: 'look.lightAz', l: 'Light direction', min: -180, max: 180, step: 1, f: 'deg' },
       { s: 'look.lightEl', l: 'Light height', min: 5, max: 90, step: 1, f: 'deg' },
       { c: 'look.bg', l: 'Background', o: [['night', 'Night'], ['void', 'Void'], ['deep', 'Deep water'], ['dawn', 'Dawn'], ['lab', 'Laboratory']] }

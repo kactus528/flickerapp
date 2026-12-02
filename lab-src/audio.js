@@ -6,7 +6,7 @@
 // generator are heard; the microphone goes to the analyser alone, so it can't feed back.
 const CymAudio = (() => {
   const FFT = 8192, BANDS = [[30, 140], [140, 450], [450, 1500], [1500, 6000]];
-  let ctx = null, inBus = null, hp = null, lp = null, sens = null, an = null, out = null;
+  let ctx = null, inBus = null, hp = null, lp = null, sens = null, an = null, out = null, anL = null, anR = null;
   let td = null, mag = null, prevMag = null;
   let micStream = null, micNode = null, fileEl = null, fileNode = null, gen = null;
   let source = 'gen';
@@ -26,6 +26,11 @@ const CymAudio = (() => {
     sens = ctx.createGain();
     an = ctx.createAnalyser(); an.fftSize = FFT; an.smoothingTimeConstant = 0; an.minDecibels = -130; an.maxDecibels = 0;
     inBus.connect(hp); hp.connect(lp); lp.connect(sens); sens.connect(an);
+    // left and right waveforms for the oscilloscope (a mono source leaves the right one silent)
+    const split = ctx.createChannelSplitter(2); sens.connect(split);
+    anL = ctx.createAnalyser(); anR = ctx.createAnalyser(); anL.fftSize = anR.fftSize = 2048;
+    split.connect(anL, 0); split.connect(anR, 1);
+    A.tdL = new Float32Array(2048); A.tdR = new Float32Array(2048);
     out = ctx.createGain(); out.gain.value = 1; out.connect(ctx.destination);   // what you hear (file, generator)
     td = new Float32Array(FFT); mag = new Float32Array(FFT / 2); prevMag = new Float32Array(FFT / 2); A.td = td;
     applyFilters();
@@ -169,7 +174,16 @@ const CymAudio = (() => {
     cand.sort((x, y) => y.db - x.db);
     const peaks = [];
     for (const c of cand) { if (peaks.length >= 12) break; if (peaks.every(q => Math.abs(q.f - c.f) > Math.max(3 * binHz(), 0.06 * Math.min(q.f, c.f)))) peaks.push(c); }
-    // Strongest frequency in each band (bass, low mids, mids, highs), so melody and bass both get a voice.
+    A.bandDb = BANDS.map(([f1, f2]) => { let e = 0, n = 0; for (let i = Math.max(1, Math.floor(f1 / binHz())); i < Math.min(FFT / 2 - 1, Math.ceil(f2 / binHz())); i++) { e += Math.pow(10, mag[i] / 10); n++; } return 10 * Math.log10(e / Math.max(1, n) + 1e-20); });
+    if (anL) { anL.getFloatTimeDomainData(A.tdL); anR.getFloatTimeDomainData(A.tdR); }
+    // 64 log-spaced bins from 40 Hz to 8 kHz, 0..1 (for spectrum displays)
+    if (!A.spec) A.spec = new Float32Array(64);
+    for (let b = 0; b < 64; b++) {
+      const f1 = 40 * Math.pow(200, b / 64), f2 = 40 * Math.pow(200, (b + 1) / 64);
+      let m = -200; for (let i = Math.max(1, Math.floor(f1 / binHz())); i <= Math.min(FFT / 2 - 1, Math.ceil(f2 / binHz())); i++) m = Math.max(m, mag[i]);
+      A.spec[b] = Math.max(0, Math.min(1, (m + 95) / 70));
+    }
+        // Strongest frequency in each band (bass, low mids, mids, highs), so melody and bass both get a voice.
     A.bands = BANDS.map(([f1, f2]) => {
       let bi = -1, bm = -200;
       for (let i = Math.max(lo + 1, Math.floor(f1 / binHz())); i < Math.min(hi - 1, Math.ceil(f2 / binHz())); i++) if (mag[i] > bm && mag[i] >= mag[i - 1] && mag[i] >= mag[i + 1]) { bm = mag[i]; bi = i; }

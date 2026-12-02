@@ -332,7 +332,8 @@ const CymRender = (() => {
       gl.uniform1i(P.bg.u.uPat, V.bgPat); gl.uniform1f(P.bg.u.uPatT, V.patT); gl.uniform1f(P.bg.u.uPatAmt, V.patAmt);
       gl.drawArrays(gl.TRIANGLES, 0, 3); gl.depthMask(true);
       const env = V.env;
-      if (env === 'liquid' || env === 'plate') {
+      if (V.visObj) { V.visObj.draw(this, view, VP, V, V.visP); }
+      else if (env === 'liquid' || env === 'plate') {
         // container
         const ck = env + V.shape + V.sides;
         if (ck !== this.contKey) { this.setData(this.cont, containerMesh(V.shape, V.sides, env === 'plate' ? 'plate' : 'dish')); this.contKey = ck; }

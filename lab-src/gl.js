@@ -1,10 +1,12 @@
 // ================= Cymatic Laboratory: WebGL2 helpers and small matrix math =================
 const CymGL = (() => {
   function shader(gl, type, src) {
+    // Samplers default to low precision in GLSL ES, which some mobile GPUs honor: force high for every shader.
+    src = src.replace(/^#version 300 es\s*\n/, '#version 300 es\nprecision highp sampler2D; precision highp sampler3D;\n');
     const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
     if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
       const log = gl.getShaderInfoLog(s), lines = src.split('\n');
-      const m = /ERROR: \d+:(\d+)/.exec(log || ''), ln = m ? +m[1] : 0;
+      const m = /ERROR: \d+:(\d+)/.exec(log || ''), ln = m ? +m[1] : 0; lines.splice(1, 0, '');
       throw new Error('Shader: ' + log + (ln ? '\n> ' + lines[ln - 1] : ''));
     }
     return s;

@@ -4720,7 +4720,7 @@ void main(){ float r = length(vQ); float glow = exp(-r*r*5.0)*0.55 + smoothstep(
 // generator are heard; the microphone goes to the analyser alone, so it can't feed back.
 const CymAudio = (() => {
   const FFT = 8192, BANDS = [[30, 140], [140, 450], [450, 1500], [1500, 6000]];
-  let ctx = null, inBus = null, hp = null, lp = null, sens = null, an = null, out = null;
+  let ctx = null, inBus = null, hp = null, lp = null, sens = null, an = null, out = null, anL = null, anR = null;
   let td = null, mag = null, prevMag = null;
   let micStream = null, micNode = null, fileEl = null, fileNode = null, gen = null;
   let source = 'gen';
@@ -4740,6 +4740,11 @@ const CymAudio = (() => {
     sens = ctx.createGain();
     an = ctx.createAnalyser(); an.fftSize = FFT; an.smoothingTimeConstant = 0; an.minDecibels = -130; an.maxDecibels = 0;
     inBus.connect(hp); hp.connect(lp); lp.connect(sens); sens.connect(an);
+    // left and right waveforms for the oscilloscope (a mono source leaves the right one silent)
+    const split = ctx.createChannelSplitter(2); sens.connect(split);
+    anL = ctx.createAnalyser(); anR = ctx.createAnalyser(); anL.fftSize = anR.fftSize = 2048;
+    split.connect(anL, 0); split.connect(anR, 1);
+    A.tdL = new Float32Array(2048); A.tdR = new Float32Array(2048);
     out = ctx.createGain(); out.gain.value = 1; out.connect(ctx.destination);   // what you hear (file, generator)
     td = new Float32Array(FFT); mag = new Float32Array(FFT / 2); prevMag = new Float32Array(FFT / 2); A.td = td;
     applyFilters();
@@ -4883,7 +4888,16 @@ const CymAudio = (() => {
     cand.sort((x, y) => y.db - x.db);
     const peaks = [];
     for (const c of cand) { if (peaks.length >= 12) break; if (peaks.every(q => Math.abs(q.f - c.f) > Math.max(3 * binHz(), 0.06 * Math.min(q.f, c.f)))) peaks.push(c); }
-    // Strongest frequency in each band (bass, low mids, mids, highs), so melody and bass both get a voice.
+    A.bandDb = BANDS.map(([f1, f2]) => { let e = 0, n = 0; for (let i = Math.max(1, Math.floor(f1 / binHz())); i < Math.min(FFT / 2 - 1, Math.ceil(f2 / binHz())); i++) { e += Math.pow(10, mag[i] / 10); n++; } return 10 * Math.log10(e / Math.max(1, n) + 1e-20); });
+    if (anL) { anL.getFloatTimeDomainData(A.tdL); anR.getFloatTimeDomainData(A.tdR); }
+    // 64 log-spaced bins from 40 Hz to 8 kHz, 0..1 (for spectrum displays)
+    if (!A.spec) A.spec = new Float32Array(64);
+    for (let b = 0; b < 64; b++) {
+      const f1 = 40 * Math.pow(200, b / 64), f2 = 40 * Math.pow(200, (b + 1) / 64);
+      let m = -200; for (let i = Math.max(1, Math.floor(f1 / binHz())); i <= Math.min(FFT / 2 - 1, Math.ceil(f2 / binHz())); i++) m = Math.max(m, mag[i]);
+      A.spec[b] = Math.max(0, Math.min(1, (m + 95) / 70));
+    }
+        // Strongest frequency in each band (bass, low mids, mids, highs), so melody and bass both get a voice.
     A.bands = BANDS.map(([f1, f2]) => {
       let bi = -1, bm = -200;
       for (let i = Math.max(lo + 1, Math.floor(f1 / binHz())); i < Math.min(hi - 1, Math.ceil(f2 / binHz())); i++) if (mag[i] > bm && mag[i] >= mag[i - 1] && mag[i] >= mag[i + 1]) { bm = mag[i]; bi = i; }
@@ -4993,10 +5007,12 @@ const CymCouple = {
 // ================= Cymatic Laboratory: WebGL2 helpers and small matrix math =================
 const CymGL = (() => {
   function shader(gl, type, src) {
+    // Samplers default to low precision in GLSL ES, which some mobile GPUs honor: force high for every shader.
+    src = src.replace(/^#version 300 es\s*\n/, '#version 300 es\nprecision highp sampler2D; precision highp sampler3D;\n');
     const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
     if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
       const log = gl.getShaderInfoLog(s), lines = src.split('\n');
-      const m = /ERROR: \d+:(\d+)/.exec(log || ''), ln = m ? +m[1] : 0;
+      const m = /ERROR: \d+:(\d+)/.exec(log || ''), ln = m ? +m[1] : 0; lines.splice(1, 0, '');
       throw new Error('Shader: ' + log + (ln ? '\n> ' + lines[ln - 1] : ''));
     }
     return s;
@@ -5915,7 +5931,8 @@ const CymRender = (() => {
       gl.uniform1i(P.bg.u.uPat, V.bgPat); gl.uniform1f(P.bg.u.uPatT, V.patT); gl.uniform1f(P.bg.u.uPatAmt, V.patAmt);
       gl.drawArrays(gl.TRIANGLES, 0, 3); gl.depthMask(true);
       const env = V.env;
-      if (env === 'liquid' || env === 'plate') {
+      if (V.visObj) { V.visObj.draw(this, view, VP, V, V.visP); }
+      else if (env === 'liquid' || env === 'plate') {
         // container
         const ck = env + V.shape + V.sides;
         if (ck !== this.contKey) { this.setData(this.cont, containerMesh(V.shape, V.sides, env === 'plate' ? 'plate' : 'dish')); this.contKey = ck; }
@@ -6023,6 +6040,542 @@ const CymRender = (() => {
   return { Renderer };
 })();
 
+// ================= Cymatic Laboratory: music visuals =================
+// Living Geometry (reaction-diffusion), Liquid Light (fluid with dye), Kaleidoscope (a mirror view of the 2D ones),
+// Oscilloscope (3D Lissajous with trails), Particles (magnetic fields or a flock), Strange Attractors and Vector
+// Dreamscape. Every one takes the same audio features F each frame:
+//   F.e[0..3] band energies (bass, low mids, mids, highs) 0..1, F.level, F.punch, F.beat, F.hue, F.tdL/F.tdR waveforms,
+//   F.spec (64 log bins), F.t seconds.
+// Nothing here rotates on its own or moves the viewer unless a setting asks for it.
+const CymVis = (() => {
+  const { program, FULL_VS, target, free, bindTex, M } = CymGL;
+  const TAU = Math.PI * 2;
+  const hash = n => { const x = Math.sin(n * 127.1) * 43758.5453; return x - Math.floor(x); };
+  const fmt = () => CymSim.fmt === 'rgba32f' ? 'rgba32f' : 'rgba16f';
+
+  // ---------- shared: the round window that shows 2D visuals (and the kaleidoscope) ----------
+  const WIN_VS = `#version 300 es
+  layout(location = 0) in vec3 aP; uniform mat4 uVP, uM; out vec2 vP;
+  void main() { vP = aP.xy * 1.06; gl_Position = uVP * uM * vec4(aP.xy * 1.06, 0.0, 1.0); }`;
+  const WIN_FS = `#version 300 es
+  precision highp float; in vec2 vP; out vec4 o;
+  uniform sampler2D uT; uniform int uKind, uKal, uMirror, uRec; uniform float uN, uRot, uZoom, uLightMul, uGlow, uSrcScale;
+  uniform vec2 uOff; uniform vec3 uC0, uC1, uC2, uRim;
+  vec2 kal(vec2 p) {
+    float r = length(p), a = atan(p.y, p.x) + uRot, seg = 6.2831853 / uN;
+    a = mod(a, seg); if (uMirror == 1) a = abs(a - seg * 0.5);
+    if (uRec == 1) { float k = 2.4; r = pow(k, fract(log(max(r, 1e-4)) / log(k) + uZoom)) / k; }   // nested copies, endlessly
+    return vec2(cos(a), sin(a)) * r;
+  }
+  vec3 pal(float v) { return v < 0.5 ? mix(uC0, uC1, v * 2.0) : mix(uC1, uC2, v * 2.0 - 1.0); }
+  void main() {
+    float r = length(vP);
+    if (r > 1.06) discard;
+    if (r > 1.0) { o = vec4(uRim * (0.6 + 0.4 * smoothstep(1.06, 1.0, r)) * uLightMul, 1.0); return; }   // the window's rim
+    vec2 p = vP;
+    if (uKal == 1) p = kal(p);
+    vec2 uv = p * 0.5 * uSrcScale + 0.5 + uOff;
+    vec2 tx = 1.0 / vec2(textureSize(uT, 0));
+    vec3 col;
+    if (uKind == 0) {   // reaction-diffusion: color by concentration, embossed by its slope
+      float v = texture(uT, uv).g, vx = texture(uT, uv + vec2(tx.x, 0)).g - texture(uT, uv - vec2(tx.x, 0)).g, vy = texture(uT, uv + vec2(0, tx.y)).g - texture(uT, uv - vec2(0, tx.y)).g;
+      vec3 n = normalize(vec3(-vx * 6.0, -vy * 6.0, 1.0)); float l = 0.55 + 0.45 * dot(n, normalize(vec3(-0.4, 0.5, 0.75)));
+      float t = smoothstep(0.05, 0.42, v);
+      col = pal(t) * l + pow(max(dot(n, normalize(vec3(-0.3, 0.4, 1.0))), 0.0), 40.0) * 0.35 * t;
+      col += pal(t) * t * t * uGlow;
+    } else {            // dye (liquid light) or phosphor trace: saturating color, bright where colors meet
+      vec3 d = texture(uT, uv).rgb;
+      float lx = dot(texture(uT, uv + vec2(tx.x, 0)).rgb - texture(uT, uv - vec2(tx.x, 0)).rgb, vec3(0.33)), ly = dot(texture(uT, uv + vec2(0, tx.y)).rgb - texture(uT, uv - vec2(0, tx.y)).rgb, vec3(0.33));
+      col = 1.0 - exp(-d * 1.8);
+      col += vec3(1.0) * smoothstep(0.08, 0.5, length(vec2(lx, ly))) * 0.25 * (1.0 + uGlow);
+    }
+    col *= smoothstep(1.0, 0.985, r);
+    o = vec4(col * uLightMul, 1.0);
+  }`;
+  let winProg = null, winVao = null;
+  function drawWindow(gl, VP, Mm, tex, kind, V, kal) {
+    if (!winProg) {
+      winProg = program(gl, WIN_VS, WIN_FS); winVao = gl.createVertexArray(); const b = gl.createBuffer();
+      gl.bindVertexArray(winVao); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, -1, 0, 1, 1, 0, -1, 1, 0]), gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0); gl.bindVertexArray(null);
+    }
+    const u = winProg.u; gl.useProgram(winProg.p); gl.disable(gl.BLEND);
+    gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, Mm);
+    bindTex(gl, 0, tex); gl.uniform1i(u.uT, 0); gl.uniform1i(u.uKind, kind);
+    gl.uniform1i(u.uKal, kal ? 1 : 0); gl.uniform1f(u.uN, kal ? kal.n : 6); gl.uniform1f(u.uRot, kal ? kal.rot : 0); gl.uniform1i(u.uMirror, kal && kal.mirror ? 1 : 0);
+    gl.uniform1i(u.uRec, kal && kal.rec ? 1 : 0); gl.uniform1f(u.uZoom, kal ? kal.zoom : 0); gl.uniform1f(u.uSrcScale, kal ? kal.scale : 1); gl.uniform2fv(u.uOff, kal ? kal.off : [0, 0]);
+    gl.uniform1f(u.uLightMul, V.lightMul); gl.uniform1f(u.uGlow, V.glow);
+    gl.uniform3fv(u.uC0, V.pal[0]); gl.uniform3fv(u.uC1, V.pal[1]); gl.uniform3fv(u.uC2, V.pal[2]); gl.uniform3fv(u.uRim, [0.09, 0.1, 0.13]);
+    gl.bindVertexArray(winVao); gl.drawArrays(gl.TRIANGLES, 0, 6); gl.bindVertexArray(null);
+  }
+
+  // ---------- Living Geometry: Gray-Scott reaction-diffusion ----------
+  const RD_FS = `#version 300 es
+  precision highp float; uniform sampler2D uS; uniform float uF, uK, uVar; uniform vec4 uSeed[4]; uniform int uNs; out vec4 o;
+  vec2 T(ivec2 q, ivec2 n) { return texelFetch(uS, (q + n) % n, 0).rg; }
+  void main() {
+    ivec2 p = ivec2(gl_FragCoord.xy), n = textureSize(uS, 0);
+    vec2 c = T(p, n);
+    vec2 L = -c + 0.2 * (T(p + ivec2(1, 0), n) + T(p - ivec2(1, 0), n) + T(p + ivec2(0, 1), n) + T(p - ivec2(0, 1), n))
+      + 0.05 * (T(p + ivec2(1, 1), n) + T(p + ivec2(-1, 1), n) + T(p + ivec2(1, -1), n) + T(p + ivec2(-1, -1), n));
+    vec2 uv = (vec2(p) + 0.5) / vec2(n);
+    float k = uK + uVar * 0.0025 * sin(uv.x * 6.2832) * cos(uv.y * 6.2832);   // a little variety across the window
+    float r = c.r * c.g * c.g;
+    vec2 nc = clamp(c + vec2(1.0 * L.r - r + uF * (1.0 - c.r), 0.5 * L.g + r - (uF + k) * c.g), 0.0, 1.0);
+    for (int i = 0; i < 4; i++) { if (i >= uNs) break; vec2 d = uv - uSeed[i].xy; d -= round(d); if (length(d) < uSeed[i].z) nc.g = max(nc.g, uSeed[i].w); }
+    o = vec4(nc, 0.0, 1.0);
+  }`;
+  const RD_PATTERNS = { coral: [0.0545, 0.062], mitosis: [0.0367, 0.0649], worms: [0.078, 0.061], spots: [0.03, 0.062], maze: [0.029, 0.057], waves: [0.014, 0.045] };
+  class RD {
+    constructor(gl, n) {
+      this.gl = gl; this.n = n; this.prog = program(gl, FULL_VS, RD_FS); this.vao = gl.createVertexArray();
+      const d = new Float32Array(n * n * 4);
+      for (let i = 0; i < n * n; i++) { d[i * 4] = 1; d[i * 4 + 3] = 1; }
+      for (let s = 0; s < 140; s++) { const cx = Math.random() * n | 0, cy = Math.random() * n | 0, r = 3 + Math.random() * 5;
+        for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) if (x * x + y * y <= r * r) { const i = (((cy + y) % n + n) % n) * n + (((cx + x) % n + n) % n); d[i * 4 + 1] = 0.6; } }
+      const f = fmt(); this.S = [target(gl, n, n, f, d, gl.LINEAR), target(gl, n, n, f, d, gl.LINEAR)]; this.cur = 0;
+    }
+    update(dt, F, P) {
+      const gl = this.gl, pr = this.prog, u = pr.u, base = RD_PATTERNS[P.pattern] || RD_PATTERNS.coral, m = P.mod;
+      // music: bass feeds growth, highs raise the kill rate (dissolution), mids speed it all up, beats plant seeds
+      const fF = base[0] + Math.max(0, F.e[0] - 0.3) * 0.004 * m, kK = base[1] + Math.max(-0.0015, Math.min(0.0005, (F.e[3] - 0.5) * 0.0015 * m));   // bass feeds, highs nudge toward dissolving, never past the living range
+      const seeds = new Float32Array(16); let ns = 0;
+      this.since = (this.since || 0) + dt;
+      if ((F.beat && P.seeds) || this.since > 2.5) { this.since = 0; const k = Math.min(4, 1 + Math.floor(F.punch / 3)); for (let i = 0; i < k; i++) seeds.set([Math.random(), Math.random(), 0.01 + 0.02 * Math.random(), 0.5], 4 * ns++); }
+      const steps = Math.round(P.speed * (0.6 + 0.8 * F.e[2]) * Math.min(2, dt * 60));
+      gl.bindVertexArray(this.vao); gl.useProgram(pr.p); gl.viewport(0, 0, this.n, this.n); gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
+      gl.uniform1f(u.uF, Math.max(0.005, fF)); gl.uniform1f(u.uK, Math.max(0.03, kK)); gl.uniform1f(u.uVar, 1); gl.uniform1i(u.uS, 0);
+      for (let s = 0; s < steps; s++) {
+        gl.uniform1i(u.uNs, s === 0 ? ns : 0); gl.uniform4fv(u.uSeed, seeds);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.S[1 - this.cur].fb); bindTex(gl, 0, this.S[this.cur].t); gl.drawArrays(gl.TRIANGLES, 0, 3); this.cur = 1 - this.cur;
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+    get tex() { return this.S[this.cur].t; }
+    draw(R, view, VP, V) { drawWindow(this.gl, VP, V.model, this.tex, 0, V, null); }
+    dispose() { this.S.forEach(r => free(this.gl, r)); }
+  }
+
+  // ---------- Liquid Light: stable fluids with colored dye ----------
+  const FL = {
+    advect: `#version 300 es
+    precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uVel, uSrc; uniform vec2 uTx; uniform float uDt, uDiss;
+    void main() { vec2 c = vUv - uDt * texture(uVel, vUv).xy * uTx; o = texture(uSrc, c) / (1.0 + uDiss * uDt); }`,
+    splat: `#version 300 es
+    precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uT; uniform vec2 uPt; uniform vec3 uCol; uniform float uR;
+    void main() { vec2 p = vUv - uPt; o = vec4(texture(uT, vUv).rgb + exp(-dot(p, p) / uR) * uCol, 1.0); }`,
+    curl: `#version 300 es
+    precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uVel; uniform vec2 uTx;
+    void main() { float L = texture(uVel, vUv - vec2(uTx.x, 0)).y, R = texture(uVel, vUv + vec2(uTx.x, 0)).y, T = texture(uVel, vUv + vec2(0, uTx.y)).x, B = texture(uVel, vUv - vec2(0, uTx.y)).x;
+      o = vec4(0.5 * (R - L - T + B), 0, 0, 1); }`,
+    vort: `#version 300 es
+    precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uVel, uCurl; uniform vec2 uTx; uniform float uC, uDt;
+    void main() { float L = texture(uCurl, vUv - vec2(uTx.x, 0)).x, R = texture(uCurl, vUv + vec2(uTx.x, 0)).x, T = texture(uCurl, vUv + vec2(0, uTx.y)).x, B = texture(uCurl, vUv - vec2(0, uTx.y)).x, C = texture(uCurl, vUv).x;
+      vec2 f = 0.5 * vec2(abs(T) - abs(B), abs(R) - abs(L)); f /= length(f) + 1e-4; f *= uC * C; f.y *= -1.0;
+      o = vec4(texture(uVel, vUv).xy + f * uDt, 0, 1); }`,
+    div: `#version 300 es
+    precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uVel; uniform vec2 uTx;
+    void main() { vec2 C = texture(uVel, vUv).xy; float L = texture(uVel, vUv - vec2(uTx.x, 0)).x, R = texture(uVel, vUv + vec2(uTx.x, 0)).x, T = texture(uVel, vUv + vec2(0, uTx.y)).y, B = texture(uVel, vUv - vec2(0, uTx.y)).y;
+      if (vUv.x - uTx.x < 0.0) L = -C.x; if (vUv.x + uTx.x > 1.0) R = -C.x; if (vUv.y + uTx.y > 1.0) T = -C.y; if (vUv.y - uTx.y < 0.0) B = -C.y;
+      o = vec4(0.5 * (R - L + T - B), 0, 0, 1); }`,
+    pres: `#version 300 es
+    precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uP, uDiv; uniform vec2 uTx;
+    void main() { float L = texture(uP, vUv - vec2(uTx.x, 0)).x, R = texture(uP, vUv + vec2(uTx.x, 0)).x, T = texture(uP, vUv + vec2(0, uTx.y)).x, B = texture(uP, vUv - vec2(0, uTx.y)).x;
+      o = vec4((L + R + B + T - texture(uDiv, vUv).x) * 0.25, 0, 0, 1); }`,
+    grad: `#version 300 es
+    precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uP, uVel; uniform vec2 uTx;
+    void main() { float L = texture(uP, vUv - vec2(uTx.x, 0)).x, R = texture(uP, vUv + vec2(uTx.x, 0)).x, T = texture(uP, vUv + vec2(0, uTx.y)).x, B = texture(uP, vUv - vec2(0, uTx.y)).x;
+      o = vec4(texture(uVel, vUv).xy - vec2(R - L, T - B), 0, 1); }`,
+    fade: `#version 300 es
+    precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uT; uniform float uK; void main() { o = texture(uT, vUv) * uK; }`
+  };
+  const PALETTES = {
+    psychedelic: ['#ff2fb4', '#ffd400', '#00e5ff', '#ff7a00'], ink: ['#1f4bff', '#00c2a8', '#8a2bff', '#e8f0ff'],
+    fire: ['#ff3d00', '#ffb300', '#ff006a', '#fff2b0'], ocean: ['#00bcd4', '#1de9b6', '#2962ff', '#b2ebf2'], sunset: ['#ff5e62', '#ff9966', '#c86dd7', '#ffe29f']
+  };
+  const hex3 = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+  class Fluid {
+    constructor(gl, nv, nd) {
+      this.gl = gl; this.nv = nv; this.nd = nd; this.vao = gl.createVertexArray();
+      this.p = {}; for (const k in FL) this.p[k] = program(gl, FULL_VS, FL[k]);
+      const f = 'rgba16f', mk = n => [target(gl, n, n, f, null, gl.LINEAR), target(gl, n, n, f, null, gl.LINEAR)];
+      this.vel = mk(nv); this.dye = mk(nd); this.pres = mk(nv); this.divT = target(gl, nv, nv, f, null, gl.LINEAR); this.curlT = target(gl, nv, nv, f, null, gl.LINEAR);
+      this.t = 0;
+    }
+    pass(name, dst, n, set) { const gl = this.gl, pr = this.p[name]; gl.useProgram(pr.p); gl.viewport(0, 0, n, n); set(pr.u); gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fb); gl.drawArrays(gl.TRIANGLES, 0, 3); }
+    swap(pair) { pair.reverse(); }
+    splat(x, y, vx, vy, col, r) {
+      const gl = this.gl;
+      this.pass('splat', this.vel[1], this.nv, u => { bindTex(gl, 0, this.vel[0].t); gl.uniform1i(u.uT, 0); gl.uniform2f(u.uPt, x, y); gl.uniform3f(u.uCol, vx, vy, 0); gl.uniform1f(u.uR, r); }); this.swap(this.vel);
+      this.pass('splat', this.dye[1], this.nd, u => { bindTex(gl, 0, this.dye[0].t); gl.uniform1i(u.uT, 0); gl.uniform2f(u.uPt, x, y); gl.uniform3fv(u.uCol, col); gl.uniform1f(u.uR, r); }); this.swap(this.dye);
+    }
+    update(dt, F, P) {
+      const gl = this.gl, nv = this.nv, txv = [1 / nv, 1 / nv]; dt = Math.min(0.033, dt); this.t += dt;
+      gl.bindVertexArray(this.vao); gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
+      const pal = (PALETTES[P.palette] || PALETTES.psychedelic).map(hex3);
+      // one emitter per band, each on its own side, aimed inward and swaying slowly; strength follows the band
+      const EM = [[0.5, 0.12, 90], [0.12, 0.55, -10], [0.88, 0.55, 190], [0.5, 0.88, 270]];
+      EM.forEach(([x, y, ang], i) => {
+        const e = F.e[i]; if (e < 0.08) return;
+        const a = (ang + 28 * Math.sin(this.t * (0.31 + 0.17 * i) + i * 1.7)) * Math.PI / 180, sp = Math.pow(e, 1.5) * 900 * P.force;
+        this.splat(x, y, Math.cos(a) * sp, Math.sin(a) * sp, pal[i].map(c => c * e * 0.35 * P.ink), 0.0006 + 0.0012 * e);
+      });
+      if (F.beat) { const x = 0.3 + 0.4 * Math.random(), y = 0.3 + 0.4 * Math.random(), a = Math.random() * TAU, sp = 600 * P.force * Math.min(2.5, 0.6 + F.punch / 4);
+        this.splat(x, y, Math.cos(a) * sp, Math.sin(a) * sp, pal[(Math.random() * 4) | 0].map(c => c * 0.7 * P.ink), 0.0025); }
+      // the fluid: curl, vorticity, divergence-free projection, then carry velocity and dye along
+      this.pass('curl', this.curlT, nv, u => { bindTex(gl, 0, this.vel[0].t); gl.uniform1i(u.uVel, 0); gl.uniform2fv(u.uTx, txv); });
+      this.pass('vort', this.vel[1], nv, u => { bindTex(gl, 0, this.vel[0].t); bindTex(gl, 1, this.curlT.t); gl.uniform1i(u.uVel, 0); gl.uniform1i(u.uCurl, 1); gl.uniform2fv(u.uTx, txv); gl.uniform1f(u.uC, 25 * P.swirl); gl.uniform1f(u.uDt, dt); }); this.swap(this.vel);
+      this.pass('div', this.divT, nv, u => { bindTex(gl, 0, this.vel[0].t); gl.uniform1i(u.uVel, 0); gl.uniform2fv(u.uTx, txv); });
+      this.pass('fade', this.pres[1], nv, u => { bindTex(gl, 0, this.pres[0].t); gl.uniform1i(u.uT, 0); gl.uniform1f(u.uK, 0.8); }); this.swap(this.pres);
+      for (let i = 0; i < 18; i++) { this.pass('pres', this.pres[1], nv, u => { bindTex(gl, 0, this.pres[0].t); bindTex(gl, 1, this.divT.t); gl.uniform1i(u.uP, 0); gl.uniform1i(u.uDiv, 1); gl.uniform2fv(u.uTx, txv); }); this.swap(this.pres); }
+      this.pass('grad', this.vel[1], nv, u => { bindTex(gl, 0, this.pres[0].t); bindTex(gl, 1, this.vel[0].t); gl.uniform1i(u.uP, 0); gl.uniform1i(u.uVel, 1); gl.uniform2fv(u.uTx, txv); }); this.swap(this.vel);
+      this.pass('advect', this.vel[1], nv, u => { bindTex(gl, 0, this.vel[0].t); gl.uniform1i(u.uVel, 0); gl.uniform1i(u.uSrc, 0); gl.uniform2fv(u.uTx, txv); gl.uniform1f(u.uDt, dt); gl.uniform1f(u.uDiss, 0.2); }); this.swap(this.vel);
+      this.pass('advect', this.dye[1], this.nd, u => { bindTex(gl, 0, this.vel[0].t); bindTex(gl, 1, this.dye[0].t); gl.uniform1i(u.uVel, 0); gl.uniform1i(u.uSrc, 1); gl.uniform2fv(u.uTx, txv); gl.uniform1f(u.uDt, dt); gl.uniform1f(u.uDiss, P.fade); }); this.swap(this.dye);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+    get tex() { return this.dye[0].t; }
+    draw(R, view, VP, V) { drawWindow(this.gl, VP, V.model, this.tex, 1, V, null); }
+    dispose() { [...this.vel, ...this.dye, ...this.pres, this.divT, this.curlT].forEach(r => free(this.gl, r)); }
+  }
+
+  // ---------- thick glowing lines, drawn entirely on the GPU from a data texture ----------
+  // Each row of uPos is one polyline (xyz, w = 1 to draw, -1 = gap). Color comes from uCol (same layout) or, for
+  // ring-buffer trails, from a gradient by age.
+  const LN_VS = `#version 300 es
+  uniform highp sampler2D uPos, uCol; uniform mat4 uVP, uM; uniform vec2 uRes; uniform float uWidth; uniform int uW, uH, uHead, uAge;
+  uniform vec3 uC0, uC1; out vec4 vC; out float vS;
+  void main() {
+    int seg = gl_VertexID / 6, k = gl_VertexID % 6, row = seg / (uW - 1), i = seg % (uW - 1);
+    vec4 a = texelFetch(uPos, ivec2(i, row), 0), b = texelFetch(uPos, ivec2(i + 1, row), 0);
+    vec4 ca = uVP * uM * vec4(a.xyz, 1.0), cb = uVP * uM * vec4(b.xyz, 1.0);
+    if (a.w < 0.0 || b.w < 0.0 || ca.w < 0.02 || cb.w < 0.02) { gl_Position = vec4(2, 2, 2, 1); return; }
+    vec2 d = (cb.xy / cb.w - ca.xy / ca.w) * uRes; d = length(d) > 1e-5 ? normalize(d) : vec2(1, 0);
+    vec2 nrm = vec2(-d.y, d.x);
+    bool endB = k == 2 || k == 3 || k == 5; float side = (k == 1 || k == 4 || k == 5) ? 1.0 : -1.0;
+    vec4 c = endB ? cb : ca;
+    c.xy += nrm * side * uWidth / uRes * c.w;
+    gl_Position = c; vS = side;
+    if (uAge == 1) { float age = float((uHead - row + uH) % uH) / float(uH); float f = pow(1.0 - age, 2.2); vC = vec4(mix(uC0, uC1, age) * f, f); }
+    else vC = texelFetch(uCol, ivec2(endB ? i + 1 : i, row), 0) * (endB ? b.w : a.w);
+  }`;
+  const LN_FS = `#version 300 es
+  precision highp float; in vec4 vC; in float vS; out vec4 o; uniform float uLightMul, uGlow;
+  void main() { float e = 1.0 - vS * vS; o = vec4(vC.rgb * (0.35 + 0.65 * e) * (1.0 + uGlow) * uLightMul, vC.a * e); }`;
+  let lnProg = null, lnVao = null;
+  class Lines {
+    constructor(gl, W, H, withCol) {
+      this.gl = gl; this.W = W; this.H = H; this.pos = new Float32Array(W * H * 4); this.col = withCol ? new Float32Array(W * H * 4) : null;
+      this.tp = CymGL.tex(gl, W, H, 'rgba32f', this.pos); this.tc = withCol ? CymGL.tex(gl, W, H, 'rgba32f', this.col) : null;
+      if (!lnProg) { lnProg = program(gl, LN_VS, LN_FS); lnVao = gl.createVertexArray(); }
+    }
+    upload(rowFrom, rows) {
+      const gl = this.gl, W = this.W, r0 = rowFrom ?? 0, n = rows ?? this.H;
+      gl.bindTexture(gl.TEXTURE_2D, this.tp); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, r0, W, n, gl.RGBA, gl.FLOAT, this.pos.subarray(r0 * W * 4, (r0 + n) * W * 4));
+      if (this.col) { gl.bindTexture(gl.TEXTURE_2D, this.tc); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, r0, W, n, gl.RGBA, gl.FLOAT, this.col.subarray(r0 * W * 4, (r0 + n) * W * 4)); }
+    }
+    draw(VP, Mm, res, width, V, opt) {
+      const gl = this.gl, u = lnProg.u;
+      gl.useProgram(lnProg.p); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE); gl.depthMask(false);
+      gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, Mm); gl.uniform2fv(u.uRes, res); gl.uniform1f(u.uWidth, width);
+      gl.uniform1i(u.uW, this.W); gl.uniform1i(u.uH, this.H); gl.uniform1i(u.uHead, opt?.head ?? 0); gl.uniform1i(u.uAge, opt?.age ? 1 : 0);
+      gl.uniform3fv(u.uC0, opt?.c0 || [1, 1, 1]); gl.uniform3fv(u.uC1, opt?.c1 || [1, 1, 1]); gl.uniform1f(u.uLightMul, V.lightMul); gl.uniform1f(u.uGlow, V.glow);
+      bindTex(gl, 0, this.tp); gl.uniform1i(u.uPos, 0); if (this.tc) { bindTex(gl, 1, this.tc); gl.uniform1i(u.uCol, 1); } else { bindTex(gl, 1, this.tp); gl.uniform1i(u.uCol, 1); }
+      gl.bindVertexArray(lnVao); gl.drawArrays(gl.TRIANGLES, 0, (this.W - 1) * (opt?.rows ?? this.H) * 6);
+      gl.depthMask(true); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.bindVertexArray(null);
+    }
+  }
+  const viewRes = gl => { const v = gl.getParameter(gl.VIEWPORT); return [v[2], v[3]]; };
+
+  // ---------- Oscilloscope: the waveform itself, drawn in three dimensions ----------
+  // x = left channel, y = right channel (or the signal a moment earlier, if mono), z = the signal twice that delay
+  // earlier. A pure tone draws a ring, two tones a Lissajous knot, a voice or a chord a tangled sculpture.
+  function scopePoints(F, P, n, out, off, g) {
+    const L = F.tdL, Rr = F.tdR, N = L.length, tau = Math.max(1, Math.round(P.delay / 1000 * F.rate)), stride = Math.max(1, Math.floor((N - 2 * tau) / n));
+    let rr = 0; for (let i = 0; i < N; i += 8) rr += Rr[i] * Rr[i];
+    const stereo = rr / (N / 8) > 1e-7 && P.stereo;
+    for (let i = 0; i < n; i++) {
+      const j = 2 * tau + i * stride, x = L[j], y = stereo ? Rr[j] : L[j - tau], z = L[j - 2 * tau];
+      out[off + i * 4] = x * g; out[off + i * 4 + 1] = y * g; out[off + i * 4 + 2] = z * g; out[off + i * 4 + 3] = 1;
+    }
+  }
+  function scopeGain(F, st) {
+    let s = 0; const L = F.tdL; for (let i = 0; i < L.length; i += 4) s += L[i] * L[i];
+    const rms = Math.sqrt(s / (L.length / 4)), want = 0.55 / Math.max(rms * 2.2, 0.002);
+    st.g = st.g ? st.g + (want - st.g) * 0.08 : want; return Math.min(st.g, 400);
+  }
+  class Scope {
+    constructor(gl) { this.gl = gl; this.n = 512; this.lines = null; this.head = 0; this.st = {}; }
+    update(dt, F, P) {
+      const H = Math.max(4, Math.min(64, P.trail | 0));
+      if (!this.lines || this.lines.H !== H) { this.lines = new Lines(this.gl, this.n, H, false); this.head = 0; }
+      if (!F.tdL) return;
+      this.head = (this.head + 1) % H;
+      scopePoints(F, P, this.n, this.lines.pos, this.head * this.n * 4, scopeGain(F, this.st) * P.gain);
+      this.lines.upload(this.head, 1);
+    }
+    draw(R, view, VP, V) { if (this.lines) this.lines.draw(VP, V.model, viewRes(this.gl), V.lineW, { lightMul: V.lightMul * 0.3, glow: V.glow }, { age: true, head: this.head, c0: V.tint, c1: V.tint2 }); }
+  }
+  // The same trace on a phosphor screen (for the kaleidoscope): it fades a little every frame, like a real scope.
+  class Scope2D {
+    constructor(gl, n) {
+      this.gl = gl; this.n = n; this.T = [target(gl, n, n, 'rgba16f', null, gl.LINEAR), target(gl, n, n, 'rgba16f', null, gl.LINEAR)]; this.cur = 0;
+      this.fade = program(gl, FULL_VS, FL.fade); this.vao = gl.createVertexArray(); this.lines = new Lines(gl, 512, 1, false); this.st = {};
+      this.proj = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);   // flatten z
+    }
+    update(dt, F, P, tint, tint2) {
+      const gl = this.gl, n = this.n;
+      gl.bindVertexArray(this.vao); gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); gl.useProgram(this.fade.p); gl.viewport(0, 0, n, n);
+      bindTex(gl, 0, this.T[this.cur].t); gl.uniform1i(this.fade.u.uT, 0); gl.uniform1f(this.fade.u.uK, Math.pow(0.9, 60 * dt * 64 / Math.max(4, P.trail)));
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.T[1 - this.cur].fb); gl.drawArrays(gl.TRIANGLES, 0, 3); this.cur = 1 - this.cur;
+      if (F.tdL) {
+        scopePoints(F, P, 512, this.lines.pos, 0, scopeGain(F, this.st) * P.gain * 1.4); this.lines.upload(0, 1);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.T[this.cur].fb); gl.viewport(0, 0, n, n);
+        this.lines.draw(this.proj, M.ident(), [n, n], 1.6, { lightMul: 0.5, glow: 0 }, { age: true, head: 0, c0: tint, c1: tint2 });
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+    get tex() { return this.T[this.cur].t; }
+  }
+
+  // ---------- Particles: magnetic fields, or a flock ----------
+  const PART_HEAD = `#version 300 es
+  precision highp float;
+  uniform sampler2D uP, uV; uniform float uDt, uT, uSeed; uniform vec4 uE; uniform float uBeat, uMode, uK1, uK2, uK3, uSpeed;
+  layout(location = 0) out vec4 oP; layout(location = 1) out vec4 oV;
+  float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233)) + uSeed) * 43758.5453); }
+  vec3 rnd3(vec2 id) { return vec3(hash(id), hash(id + 3.1), hash(id + 7.7)) * 2.0 - 1.0; }`;
+  const FIELD_FS = PART_HEAD + `
+  // four sources, one per band: bass attracts, low mids and mids are opposite vortices, highs repel and stir
+  const vec3 S0 = vec3(0.0, -0.45, 0.0), S1 = vec3(-0.55, 0.25, 0.2), S2 = vec3(0.55, 0.25, -0.2), S3 = vec3(0.0, 0.55, 0.0);
+  void main() {
+    vec2 id = gl_FragCoord.xy; vec4 P = texelFetch(uP, ivec2(id), 0), V = texelFetch(uV, ivec2(id), 0);
+    vec3 p = P.xyz, v = V.xyz;
+    if (P.w <= 0.0 || hash(id * 0.71) < 0.0015) { oP = vec4(rnd3(id) * 0.9, 1.0); oV = vec4(0); return; }
+    vec3 a = vec3(0);
+    vec3 d0 = S0 - p; a += d0 / (dot(d0, d0) + 0.25) * (0.1 + uE.x * 1.0) * uK1;
+    vec3 d1 = p - S1; a += cross(normalize(vec3(0.3, 1.0, 0.1)), d1) / (dot(d1, d1) + 0.08) * (0.1 + uE.y * 1.8) * uK2;
+    vec3 d2 = p - S2; a += cross(normalize(vec3(-0.2, -1.0, 0.3)), d2) / (dot(d2, d2) + 0.08) * (0.1 + uE.z * 1.8) * uK2;
+    vec3 d3 = p - S3; a += d3 / (dot(d3, d3) + 0.08) * uE.w * 1.2 * uK3;
+    a += vec3(sin(p.y * 4.0 + uT * 0.9), sin(p.z * 4.0 + uT * 1.1), sin(p.x * 4.0 + uT * 0.7)) * (0.05 + uE.w * 0.6) * uK3;
+    a += normalize(p + 1e-4) * uBeat * 3.0;
+    a -= p * max(0.0, length(p) - 1.0) * 4.0;
+    v = (v + a * uDt * uSpeed) * pow(0.35, uDt);
+    oP = vec4(p + v * uDt * uSpeed, 1.0); oV = vec4(v, length(v));
+  }`;
+  // Flock: every particle sees the average heading and crowding of its neighborhood through a coarse 32^3 grid.
+  const FLOCK_FS = PART_HEAD + `
+  uniform sampler2D uG;
+  vec4 cell(ivec3 c) { c = clamp(c, ivec3(0), ivec3(31)); return texelFetch(uG, ivec2((c.z % 8) * 32 + c.x, (c.z / 8) * 32 + c.y), 0); }
+  void main() {
+    vec2 id = gl_FragCoord.xy; vec4 P = texelFetch(uP, ivec2(id), 0), V = texelFetch(uV, ivec2(id), 0);
+    vec3 p = P.xyz, v = V.xyz;
+    if (P.w <= 0.0) { oP = vec4(rnd3(id) * 0.8, 1.0); oV = vec4(rnd3(id + 1.3) * 0.3, 0); return; }
+    ivec3 c = ivec3(clamp((p + 1.2) / 2.4 * 32.0, 0.0, 31.0));
+    vec4 g = cell(c); float dens = g.w; vec3 avg = dens > 0.5 ? g.xyz / dens : v;
+    vec3 grad = vec3(cell(c + ivec3(1,0,0)).w - cell(c - ivec3(1,0,0)).w, cell(c + ivec3(0,1,0)).w - cell(c - ivec3(0,1,0)).w, cell(c + ivec3(0,0,1)).w - cell(c - ivec3(0,0,1)).w);
+    float coh = (0.4 + uE.x * 2.5) * uK1, sep = (0.3 + uE.w * 3.0) * uK3, swirl = (0.2 + uE.y * 2.0 + uE.z) * uK2;
+    vec3 a = (avg - v) * 1.6;                                                     // alignment
+    a += normalize(grad + 1e-5) * coh * smoothstep(0.0, 3.0, length(grad));      // cohesion: toward the crowd
+    a -= normalize(grad + 1e-5) * sep * smoothstep(6.0, 18.0, dens);            // separation: away when too crowded
+    a += cross(vec3(0, 1, 0), p) * swirl;                                         // the music turns the flock
+    a += normalize(p + 1e-4) * uBeat * 6.0;                                       // beats scatter it
+    a -= p * max(0.0, length(p) - 0.9) * 6.0;                                     // stay in view
+    v += a * uDt;
+    float sp = length(v), lo = 0.25 + uE.x * 0.3, hi = 0.9 + uE.w * 0.8; v *= clamp(sp, lo, hi) / max(sp, 1e-4);
+    oP = vec4(p + v * uDt * uSpeed, 1.0); oV = vec4(v, sp);
+  }`;
+  const SPLAT_VS = `#version 300 es
+  uniform sampler2D uP, uV; uniform int uW; out vec4 vV;
+  void main() {
+    ivec2 t = ivec2(gl_VertexID % uW, gl_VertexID / uW); vec3 p = texelFetch(uP, t, 0).xyz; vV = vec4(texelFetch(uV, t, 0).xyz, 1.0);
+    ivec3 c = ivec3(clamp((p + 1.2) / 2.4 * 32.0, 0.0, 31.0)); vec2 px = vec2((c.z % 8) * 32 + c.x, (c.z / 8) * 32 + c.y) + 0.5;
+    gl_Position = vec4(px / vec2(256.0, 128.0) * 2.0 - 1.0, 0.0, 1.0); gl_PointSize = 1.0;
+  }`;
+  const SPLAT_FS = `#version 300 es
+  precision highp float; in vec4 vV; out vec4 o; void main() { o = vV; }`;
+  const PT_VS = `#version 300 es
+  uniform sampler2D uP, uV; uniform int uW; uniform mat4 uVP, uM; uniform float uSize, uView, uVis; uniform vec3 uC0, uC1; uniform vec4 uCtr;
+  out vec3 vC; out float vA;
+  void main() {
+    ivec2 t = ivec2(gl_VertexID % uW, gl_VertexID / uW); vec4 P = texelFetch(uP, t, 0); float s = texelFetch(uV, t, 0).w;
+    vec3 p = (P.xyz - uCtr.xyz) * uCtr.w;
+    if (uVis > 0.5) p = vec3(p.x, p.z, -p.y);   // attractors: z up
+    vec4 c = uVP * uM * vec4(p, 1.0); gl_Position = c;
+    float k = clamp(s * 1.2, 0.0, 1.0); vC = mix(uC1, uC0, k); vA = 0.35 + 0.65 * k;
+    gl_PointSize = clamp(uSize * uView / max(c.w, 0.02), 1.0, 24.0);
+  }`;
+  const PT_FS = `#version 300 es
+  precision highp float; in vec3 vC; in float vA; out vec4 o; uniform float uLightMul, uGlow;
+  void main() { vec2 d = gl_PointCoord - 0.5; float r = dot(d, d) * 4.0; if (r > 1.0) discard; o = vec4(vC * vA * (0.9 + uGlow) * uLightMul, exp(-r * 2.5) * vA); }`;
+  let ptProg = null;
+  function drawPoints(gl, VP, Mm, P, Vt, W, count, size, view, V, ctr, attr) {
+    if (!ptProg) ptProg = program(gl, PT_VS, PT_FS);
+    const u = ptProg.u; gl.useProgram(ptProg.p); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE); gl.depthMask(false);
+    gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, Mm); gl.uniform1i(u.uW, W); gl.uniform1f(u.uSize, size); gl.uniform1f(u.uView, view.pxScale);
+    gl.uniform3fv(u.uC0, V.tint); gl.uniform3fv(u.uC1, V.tint2); gl.uniform4fv(u.uCtr, ctr || [0, 0, 0, 1]); gl.uniform1f(u.uVis, attr ? 1 : 0);
+    gl.uniform1f(u.uLightMul, V.lightMul); gl.uniform1f(u.uGlow, V.glow);
+    bindTex(gl, 0, P); bindTex(gl, 1, Vt); gl.uniform1i(u.uP, 0); gl.uniform1i(u.uV, 1);
+    gl.bindVertexArray(V._emptyVao); gl.drawArrays(gl.POINTS, 0, count);
+    gl.depthMask(true); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  }
+  // particle state: position and velocity textures, ping-ponged together through one framebuffer (two outputs)
+  function mrtPair(gl, W, H) {
+    const mk = () => { const p = CymGL.tex(gl, W, H, 'rgba32f', null), v = CymGL.tex(gl, W, H, 'rgba32f', null), fb = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, p, 0); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, v, 0);
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]); gl.bindFramebuffer(gl.FRAMEBUFFER, null); return { p, v, fb }; };
+    return [mk(), mk()];
+  }
+  class Swarm {
+    constructor(gl, count) {
+      this.gl = gl; this.W = 128; this.H = Math.max(1, Math.ceil(count / 128)); this.count = this.W * this.H;
+      this.S = mrtPair(gl, this.W, this.H); this.cur = 0; this.vao = gl.createVertexArray(); this.t = 0;
+      this.field = program(gl, FULL_VS, FIELD_FS); this.flock = program(gl, FULL_VS, FLOCK_FS); this.splat = program(gl, SPLAT_VS, SPLAT_FS);
+      this.grid = target(gl, 256, 128, 'rgba16f');
+    }
+    update(dt, F, P) {
+      const gl = this.gl, src = this.S[this.cur], dst = this.S[1 - this.cur]; dt = Math.min(0.033, dt); this.t += dt;
+      gl.bindVertexArray(this.vao); gl.disable(gl.DEPTH_TEST);
+      if (P.mode === 'flock') {   // splat everyone's velocity into the grid first
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.grid.fb); gl.viewport(0, 0, 256, 128); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.useProgram(this.splat.p);
+        bindTex(gl, 0, src.p); bindTex(gl, 1, src.v); gl.uniform1i(this.splat.u.uP, 0); gl.uniform1i(this.splat.u.uV, 1); gl.uniform1i(this.splat.u.uW, this.W);
+        gl.drawArrays(gl.POINTS, 0, this.count); gl.disable(gl.BLEND);
+      } else gl.disable(gl.BLEND);
+      const pr = P.mode === 'flock' ? this.flock : this.field, u = pr.u;
+      gl.useProgram(pr.p); gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fb); gl.viewport(0, 0, this.W, this.H);
+      bindTex(gl, 0, src.p); bindTex(gl, 1, src.v); bindTex(gl, 2, this.grid.t); gl.uniform1i(u.uP, 0); gl.uniform1i(u.uV, 1); if (u.uG) gl.uniform1i(u.uG, 2);
+      gl.uniform1f(u.uDt, dt); gl.uniform1f(u.uT, this.t); gl.uniform1f(u.uSeed, Math.random() * 100); gl.uniform4fv(u.uE, F.e);
+      gl.uniform1f(u.uBeat, F.beat ? Math.min(2, F.punch / 4) : 0); gl.uniform1f(u.uK1, P.k1); gl.uniform1f(u.uK2, P.k2); gl.uniform1f(u.uK3, P.k3); gl.uniform1f(u.uSpeed, P.speed);
+      gl.drawArrays(gl.TRIANGLES, 0, 3); this.cur = 1 - this.cur; gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+    draw(R, view, VP, V) { V._emptyVao = R.empty; const s = this.S[this.cur]; drawPoints(this.gl, VP, V.model, s.p, s.v, this.W, this.count, 0.013 * V.scale, view, V); }
+  }
+
+  // ---------- Strange attractors ----------
+  // Particles follow the attractor's equations (midpoint steps). The music moves one parameter across the point where
+  // the system tips between order and chaos; mids speed the flow; beats knock particles off and they fall back in.
+  const ATTR = {
+    lorenz: { c: [0, 0, 25], s: 1 / 24, dt: 0.006, f: 'vec3(10.0 * (x.y - x.x), x.x * (uA - x.z) - x.y, x.x * x.y - 2.6667 * x.z)', a: e => 20 + 16 * e },
+    rossler: { c: [0, 0, 6], s: 1 / 13, dt: 0.03, f: 'vec3(-x.y - x.z, x.x + 0.2 * x.y, 0.2 + x.z * (x.x - uA))', a: e => 2.5 + 6.5 * e },
+    aizawa: { c: [0, 0, 0.6], s: 0.62, dt: 0.012, f: 'vec3((x.z - 0.7) * x.x - 3.5 * x.y, 3.5 * x.x + (x.z - 0.7) * x.y, 0.6 + 0.95 * x.z - x.z * x.z * x.z / 3.0 - (x.x * x.x + x.y * x.y) * (1.0 + uA * x.z) + 0.1 * x.z * x.x * x.x * x.x)', a: e => 0.05 + 0.45 * e },
+    thomas: { c: [0, 0, 0], s: 0.26, dt: 0.06, f: 'vec3(sin(x.y) - uA * x.x, sin(x.z) - uA * x.y, sin(x.x) - uA * x.z)', a: e => 0.33 - 0.15 * e },
+    halvorsen: { c: [-3, -3, -3], s: 1 / 9, dt: 0.006, f: 'vec3(-uA * x.x - 4.0 * x.y - 4.0 * x.z - x.y * x.y, -uA * x.y - 4.0 * x.z - 4.0 * x.x - x.z * x.z, -uA * x.z - 4.0 * x.x - 4.0 * x.y - x.x * x.x)', a: e => 2.3 - 0.6 * e }
+  };
+  const ATTR_FS = f => PART_HEAD + `
+  uniform float uA, uRes; uniform vec4 uCtr;
+  vec3 F(vec3 x) { return ${f}; }
+  void main() {
+    vec2 id = gl_FragCoord.xy; vec4 P = texelFetch(uP, ivec2(id), 0); vec3 x = P.xyz;
+    bool bad = P.w <= 0.0 || any(isnan(x)) || length((x - uCtr.xyz) * uCtr.w) > 4.0 || hash(id * 0.37) < uRes;
+    if (bad) { x = uCtr.xyz + rnd3(id) / uCtr.w * 0.6; oP = vec4(x, 1.0); oV = vec4(0); return; }
+    vec3 k1 = F(x), xm = x + k1 * uDt * 0.5, k2 = F(xm);
+    vec3 nx = x + k2 * uDt;
+    nx += rnd3(id + uT) * uBeat * 0.08 / uCtr.w;
+    oP = vec4(nx, 1.0); oV = vec4(k2, length(k2) * uCtr.w * 0.35);
+  }`;
+  class Attractor {
+    constructor(gl, count) {
+      this.gl = gl; this.W = 128; this.H = Math.max(1, Math.ceil(count / 128)); this.count = this.W * this.H;
+      this.S = mrtPair(gl, this.W, this.H); this.cur = 0; this.vao = gl.createVertexArray(); this.progs = {}; this.sys = ''; this.t = 0; this.a = null;
+    }
+    update(dt, F, P) {
+      const gl = this.gl, A = ATTR[P.system] || ATTR.lorenz; this.t += dt;
+      if (!this.progs[P.system]) this.progs[P.system] = program(gl, FULL_VS, ATTR_FS(A.f));
+      const reset = this.sys !== P.system; this.sys = P.system;
+      const target_ = A.a(Math.min(1, F.e[0] * P.mod + (1 - P.mod) * 0.6));
+      this.a = this.a === null || reset ? target_ : this.a + (target_ - this.a) * Math.min(1, dt * 1.5);   // glide between order and chaos
+      const pr = this.progs[P.system], u = pr.u, src = this.S[this.cur], dst = this.S[1 - this.cur];
+      gl.bindVertexArray(this.vao); gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); gl.useProgram(pr.p);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fb); gl.viewport(0, 0, this.W, this.H);
+      bindTex(gl, 0, src.p); bindTex(gl, 1, src.v); gl.uniform1i(u.uP, 0); gl.uniform1i(u.uV, 1);
+      const steps = Math.max(2, Math.round(P.speed * (3 + 4 * F.e[2])));
+      gl.uniform1f(u.uDt, A.dt * (0.5 + 0.5 * Math.min(2, P.speed))); gl.uniform1f(u.uA, this.a); gl.uniform4f(u.uCtr, ...A.c, A.s);
+      gl.uniform1f(u.uRes, reset ? 1 : 0.0015); gl.uniform1f(u.uT, this.t); gl.uniform1f(u.uSeed, Math.random() * 100);
+      gl.uniform1f(u.uBeat, F.beat ? Math.min(2, F.punch / 4) : 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3); this.cur = 1 - this.cur;
+      for (let s = 1; s < steps; s++) {   // extra steps without beats or re-seeding
+        const a2 = this.S[this.cur], b2 = this.S[1 - this.cur];
+        gl.bindFramebuffer(gl.FRAMEBUFFER, b2.fb); bindTex(gl, 0, a2.p); bindTex(gl, 1, a2.v); gl.uniform1f(u.uRes, 0); gl.uniform1f(u.uBeat, 0);
+        gl.drawArrays(gl.TRIANGLES, 0, 3); this.cur = 1 - this.cur;
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null); this.A = A;
+    }
+    draw(R, view, VP, V) { V._emptyVao = R.empty; const s = this.S[this.cur], A = this.A || ATTR.lorenz; drawPoints(this.gl, VP, V.model, s.p, s.v, this.W, this.count, 0.011 * V.scale, view, V, [...A.c, A.s], true); }
+  }
+
+  // ---------- Vector Dreamscape ----------
+  // A fixed floor grid (your anchor), a spectrum wall, ribbons, pulsing wire shapes and a hexagon tunnel, all glowing
+  // lines. Travel (flying into the tunnel) is off unless you turn it on, at the speed you choose.
+  const POLY = {
+    oct: { v: [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]], e: [[0, 2], [0, 3], [0, 4], [0, 5], [1, 2], [1, 3], [1, 4], [1, 5], [2, 4], [2, 5], [3, 4], [3, 5]] },
+    cube: { v: [[-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1], [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]].map(p => p.map(c => c * 0.62)), e: [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]] },
+    tet: { v: [[1, 1, 1], [-1, -1, 1], [-1, 1, -1], [1, -1, -1]].map(p => p.map(c => c * 0.7)), e: [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]] }
+  };
+  class Vector {
+    constructor(gl) { this.gl = gl; this.W = 96; this.H = 96; this.lines = new Lines(gl, this.W, this.H, true); this.travel = 0; this.t = 0; this.hist = []; this.pulse = 0; }
+    update(dt, F, P, pal) {
+      this.t += dt; const W = this.W, pos = this.lines.pos, col = this.lines.col; let row = 0;
+      pos.fill(-1); col.fill(0);
+      const put = (pts, c, alpha) => { if (row >= this.H) return; const o = row * W * 4; pts.slice(0, W).forEach((p, i) => { pos.set([p[0], p[1], p[2], 1], o + i * 4); col.set([c[0] * (alpha ?? 1), c[1] * (alpha ?? 1), c[2] * (alpha ?? 1), alpha ?? 1], o + i * 4); }); row++; };
+      const sp = P.travel * (P.musicTravel ? 0.4 + 1.2 * F.level : 1);
+      this.travel += sp * dt;
+      this.pulse = Math.max(F.beat ? Math.min(1, F.punch / 4) : 0, this.pulse - dt * 3);
+      const e = F.e, c = pal;
+      // floor grid: still unless you're travelling
+      if (P.grid) {
+        const zoff = this.travel % 0.5;
+        for (let i = -6; i <= 6; i++) put([[i * 0.5, -1, 2], [i * 0.5, -1, -8]], [0.1, 0.35, 0.55], 0.55);
+        for (let j = 0; j < 20; j++) { const z = 2 - j * 0.5 + zoff; put([[-3, -1, z], [3, -1, z]], [0.1, 0.35, 0.55], 0.55 * Math.max(0, 1 - j / 20)); }
+      }
+      // spectrum wall: newest row at the bottom, older rows climbing (64 log-frequency columns poke toward you)
+      if (P.wall && F.spec) {
+        this.hist.unshift(Array.from(F.spec)); if (this.hist.length > 14) this.hist.pop();
+        this.hist.forEach((sp_, k) => {
+          const pts = []; for (let b = 0; b < 64; b++) { const x = -1.5 + 3 * b / 63, a = sp_[b]; pts.push([x, -0.55 + k * 0.1 + a * 0.22, -2.2 + a * 0.35]); }
+          put(pts, c[k % 4], Math.pow(1 - k / 14, 1.3));
+        });
+      }
+      // ribbons: one per band, their size and shape set by that band
+      if (P.ribbons) for (let b = 0; b < 4; b++) {
+        const pts = [], r = 0.35 + e[b] * 0.55, ph = this.t * (0.21 + b * 0.07);
+        for (let i = 0; i < 90; i++) { const th = i / 89 * TAU; pts.push([Math.sin(th * (2 + b) + ph) * r * 1.2, 0.15 + Math.sin(th * (3 + (b % 2)) + ph * 1.3) * 0.35 * (0.4 + e[b]), -1.4 + Math.cos(th * (1 + b) - ph) * r * 0.5]); }
+        put(pts, c[b], 0.6 + 0.4 * e[b]);
+      }
+      // wire shapes: they swell with the bass and jolt on beats (spin only if you ask for it)
+      if (P.shapes) [['oct', [-1.25, 0.25, -1.6], 0], ['cube', [1.25, 0.25, -1.6], 1], ['tet', [0, 0.75, -2.0], 2]].forEach(([k, at, i]) => {
+        const s = 0.22 * (1 + e[0] * 0.7 + this.pulse * 0.5), ang = this.t * P.spin * (i % 2 ? 1 : -1), ca = Math.cos(ang), sa = Math.sin(ang);
+        POLY[k].v.length; POLY[k].e.forEach(([a, b]) => { const tr = v => [at[0] + (v[0] * ca - v[2] * sa) * s, at[1] + v[1] * s, at[2] + (v[0] * sa + v[2] * ca) * s];
+          put([tr(POLY[k].v[a]), tr(POLY[k].v[b])], c[(i + 1) % 4], 0.9); });
+      });
+      // hexagon tunnel ahead of you: each ring breathes with one band
+      if (P.tunnel) for (let j = 0; j < 14; j++) {
+        const z = -3 - ((j * 0.7 - this.travel) % 9.8 + 9.8) % 9.8, rr = 1.3 + e[j % 4] * 0.35 + this.pulse * 0.2 * (j % 2), pts = [];
+        for (let k = 0; k <= 6; k++) { const a = k / 6 * TAU + Math.PI / 6; pts.push([Math.cos(a) * rr * 1.3, 0.1 + Math.sin(a) * rr, z]); }
+        put(pts, c[j % 4], Math.max(0.15, 1 - (-z - 3) / 9.8));
+      }
+      this.lines.upload(0, this.H);
+    }
+    draw(R, view, VP, V) { this.lines.draw(VP, V.model, viewRes(this.gl), V.lineW * 0.6, { lightMul: V.lightMul * 0.7, glow: V.glow }, null); }
+  }
+
+  // ---------- Kaleidoscope: any of the 2D visuals, seen through mirrors ----------
+  class Kaleido {
+    constructor(gl) { this.gl = gl; this.src = null; this.kind = ''; this.zoom = 0; }
+    update(dt, F, P, L, sub) {
+      if (this.kind !== P.src) { this.src?.dispose?.(); this.src = P.src === 'rd' ? new RD(this.gl, 256) : P.src === 'scope' ? new Scope2D(this.gl, 512) : new Fluid(this.gl, 128, 256); this.kind = P.src; }
+      if (P.src === 'scope') this.src.update(dt, F, sub.scope, sub.tint, sub.tint2); else this.src.update(dt, F, P.src === 'rd' ? sub.rd : sub.fluid);
+      this.zoom = (this.zoom + P.zoom * dt) % 1000;
+    }
+    draw(R, view, VP, V, P) {
+      const kal = { n: P.n, rot: P.rot * Math.PI / 180, mirror: P.mirror, rec: P.rec, zoom: this.zoom, scale: 0.8, off: [0.08, 0.05] };
+      drawWindow(this.gl, VP, V.model, this.src.tex, this.kind === 'rd' ? 0 : 1, V, kal);
+    }
+  }
+
+  return { RD, Fluid, Scope, Swarm, Attractor, Vector, Kaleido, PALETTES, RD_PATTERNS, ATTR, hex3 };
+})();
+
 // ================= Cymatic Laboratory: controller =================
 const CymLab = (() => {
   const { M, Q } = CymGL, TAU = Math.PI * 2;
@@ -6039,9 +6592,19 @@ const CymLab = (() => {
     illum: { mode: 'continuous', phase: 0, drift: 15, pat: 1, patAmt: 0.5 },
     flick: { on: false, hz: 8, duty: 0.5, intensity: 0.35, phase: 0, target: 'scene' },
     med: { sweep: 'off', lo: 160, hi: 320, period: 90, trans: 6, breath: false, mins: 15 },
+    rd: { pattern: 'coral', speed: 20, mod: 1, seeds: true },
+    fluid: { palette: 'psychedelic', force: 1, ink: 1, swirl: 1, fade: 0.35 },
+    kal: { src: 'fluid', n: 8, mirror: true, rec: false, zoom: 0, rot: 0 },
+    scope: { delay: 2.5, trail: 36, gain: 1, stereo: true, width: 2.5 },
+    swarm: { mode: 'field', count: 16384, speed: 1, k1: 1, k2: 1, k3: 1 },
+    attr: { system: 'lorenz', count: 16384, speed: 1, mod: 1 },
+    vector: { palette: 'psychedelic', travel: 0, musicTravel: false, spin: 0, grid: true, wall: true, ribbons: true, shapes: true, tunnel: true },
     perf: { res: 256, quality: 'auto', diag: false }
   };
   const clone = o => JSON.parse(JSON.stringify(o));
+  const VIS_ENVS = ['rd', 'fluid', 'kal', 'scope', 'swarm', 'attr', 'vector'], WIN_ENVS = ['rd', 'fluid', 'kal'];
+  const ENV_NAMES = { liquid: 'Liquid', volume: 'Volume', plate: 'Chladni plate', rd: 'Living Geometry', fluid: 'Liquid Light', kal: 'Kaleidoscope', scope: 'Oscilloscope', swarm: 'Particles', attr: 'Strange Attractor', vector: 'Vector Dreamscape' };
+  const isVis = () => VIS_ENVS.includes(L.env);
   const merge = (a, b) => { for (const k in b) { if (b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && a[k] && typeof a[k] === 'object') merge(a[k], b[k]); else a[k] = b[k]; } return a; };
   const L = merge(clone(DEF), store.get('gf-cym-last') || {});
   if (!store.get('gf-cym-last')) { L.audio.pitch = state.pitch || 200; L.audio.vol = state.toneVol ?? 35; L.audio.gmode = state.bin ? 'bin' : state.mono ? 'mono' : state.iso ? 'iso' : 'single'; if (L.audio.gmode !== 'single' && L.audio.gmode !== 'iso') L.audio.beat = Math.min(40, state.hz || 10); }
@@ -6050,6 +6613,7 @@ const CymLab = (() => {
   // Music presets share their sound settings: band coupling, song source, beat ripples.
   const M_LIQ = (lo, hi, tap) => ({ audio: { source: 'file', smooth: 0.3, taps: true, tapStrength: tap ?? 2.2 }, couple: { mode: 'bands', squeeze: true, mapLo: 35, mapHi: 4000, simLo: lo, simHi: hi, strength: 1.3 } });
   const M_PLATE = (lo, hi) => ({ audio: { source: 'file', smooth: 0.3, taps: true }, couple: { mode: 'bands', squeeze: true, mapLo: 35, mapHi: 4000, simLo: lo, simHi: hi, strength: 1.2 } });
+  const M_VIS = () => ({ audio: { source: 'file', smooth: 0.3, taps: true } });
   const M_BAND = () => ({ audio: { source: 'file', smooth: 0.3, taps: true }, couple: { mode: 'bands', squeeze: false, strength: 1.2 } });
   const PRESETS = [
     // ---- Music: made for songs (choose one under Sound source). Each tunes one medium to react to a full mix. ----
@@ -6086,6 +6650,36 @@ const CymLab = (() => {
     { group: 'music', name: 'Open Sky', note: 'No walls at all: standing waves from the song hang in open space as colored glow.',
       cfg: { env: 'volume', volume: { shape: 'free', size: 3, vis: 'fog', qty: 'intensity', q: 25, scale: 1 }, ...M_BAND(),
         look: { tint: '#b48cff', tint2: '#3dd6ff', glow: 0.5, bg: 'void' }, view: { spin: 0.03, pitch: 0.3 } } },
+    { group: 'music', name: 'Alien Culture', note: 'A living culture grows coral-like cells. Bass feeds it, highs dissolve it, beats seed new colonies.',
+      cfg: { env: 'rd', rd: { pattern: 'coral', speed: 22, mod: 1, seeds: true }, ...M_VIS(), look: { tint: '#2de0b0', tint2: '#f3ff9a', glow: 0.4, react: true, bg: 'void' }, view: { yaw: 0, pitch: 0 } } },
+    { group: 'music', name: 'Mitosis', note: 'Cells divide and divide again in time with the bass, and dissolve on bright, busy passages.',
+      cfg: { env: 'rd', rd: { pattern: 'mitosis', speed: 22, mod: 0.8, seeds: true }, ...M_VIS(), look: { tint: '#ff5fa8', tint2: '#fff0f7', glow: 0.5, react: false, bg: 'void' }, view: { yaw: 0, pitch: 0 } } },
+    { group: 'music', name: 'Liquid Light Show', note: 'Four colored inks, one per band, poured from four sides and swirled by the music, like a 1960s overhead projector show.',
+      cfg: { env: 'fluid', fluid: { palette: 'psychedelic', force: 1, ink: 1, swirl: 1, fade: 0.35 }, ...M_VIS(), look: { glow: 0.4, bg: 'void' }, view: { yaw: 0, pitch: 0 } } },
+    { group: 'music', name: 'Ink Bloom', note: 'Deep blue and violet inks that linger and curl slowly into each other.',
+      cfg: { env: 'fluid', fluid: { palette: 'ink', force: 0.7, ink: 1.2, swirl: 1.8, fade: 0.12 }, ...M_VIS(), look: { glow: 0.3, bg: 'void' }, view: { yaw: 0, pitch: 0 } } },
+    { group: 'music', name: 'Kaleidoscope', note: 'The liquid light show seen through eight mirrored segments.',
+      cfg: { env: 'kal', kal: { src: 'fluid', n: 8, mirror: true, rec: false, zoom: 0, rot: 0 }, fluid: { palette: 'psychedelic', force: 1.1, ink: 1.1, swirl: 1.2, fade: 0.3 }, ...M_VIS(), look: { glow: 0.4, bg: 'void' }, view: { yaw: 0, pitch: 0 } } },
+    { group: 'music', name: 'Living Mandala', note: 'A growing cell culture mirrored six ways and nested inside itself.',
+      cfg: { env: 'kal', kal: { src: 'rd', n: 6, mirror: true, rec: true, zoom: 0, rot: 0 }, rd: { pattern: 'coral', speed: 22, mod: 1, seeds: true }, ...M_VIS(), look: { tint: '#9b7bff', tint2: '#ffe9a8', glow: 0.5, react: true, bg: 'void' }, view: { yaw: 0, pitch: 0 } } },
+    { group: 'music', name: 'Phosphor Mandala', note: 'The waveform traced on a glowing phosphor screen, mirrored ten ways.',
+      cfg: { env: 'kal', kal: { src: 'scope', n: 10, mirror: true, rec: false, zoom: 0, rot: 0 }, scope: { delay: 2.5, trail: 30, gain: 1, stereo: true, width: 2.5 }, ...M_VIS(), look: { tint: '#57f2ff', tint2: '#ff4fd8', glow: 0.5, bg: 'void' }, view: { yaw: 0, pitch: 0 } } },
+    { group: 'music', name: 'Hyperdimensional Scope', note: 'The sound wave itself as a glowing 3D sculpture, leaving trails as it changes. Grab it and look inside.',
+      cfg: { env: 'scope', scope: { delay: 2.5, trail: 36, gain: 1, stereo: true, width: 2.5 }, ...M_VIS(), look: { tint: '#57f2ff', tint2: '#ff4fd8', glow: 0.6, bg: 'void' }, view: { yaw: 0.5, pitch: 0.3 } } },
+    { group: 'music', name: 'Magnetic Universe', note: 'Thousands of particles in invisible fields: the bass pulls, the mids spin opposite vortices, the highs push and stir.',
+      cfg: { env: 'swarm', swarm: { mode: 'field', count: 24576, speed: 1, k1: 1, k2: 1, k3: 1 }, ...M_VIS(), look: { tint: '#8fd6ff', tint2: '#ff3df2', glow: 0.5, bg: 'void' }, view: { yaw: 0.4, pitch: 0.25 } } },
+    { group: 'music', name: 'Swarm', note: 'A living flock. The bass draws it into one body, the highs scatter it, the mids turn it, every beat bursts it apart.',
+      cfg: { env: 'swarm', swarm: { mode: 'flock', count: 16384, speed: 1, k1: 1, k2: 1, k3: 1 }, ...M_VIS(), look: { tint: '#ffd36b', tint2: '#ff5e3a', glow: 0.5, bg: 'night' }, view: { yaw: 0.4, pitch: 0.25 } } },
+    { group: 'music', name: 'Lorenz Dance', note: 'The Lorenz butterfly. The bass pushes it back and forth across the edge of chaos.',
+      cfg: { env: 'attr', attr: { system: 'lorenz', count: 24576, speed: 1, mod: 1 }, ...M_VIS(), look: { tint: '#7cf3ff', tint2: '#ff4fa8', glow: 0.5, bg: 'void' }, view: { yaw: 0.3, pitch: 0.2 } } },
+    { group: 'music', name: 'Aizawa Bloom', note: 'A glowing seed-pod shape that opens and tightens with the bass.',
+      cfg: { env: 'attr', attr: { system: 'aizawa', count: 24576, speed: 1, mod: 1 }, ...M_VIS(), look: { tint: '#c8ff7a', tint2: '#3d7bff', glow: 0.5, bg: 'void' }, view: { yaw: 0.3, pitch: 0.2 } } },
+    { group: 'music', name: 'Thomas Lattice', note: 'A cyclically symmetric attractor: loud bass tips it into chaos, quiet passages fold it into orbits.',
+      cfg: { env: 'attr', attr: { system: 'thomas', count: 24576, speed: 1, mod: 1 }, ...M_VIS(), look: { tint: '#ffb36b', tint2: '#8f6bff', glow: 0.5, bg: 'void' }, view: { yaw: 0.3, pitch: 0.2 } } },
+    { group: 'music', name: 'Vector Dreamscape', note: 'Neon ribbons, a spectrum wall, pulsing wire shapes and a hexagon tunnel around you. You stay still unless you turn on travel.',
+      cfg: { env: 'vector', vector: { palette: 'psychedelic', travel: 0 }, ...M_VIS(), look: { glow: 0.4, bg: 'void' }, view: { yaw: 0, pitch: 0 } } },
+    { group: 'music', name: 'Vector Flight', note: 'The dreamscape with travel on: you drift into the tunnel, faster when the music is loud. Left stick sets the speed; pull it back to stop.',
+      cfg: { env: 'vector', vector: { palette: 'sunset', travel: 0.5, musicTravel: true }, ...M_VIS(), look: { glow: 0.4, bg: 'void' }, view: { yaw: 0, pitch: 0 } } },
     // ---- Explore: single tones and physics showcases ----
     { group: 'explore', name: 'Liquid Mandala', note: 'Water in a round dish shaken at 60 Hz: Faraday waves settle into a ring-bound mandala.',
       cfg: { env: 'liquid', liquid: { fluid: 'water', size: 90, depth: 4, shape: 'circle', accel: 1.6, wall: 0.08, nl: 0.7, scale: 0.25 }, audio: { source: 'gen', pitch: 240, gmode: 'single' }, look: { mat: 0, bg: 'night', tint: '#8fd3ff' }, illum: { mode: 'continuous' }, view: { mag: 1 } } },
@@ -6147,7 +6741,16 @@ const CymLab = (() => {
     try { R = new CymRender.Renderer(gl); } catch (e) { err = e.message; return false; }
     return true;
   }
+  const visObjs = {};
+  function ensureVis() {
+    const e = L.env, parts = Math.round(QUAL[qi].parts * (xrMode ? 0.75 : 1.5));
+    let o = visObjs[e];
+    if (e === 'swarm' || e === 'attr') { const want = Math.min(L[e].count, parts); if (o && Math.abs(o.count - want) > 2048) { o = null; } if (!o) o = e === 'swarm' ? new CymVis.Swarm(gl, want) : new CymVis.Attractor(gl, want); }
+    if (!o) o = e === 'rd' ? new CymVis.RD(gl, 256) : e === 'fluid' ? new CymVis.Fluid(gl, 128, 256) : e === 'kal' ? new CymVis.Kaleido(gl) : e === 'scope' ? new CymVis.Scope(gl) : new CymVis.Vector(gl);
+    visObjs[e] = o; return o;
+  }
   function ensureSim() {
+    if (isVis()) { try { ensureVis(); } catch (er) { console.error(er); toast('This visual could not start: ' + er.message); } return; }
     if (L.env === 'liquid' || L.env === 'plate') {
       const kind = L.env === 'plate' ? 'plate' : 'liquid';
       const N = kind === 'plate' ? (live.plateN || 64) : L.perf.res;
@@ -6280,8 +6883,29 @@ const CymLab = (() => {
       }
       if (V.vis === 'particles' && vparts && live.modes.length && speed > 0) vparts.update(vfield, live.cph, V.shape, Math.min(0.05, dt * speed), V.pull ?? 4, V.jit ?? 0.08, Math.max(0.05, live.vgain), src === 'gen' ? 0.0005 : 0.0015);
       live.slowmo = 1; live.steps = 0;
+    } else if (isVis()) {
+      const o = visObjs[L.env] || ensureVis(), F = features(A, src, dt);
+      if (speed > 0) {
+        const vdt = dt * speed;
+        if (L.env === 'kal') o.update(vdt, F, L.kal, L, { rd: L.rd, fluid: L.fluid, scope: L.scope, tint: hexC(L.look.tint), tint2: hexC(L.look.tint2) });
+        else if (L.env === 'vector') o.update(vdt, F, L.vector, (CymVis.PALETTES[L.vector.palette] || CymVis.PALETTES.psychedelic).map(CymVis.hex3).map(c => L.look.react ? reactTint(c) : c));
+        else o.update(vdt, F, L[L.env]);
+      }
+      live.slowmo = 1; live.steps = 0; live.F = F;
     }
   }
+  // Audio features every music visual shares: energy per band (relative to its own recent peak), beats, color.
+  function features(A, src, dt) {
+    const db = A.bandDb || [-120, -120, -120, -120];
+    live.bpk = live.bpk || [-60, -60, -60, -60]; live.be = live.be || [0, 0, 0, 0];
+    const e = db.map((d, i) => {
+      live.bpk[i] = Math.max(d, live.bpk[i] - 4 * dt);
+      const v = A.active || src === 'gen' ? Math.max(0, Math.min(1, (d - (live.bpk[i] - 30)) / 30)) : 0;
+      live.be[i] += (v - live.be[i]) * Math.min(1, dt * (v > live.be[i] ? 14 : 4)); return live.be[i];
+    });
+    return { e, level: Math.min(1, live.level || 0), punch: A.punch || 0, beat: src !== 'gen' && !!A.transient && L.audio.taps !== false, hue: live.hue, tdL: A.tdL, tdR: A.tdR, rate: A.rate || 48000, spec: A.spec, t: performance.now() / 1000 };
+  }
+  const hexC = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
   function measure() {
     try {
       const N = grid.N, buf = new Float32Array(N * 4), st = grid.display;
@@ -6325,6 +6949,7 @@ const CymLab = (() => {
     const c = [f(0), f(8), f(4)]; return base.map((v, i) => v * 0.35 + c[i] * 0.75);
   }
   function frameDesc(model, scale, light) {
+    const visObj = isVis() ? visObjs[L.env] : null;
     const lk = L.look, bg = BGS[lk.bg] || BGS.night, az = lk.lightAz * Math.PI / 180, el = lk.lightEl * Math.PI / 180;
     const env = L.env, isPlate = env === 'plate';
     const plateCol = { steel: [0.55, 0.57, 0.6], aluminum: [0.7, 0.72, 0.75], brass: [0.72, 0.55, 0.25], glass: [0.3, 0.38, 0.4], wood: [0.45, 0.3, 0.17] }[L.plate.material] || [0.5, 0.5, 0.5];
@@ -6338,6 +6963,7 @@ const CymLab = (() => {
       hScale: Math.min(live.gain, 400) * 0.5, vScale: fit.P / TAU, alpha: lk.alpha, refl: lk.refl, emis: lk.emis * (lk.react ? 0.5 + 0.6 * Math.min(1, live.level || 0) : 1), glow: lk.glow,
       tint: isPlate && lk.mat !== 8 ? plateCol : lk.react ? reactTint(hex(lk.tint)) : hex(lk.tint), tint2: hex(lk.tint2), mat: isPlate && lk.mat !== 8 ? 9 : lk.mat, qty: lk.qty, contours: lk.contours,
       plateCol, sand: isPlate ? sand : null, sandCol: hex(lk.sand), grain: lk.grain,
+      visObj, visP: L[L.env], lineW: (L.scope.width || 2.5) * (xrMode ? 1.6 : 1) * (window.devicePixelRatio > 1 ? 1.5 : 1), pal: [[0.012, 0.014, 0.025], lk.react ? reactTint(hex(lk.tint)) : hex(lk.tint), lk.react ? reactTint(hex(lk.tint2)) : hex(lk.tint2)],
       vshape: L.volume.shape, vis: L.volume.vis, vparts, field: vfield, vqty: L.volume.qty, vgain: live.vgain ?? 1, modes: live.modes, cph: live.cph, iso: L.volume.iso, steps: Math.round(QUAL[qi].steps * (xrMode ? 0.5 : 0.75)), volScale: xrMode ? (qi >= 3 ? 0.35 : 0.45) : (qi >= 3 ? 0.5 : 0.65)
     };
   }
@@ -6353,8 +6979,10 @@ const CymLab = (() => {
     const light = lightFor(refresh);
     const w = canvas.width, h = canvas.height, mag = L.view.mag, dist = (L.env === 'volume' ? 4.8 : 3.1) / mag;
     if (L.view.spin && !cam.dragging && !live.paused) L.view.yaw += L.view.spin * dt;
-    const cy = Math.cos(L.view.pitch), eye = [cam.tx + dist * cy * Math.sin(L.view.yaw), cam.ty + dist * Math.sin(L.view.pitch) + 0.02 / mag, cam.tz + dist * cy * Math.cos(L.view.yaw)];
-    const view = { view: M.look(eye, [cam.tx, cam.ty, cam.tz], [0, 1, 0]), proj: M.persp(0.75, w / h, Math.max(1e-4, dist * 0.02), 60), eye, pxScale: h / (2 * Math.tan(0.375)) };
+    const cy = Math.cos(L.view.pitch);
+    let eye = [cam.tx + dist * cy * Math.sin(L.view.yaw), cam.ty + dist * Math.sin(L.view.pitch) + 0.02 / mag, cam.tz + dist * cy * Math.cos(L.view.yaw)], look = [cam.tx, cam.ty, cam.tz];
+    if (L.env === 'vector') { eye = [0, 0, 0.6]; look = [eye[0] - Math.sin(L.view.yaw) * cy, eye[1] + Math.sin(L.view.pitch), eye[2] - Math.cos(L.view.yaw) * cy]; }
+    const view = { view: M.look(eye, look, [0, 1, 0]), proj: M.persp(0.75, w / h, Math.max(1e-4, dist * 0.02), 60), eye, pxScale: h / (2 * Math.tan(0.375)) };
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     R.draw(view, frameDesc(M.ident(), 1, light));
     adapt(dt, refresh); diag(now);
@@ -6374,6 +7002,7 @@ const CymLab = (() => {
     else if (live.ftime < target * 1.05) { fastT += dt; slowT = 0; if (fastT > 4 && qi > 0) { qi--; fastT = 0; ensureSim(); } }
     else { slowT = 0; fastT = 0; }
   }
+  const bar = v => '▮'.repeat(Math.round(v * 6)) + '▯'.repeat(6 - Math.round(v * 6));
   function diag(now) {
     if (now - (live.diagAt || 0) < 250) return; live.diagAt = now;
     const A = CymAudio.A, fit = live.fit, d = $('#cyDiag'), r = $('#cyRead');
@@ -6383,7 +7012,8 @@ const CymLab = (() => {
       parts.push(`<b>${L.audio.source === 'gen' ? 'Tone' : L.audio.source === 'mic' ? 'Mic' : 'File'}</b> ${A.active || L.audio.source === 'gen' ? '' : '(quiet)'}`);
       if (L.audio.source !== 'gen') parts.push(`level ${A.db.toFixed(0)} dB`, A.dom ? `strongest ${f(A.dom)} Hz` : '', A.f0 ? `pitch ${f(A.f0)} Hz` : '', A.harmonics.length > 1 ? `harmonics ${A.harmonics.map(h => h.n).join(' ')}` : '');
       else parts.push(CymAudio.gen ? CymAudio.gen.freqs.map(x => f(x) + ' Hz').join(' + ') : '');
-      parts.push(live.comps.length ? `drive ${live.comps.slice(0, 4).map(c => f(c.f)).join(', ')} Hz${live.comps[0].phys === false ? ' (artistic mapping)' : ''}` : 'no drive');
+      if (!isVis()) parts.push(live.comps.length ? `drive ${live.comps.slice(0, 4).map(c => f(c.f)).join(', ')} Hz${live.comps[0].phys === false ? ' (artistic mapping)' : ''}` : 'no drive');
+      if (isVis() && live.F) parts.push('bass ' + bar(live.F.e[0]) + ' low ' + bar(live.F.e[1]) + ' mid ' + bar(live.F.e[2]) + ' high ' + bar(live.F.e[3]));
       if (fit && L.env === 'liquid') parts.push(`waves ${fit.wavelength.toFixed(1)} mm (${fit.regime}) at ${f(fit.fr)} Hz`, `threshold ≈ ${fit.aThr.toFixed(2)} g`);
       if (fit && L.env === 'plate') parts.push(`bending waves ${fit.wavelength.toFixed(0)} mm`);
       if (fit && !fit.resolved && L.env !== 'volume') parts.push('<span class="warnc">finer than the grid can show: drawn at the resolution limit</span>');
@@ -6418,15 +7048,20 @@ const CymLab = (() => {
   function resetVR(pose) {
     const p = pose.transform.position, o = pose.transform.orientation;
     const f = Q.rot([o.x, o.y, o.z, o.w], [0, 0, -1]), yaw = Math.atan2(f[0], f[2]) + Math.PI;
-    vr.anchor = [p.x + Math.sin(yaw + Math.PI) * 0.5, p.y - 0.32, p.z + Math.cos(yaw + Math.PI) * 0.5];
-    vr.rot = Q.axis([0, 1, 0], yaw); vr.size = 0.18 * Math.max(1, L.view.mag) ** 0.5; vr.placed = true;
+    const fx = Math.sin(yaw + Math.PI), fz = Math.cos(yaw + Math.PI);
+    vr.rot = Q.axis([0, 1, 0], yaw); vr.placed = true; vr.kind = vrKind();
+    if (vr.kind === 'window') { vr.anchor = [p.x + fx * 1.15, p.y - 0.05, p.z + fz * 1.15]; vr.size = 0.6; }                 // a round window at eye level
+    else if (vr.kind === 'world') { vr.anchor = [p.x, p.y, p.z]; vr.size = 1; }                                                // a space around you
+    else if (vr.kind === 'object') { vr.anchor = [p.x + fx * 0.75, p.y - 0.1, p.z + fz * 0.75]; vr.size = 0.3; }             // a sculpture in front of you
+    else { vr.anchor = [p.x + fx * 0.5, p.y - 0.32, p.z + fz * 0.5]; vr.size = 0.18 * Math.max(1, L.view.mag) ** 0.5; }
   }
+  const vrKind = () => WIN_ENVS.includes(L.env) ? 'window' : L.env === 'vector' ? 'world' : ['scope', 'swarm', 'attr'].includes(L.env) ? 'object' : 'table';
   function xrFrame(now, frame) {
     if (!xr) return;
     xr.requestAnimationFrame(xrFrame);
     const dt = Math.min(0.1, (now - (lastNow || now)) / 1000); lastNow = now;
     const pose = frame.getViewerPose(xrRef); if (!pose) return;
-    if (!vr.placed) resetVR(pose);
+    if (!vr.placed || vr.kind !== vrKind()) resetVR(pose);
     const refresh = xr.frameRate || 72;
     handleInput(frame, pose, dt);
     // No automatic rotation in the headset: a turning world is a motion-sickness trigger. Orbit is flat-screen only.
@@ -6468,7 +7103,8 @@ const CymLab = (() => {
           else { L.look.mat = (L.look.mat + 1) % 9; toastVR(MAT_NAMES[L.look.mat]); } changed('look.mat'); }
       } else if (side === 'left') {
         const fy = -(ax[3] || 0), fx = ax[2] || 0;
-        if (Math.abs(fy) > 0.15 && L.audio.source === 'gen') { L.audio.pitch = Math.max(30, Math.min(2000, L.audio.pitch * Math.exp(fy * dt * 0.5))); live.sweepPitch = 0; syncAudio(); CymAudio.retuneGen(); vr.hudDirty = true; }
+        if (Math.abs(fy) > 0.15 && L.env === 'vector') { L.vector.travel = Math.max(0, Math.min(3, L.vector.travel + fy * dt * 0.8)); if (fy < 0 && L.vector.travel < 0.03) L.vector.travel = 0; vr.hudDirty = true; }
+        else if (Math.abs(fy) > 0.15 && L.audio.source === 'gen') { L.audio.pitch = Math.max(30, Math.min(2000, L.audio.pitch * Math.exp(fy * dt * 0.5))); live.sweepPitch = 0; syncAudio(); CymAudio.retuneGen(); vr.hudDirty = true; }
         if (Math.abs(fx) > 0.3) { const k = L.env === 'liquid' ? 'liquid' : null; if (k) { L.liquid.accel = Math.max(0, Math.min(4, L.liquid.accel + fx * dt * 0.6)); } else CymCouple.P.strength = L.couple.strength = Math.max(0, Math.min(3, L.couple.strength + fx * dt * 0.6)); }
         if (press(4)) { const sp = [1, 0.5, 0.25, 0.1], i = sp.indexOf(L.view.speed); L.view.speed = sp[(i + 1) % sp.length]; toastVR('Speed ×' + L.view.speed); }
         if (press(5)) { vr.hudOn = !vr.hudOn; }
@@ -6515,7 +7151,7 @@ const CymLab = (() => {
     c.font = '22px system-ui'; c.fillStyle = '#b9b3c9';
     const comps = live.comps, f = n => n >= 100 ? n.toFixed(0) : n.toFixed(1);
     const lines = [
-      `${L.env === 'liquid' ? 'Liquid' : L.env === 'plate' ? 'Chladni plate' : 'Volume'} · ${L.audio.source === 'gen' ? 'tone ' + f(L.audio.pitch) + ' Hz' : L.audio.source === 'mic' ? 'microphone' : 'audio file'}`,
+      `${ENV_NAMES[L.env]}${L.env === 'vector' ? ' · travel ' + (L.vector.travel ? L.vector.travel.toFixed(2) : 'off') : ''} · ${L.audio.source === 'gen' ? 'tone ' + f(L.audio.pitch) + ' Hz' : L.audio.source === 'mic' ? 'microphone' : 'audio file'}`,
       comps.length ? `drive ${comps.slice(0, 3).map(c => f(c.f)).join(', ')} Hz${live.slowmo > 1.05 ? ' · slow ×' + live.slowmo.toFixed(1) : ''}` : 'no drive (quiet)',
       `${live.paused ? 'PAUSED · ' : ''}speed ×${L.view.speed} · ${L.flick.on ? 'flicker ' + (live.flickHz || L.flick.hz).toFixed(1) + ' Hz' : 'no flicker'}`,
       L.perf.diag ? `${live.fps.toFixed(0)} fps · q${qi} · ${live.steps} steps` : 'grip: move · both grips: scale · L-trigger: preset'
@@ -6578,12 +7214,13 @@ const CymLab = (() => {
   const set = (p, v) => { const ks = p.split('.'), last = ks.pop(); ks.reduce((o, k) => o[k], L)[last] = v; };
   const FMT = {
     hz: v => (v >= 100 ? v.toFixed(0) : v.toFixed(1)) + ' Hz', mm: v => v + ' mm', g: v => v.toFixed(2) + ' g', pct: v => Math.round(v * 100) + '%',
-    x: v => '×' + v, db: v => v + ' dB', deg: v => v + '°', s: v => v + ' s', m: v => v + ' m', ms2: v => v.toFixed(2) + ' m/s²', cst: v => v + ' mm²/s', mnm: v => v + ' mN/m', n: v => String(v), min: v => v + ' min', dps: v => v + '°/s'
+    x: v => '×' + v, ms: v => v + ' ms', db: v => v + ' dB', deg: v => v + '°', s: v => v + ' s', m: v => v + ' m', ms2: v => v.toFixed(2) + ' m/s²', cst: v => v + ' mm²/s', mnm: v => v + ' mN/m', n: v => String(v), min: v => v + ' min', dps: v => v + '°/s'
   };
   // [section, [rows]] rows: {s: slider path, l, min, max, step, f, note, when} | {c: chips path, l, o: [[value,label]], when} | {t: toggle path, l, when}
   const SPEC = [
     ['Simulation', [
-      { c: 'env', l: 'Environment', o: [['liquid', 'Liquid'], ['volume', 'Volumetric'], ['plate', 'Chladni plate']] },
+      { c: 'env', l: 'Cymatics', o: [['liquid', 'Liquid'], ['volume', 'Volumetric'], ['plate', 'Chladni plate']] },
+      { c: 'env', l: 'Music visuals', o: [['rd', 'Living Geometry'], ['fluid', 'Liquid Light'], ['kal', 'Kaleidoscope'], ['scope', 'Oscilloscope'], ['swarm', 'Particles'], ['attr', 'Strange Attractors'], ['vector', 'Vector Dreamscape']] },
       { html: '<p class="note">Liquid: Faraday waves in a shaken dish. Volumetric: standing sound waves inside a space. Chladni: sand on a vibrating plate. Patterns come out of the physics; none are drawn from templates.</p>' }
     ]],
     ['Liquid', [
@@ -6628,6 +7265,61 @@ const CymLab = (() => {
       { s: 'plate.beatKick', l: 'Sand jumps on beats', min: 0, max: 4, step: 0.1, f: 'x' },
       { btn: 'Scatter the sand again', act: () => sand?.scatter() }
     ], () => L.env === 'plate'],
+    ['Living Geometry', [
+      { html: '<p class="note">Reaction-diffusion: two chemicals that feed, react and spread grow living cell patterns. Bass feeds growth, highs dissolve, mids speed it up, beats plant new seeds.</p>' },
+      { c: 'rd.pattern', l: 'Species', o: [['coral', 'Coral'], ['mitosis', 'Mitosis'], ['worms', 'Worms'], ['spots', 'Spots'], ['maze', 'Maze'], ['waves', 'Waves']] },
+      { s: 'rd.speed', l: 'Growth speed', min: 2, max: 30, step: 1, f: 'n' },
+      { s: 'rd.mod', l: 'How much the music changes it', min: 0, max: 2, step: 0.05, f: 'x' },
+      { t: 'rd.seeds', l: 'Beats plant new seeds' },
+      { btn: 'Start a new culture', act: () => { visObjs.rd?.dispose(); delete visObjs.rd; } }
+    ], () => L.env === 'rd' || (L.env === 'kal' && L.kal.src === 'rd')],
+    ['Liquid Light', [
+      { html: '<p class="note">After the 1960s liquid light shows: each band pours its own colored ink from its own side (bass from below, highs from above), and the currents swirl it together. Beats drop new ink.</p>' },
+      { c: 'fluid.palette', l: 'Inks', o: Object.keys(CymVis.PALETTES).map(k => [k, k[0].toUpperCase() + k.slice(1)]) },
+      { s: 'fluid.force', l: 'Current strength', min: 0.1, max: 3, step: 0.05, f: 'x' },
+      { s: 'fluid.ink', l: 'Ink amount', min: 0.1, max: 3, step: 0.05, f: 'x' },
+      { s: 'fluid.swirl', l: 'Swirl', min: 0, max: 3, step: 0.05, f: 'x' },
+      { s: 'fluid.fade', l: 'Ink fades', min: 0, max: 2, step: 0.05, f: 'n' }
+    ], () => L.env === 'fluid' || (L.env === 'kal' && L.kal.src === 'fluid')],
+    ['Kaleidoscope', [
+      { c: 'kal.src', l: 'Looking at', o: [['fluid', 'Liquid Light'], ['rd', 'Living Geometry'], ['scope', 'Oscilloscope trace']] },
+      { s: 'kal.n', l: 'Mirror segments', min: 3, max: 16, step: 1, f: 'n' },
+      { t: 'kal.mirror', l: 'Mirror each segment' },
+      { t: 'kal.rec', l: 'Nested copies (recursive mirrors)' },
+      { s: 'kal.zoom', l: 'Zoom into the nest (motion, off at 0)', min: -0.4, max: 0.4, step: 0.01, f: 'n', when: () => L.kal.rec },
+      { s: 'kal.rot', l: 'Turn the mirrors', min: 0, max: 359, step: 1, f: 'deg' }
+    ], () => L.env === 'kal'],
+    ['Oscilloscope', [
+      { html: '<p class="note">The sound wave itself in three dimensions: left channel, right channel (or the wave a moment earlier), and the wave twice that delay earlier. A pure tone draws a ring, two tones a knot, a voice or a chord a sculpture.</p>' },
+      { s: 'scope.delay', l: 'Delay between axes', min: 0.2, max: 12, step: 0.1, f: 'ms' },
+      { s: 'scope.trail', l: 'Trail length', min: 4, max: 64, step: 1, f: 'n' },
+      { s: 'scope.gain', l: 'Size', min: 0.3, max: 3, step: 0.05, f: 'x' },
+      { s: 'scope.width', l: 'Line width', min: 1, max: 6, step: 0.1, f: 'n' },
+      { t: 'scope.stereo', l: 'Use the right channel when the sound is stereo' }
+    ], () => L.env === 'scope' || (L.env === 'kal' && L.kal.src === 'scope')],
+    ['Particles', [
+      { c: 'swarm.mode', l: 'Behavior', o: [['field', 'Magnetic Universe'], ['flock', 'Swarm']] },
+      { html: '<p class="note">Magnetic Universe: bass pulls, low mids and mids spin opposite vortices, highs push and stir. Swarm: a flock that aligns and gathers; bass draws it together, highs scatter it, mids turn it, beats burst it.</p>' },
+      { s: 'swarm.count', l: 'Particles', min: 4096, max: 65536, step: 1024, f: 'n' },
+      { s: 'swarm.speed', l: 'Speed', min: 0.2, max: 3, step: 0.05, f: 'x' },
+      { s: 'swarm.k1', l: 'Pull together (bass)', min: 0, max: 3, step: 0.05, f: 'x' },
+      { s: 'swarm.k2', l: 'Turning (mids)', min: 0, max: 3, step: 0.05, f: 'x' },
+      { s: 'swarm.k3', l: 'Push apart (highs)', min: 0, max: 3, step: 0.05, f: 'x' }
+    ], () => L.env === 'swarm'],
+    ['Strange Attractors', [
+      { c: 'attr.system', l: 'Attractor', o: [['lorenz', 'Lorenz'], ['rossler', 'Rössler'], ['aizawa', 'Aizawa'], ['thomas', 'Thomas'], ['halvorsen', 'Halvorsen']] },
+      { html: '<p class="note">Thousands of particles follow chaotic equations. The bass moves one parameter across the edge between order and chaos, so the shape tightens into loops and breaks into chaos with the music. Mids speed the flow; beats knock particles loose.</p>' },
+      { s: 'attr.count', l: 'Particles', min: 4096, max: 65536, step: 1024, f: 'n' },
+      { s: 'attr.speed', l: 'Flow speed', min: 0.2, max: 3, step: 0.05, f: 'x' },
+      { s: 'attr.mod', l: 'How much the music changes it', min: 0, max: 1, step: 0.05, f: 'pct' }
+    ], () => L.env === 'attr'],
+    ['Vector Dreamscape', [
+      { c: 'vector.palette', l: 'Colors', o: Object.keys(CymVis.PALETTES).map(k => [k, k[0].toUpperCase() + k.slice(1)]) },
+      { s: 'vector.travel', l: 'Travel into the tunnel (off at 0)', min: 0, max: 3, step: 0.01, f: 'n', note: 'Moving through space. In VR the left stick sets this speed; pull it all the way back to stop.' },
+      { t: 'vector.musicTravel', l: 'Music sets the travel speed (loud = faster)', when: () => L.vector.travel > 0 },
+      { t: 'vector.grid', l: 'Floor grid' }, { t: 'vector.wall', l: 'Spectrum wall' }, { t: 'vector.ribbons', l: 'Ribbons' }, { t: 'vector.shapes', l: 'Wire shapes' }, { t: 'vector.tunnel', l: 'Tunnel' },
+      { s: 'vector.spin', l: 'Wire shapes turn (off at 0)', min: 0, max: 1.5, step: 0.01, f: 'n' }
+    ], () => L.env === 'vector'],
     ['Sound source', [
       { c: 'audio.source', l: 'Source', o: [['gen', 'Tone generator'], ['mic', 'Microphone'], ['file', 'Audio file']] },
       { html: '<p class="note" id="cyMicNote"></p>' },
@@ -6655,7 +7347,7 @@ const CymLab = (() => {
       { s: 'couple.mapHi', l: 'Audio range to', min: 100, max: 12000, step: 10, f: 'hz', log: true, when: () => L.couple.mode === 'map' || (L.couple.mode === 'bands' && L.couple.squeeze) },
       { s: 'couple.simLo', l: 'Simulation range from', min: 2, max: 500, step: 0.5, f: 'hz', log: true, when: () => L.couple.mode === 'map' || (L.couple.mode === 'bands' && L.couple.squeeze) },
       { s: 'couple.simHi', l: 'Simulation range to', min: 5, max: 2000, step: 1, f: 'hz', log: true, when: () => L.couple.mode === 'map' }
-    ]],
+    ], () => !isVis()],
     ['View', [
       { s: 'view.mag', l: 'Magnification', min: 0.5, max: 400, step: 0.1, f: 'x', log: true, note: 'Only the view changes; the physics stays the same.' },
       { s: 'view.spin', l: 'Slow orbit (flat screen only, never in VR)', min: 0, max: 0.4, step: 0.01, f: 'n' },
@@ -6669,15 +7361,15 @@ const CymLab = (() => {
       { c: 'look.mat', l: 'Look', o: [[9, 'Plate and sand'], [8, 'Scientific'], [3, 'Glowing sand']], when: () => L.env === 'plate' },
       { c: 'look.qty', l: 'Scientific view shows', o: [[0, 'Wave height'], [1, 'Velocity (pressure)'], [2, 'Displacement amplitude']], when: () => L.look.mat === 8 && L.env !== 'volume' },
       { t: 'look.contours', l: 'Contour lines', when: () => L.look.mat === 8 },
-      { color: 'look.tint', l: 'Color' }, { color: 'look.tint2', l: 'Second color', when: () => L.env === 'volume' },
+      { color: 'look.tint', l: 'Color' }, { color: 'look.tint2', l: 'Second color', when: () => L.env !== 'liquid' && L.env !== 'plate' },
       { color: 'look.sand', l: 'Sand color', when: () => L.env === 'plate' },
-      { s: 'look.alpha', l: 'Opacity', min: 0.1, max: 1, step: 0.01, f: 'pct' },
-      { s: 'look.refl', l: 'Reflectivity', min: 0, max: 1.5, step: 0.01, f: 'pct' },
-      { s: 'look.emis', l: 'Emissivity', min: 0, max: 3, step: 0.05, f: 'x' },
+      { s: 'look.alpha', l: 'Opacity', min: 0.1, max: 1, step: 0.01, f: 'pct', when: () => !isVis() },
+      { s: 'look.refl', l: 'Reflectivity', min: 0, max: 1.5, step: 0.01, f: 'pct', when: () => !isVis() },
+      { s: 'look.emis', l: 'Emissivity', min: 0, max: 3, step: 0.05, f: 'x', when: () => !isVis() },
       { s: 'look.glow', l: 'Bloom', min: 0, max: 2, step: 0.05, f: 'x' },
       { t: 'look.react', l: 'Color and glow follow the music (artistic, not physics)' },
       { s: 'look.dyn', l: 'Show loudness', min: 0, max: 1, step: 0.05, f: 'pct', note: 'At 0 the picture is always scaled to look its best. Higher keeps loud and quiet passages looking loud and quiet.', when: () => L.env !== 'volume' },
-      { s: 'look.height', l: 'Wave height (visual)', min: 0.2, max: 4, step: 0.05, f: 'x', when: () => L.env !== 'volume' },
+      { s: 'look.height', l: 'Wave height (visual)', min: 0.2, max: 4, step: 0.05, f: 'x', when: () => L.env === 'liquid' || L.env === 'plate' },
       { s: 'look.lightAz', l: 'Light direction', min: -180, max: 180, step: 1, f: 'deg' },
       { s: 'look.lightEl', l: 'Light height', min: 5, max: 90, step: 1, f: 'deg' },
       { c: 'look.bg', l: 'Background', o: [['night', 'Night'], ['void', 'Void'], ['deep', 'Deep water'], ['dawn', 'Dawn'], ['lab', 'Laboratory']] }
