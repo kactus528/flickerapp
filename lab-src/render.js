@@ -57,6 +57,7 @@ const CymRender = (() => {
   uniform float uHVis, uVScale, uAlpha, uRefl, uEmis, uGlow, uFloorY, uHScale, uLocal, uLocalMul;
   uniform vec3 uTint; uniform int uMat, uQty, uKind, uContours;
   ${ENV}
+  ${CymChroma.glsl(true)}
   vec3 viridis(float t) { t = clamp(t, 0.0, 1.0);
     vec3 c0 = vec3(0.2777, 0.0054, 0.334), c1 = vec3(0.105, 1.4046, 1.3845), c2 = vec3(-0.3309, 0.2148, 0.0951), c3 = vec3(-4.6342, -5.7991, -19.3324), c4 = vec3(6.2283, 14.1799, 56.6905), c5 = vec3(4.7764, -13.7451, -65.353), c6 = vec3(-5.4355, 4.6459, 26.3124);
     return c0 + t * (c1 + t * (c2 + t * (c3 + t * (c4 + t * (c5 + t * c6))))); }
@@ -74,43 +75,50 @@ const CymRender = (() => {
     vec3 L = uLightDir, hv = normalize(L + v);
     float spec = pow(max(dot(n, hv), 0.0), 240.0) * 6.0, diff = max(dot(n, L), 0.0);
     vec3 refl = env(r), col; float alpha = 1.0, emis = 0.0;
+    // the Chromatic Engine paints every material except the scientific view and bare plate metal
+    bool chr = uChroma == 1 && uMat != 8 && uMat != 9;
+    vec3 uTint_ = chr ? chroma(clamp(0.5 + h * 0.7, 0.0, 1.0), clamp(abs(vel) * 0.8 + env2 * 0.6, 0.0, 1.0), vec3(vUv.x * 2.0 - 1.0, h, vUv.y * 2.0 - 1.0), n, v) : uTint;
     // what lies under clear material: the dish floor with a faint grid, seen through the bent surface
     vec2 fuv = vUv * 2.0 - 1.0 + nObj.xz * 0.12;
     float grid = smoothstep(0.03, 0.0, abs(fract(fuv.x * 6.0) - 0.5) - 0.47) + smoothstep(0.03, 0.0, abs(fract(fuv.y * 6.0) - 0.5) - 0.47);
-    vec3 under = uTint * 0.22 + vec3(0.015) + grid * 0.04 * uTint;
+    vec3 under = uTint_ * 0.22 + vec3(0.015) + grid * 0.04 * uTint_;
     if (uMat == 0) {                       // clear water
       col = mix(under * (0.55 + 0.45 * diff), refl, fres * uRefl) + spec * uLightCol + pow(max(dot(n, hv), 0.0), 30.0) * 0.12 * uLightCol;
     } else if (uMat == 1) {                // mercury
-      col = refl * vec3(0.78, 0.8, 0.84) * (0.55 + 0.45 * uRefl) + spec * uLightCol * 1.5;
+      col = refl * (chr ? mix(vec3(0.78, 0.8, 0.84), uTint_, 0.75) : vec3(0.78, 0.8, 0.84)) * (0.55 + 0.45 * uRefl) + spec * uLightCol * 1.5;
     } else if (uMat == 2) {                // iridescent: thin film, its color set by thickness and viewing angle
       float th = 1.2 + h * 0.6 + env2 * 0.3, ct = max(dot(n, v), 0.0);
-      vec3 film = 0.5 + 0.5 * cos(6.2832 * (th * (1.3 + ct) + vec3(0.0, 0.33, 0.67)));
+      vec3 film = chr ? cLut(th * (1.3 + ct) * 0.7) : 0.5 + 0.5 * cos(6.2832 * (th * (1.3 + ct) + vec3(0.0, 0.33, 0.67)));
       col = mix(under * 0.5, film * (0.4 + refl * 0.6), 0.55 + 0.45 * fres) + spec * uLightCol;
     } else if (uMat == 3) {                // bioluminescent: glows where the surface moves fastest
       emis = 0.5 * smoothstep(0.15, 0.8, abs(vel)) + 0.6 * smoothstep(0.1, 0.55, env2) + 0.3 * smoothstep(0.2, 0.7, h);
-      col = vec3(0.01, 0.02, 0.04) + refl * fres * 0.4 * uRefl + uTint * emis * 1.6 * uEmis;
+      col = vec3(0.01, 0.02, 0.04) + refl * fres * 0.4 * uRefl + uTint_ * emis * 1.6 * uEmis;
     } else if (uMat == 4) {                // liquid gold
-      col = refl * vec3(1.0, 0.76, 0.33) * (0.5 + 0.5 * uRefl) + spec * vec3(1.0, 0.9, 0.6) * 1.4 + vec3(0.06, 0.04, 0.0) * diff;
+      vec3 gc = chr ? uTint_ : vec3(1.0, 0.76, 0.33);
+      col = refl * gc * (0.5 + 0.5 * uRefl) + spec * mix(vec3(1.0, 0.9, 0.6), gc, 0.4) * 1.4 + gc * 0.06 * diff;
     } else if (uMat == 5) {                // emissive geometry: glowing contours of equal height
       float c = abs(fract(h * 3.0 + 0.5) - 0.5), w = fwidth(h * 3.0);
       emis = smoothstep(w * 1.5, 0.0, c) + 0.15 * smoothstep(0.3, 1.2, abs(h));
-      col = vec3(0.01) + refl * fres * 0.25 * uRefl + uTint * emis * 1.8 * uEmis;
+      col = vec3(0.01) + refl * fres * 0.25 * uRefl + uTint_ * emis * 1.8 * uEmis;
     } else if (uMat == 6) {                // translucent crystal: faceted normals, strong sparkle
       vec3 fn = normalize(floor(nObj * 5.0 + 0.5) / 5.0), wn = normalize(mat3(uM) * fn), rr = reflect(-v, wn);
       float f2 = 0.08 + 0.92 * pow(1.0 - max(dot(wn, v), 0.0), 3.0);
-      col = mix(under * 0.8 + uTint * 0.25, env(rr) * 1.2, f2 * uRefl) + pow(max(dot(wn, normalize(L + v)), 0.0), 80.0) * 3.0 * uLightCol;
+      col = mix(under * 0.8 + uTint_ * 0.25, env(rr) * 1.2, f2 * uRefl) + pow(max(dot(wn, normalize(L + v)), 0.0), 80.0) * 3.0 * uLightCol;
       alpha = 0.92;
     } else if (uMat == 8) {                // scientific: height, velocity (pressure in linear theory) or amplitude
       float q = uQty == 0 ? h * 0.8 : uQty == 1 ? vel * 0.7 : env2 * 0.7;
       col = uQty == 2 ? viridis(q) : diverge(q);
       col *= 0.75 + 0.25 * diff;
       if (uContours == 1) { float c = abs(fract(q * 8.0) - 0.5), w = fwidth(q * 8.0); col = mix(col, vec3(0.05), smoothstep(w * 1.2, 0.0, c) * 0.6); }
+    } else if (uMat == 10) {               // chromatic paint: the palette itself, lit, glowing where it moves
+      emis = 0.35 * smoothstep(0.1, 0.8, abs(vel)) + 0.25 * smoothstep(0.2, 0.9, env2);
+      col = uTint_ * (0.22 + 0.78 * diff) + refl * fres * 0.35 * uRefl + spec * uLightCol * 0.7 + uTint_ * emis * uEmis;
     } else {                                // plate (uMat 9): the metal under the sand
-      col = mix(uTint * (0.35 + 0.65 * diff), refl * uTint, 0.35 * uRefl) + spec * uLightCol * 0.6;
+      col = mix(uTint_ * (0.35 + 0.65 * diff), refl * uTint_, 0.35 * uRefl) + spec * uLightCol * 0.6;
     }
     // localized geometry illumination: crests light up; it can follow the flicker separately from the room
-    if (uLocal > 0.0) { float crest = smoothstep(0.3, 1.2, h); col += uTint * crest * uLocal * uLocalMul * 1.5; emis = max(emis, crest * uLocal); }
-    col += col * emis * uGlow * 0.8 + uTint * emis * emis * uGlow * 0.6;
+    if (uLocal > 0.0) { float crest = smoothstep(0.3, 1.2, h); col += uTint_ * crest * uLocal * uLocalMul * 1.5; emis = max(emis, crest * uLocal); }
+    col += col * emis * uGlow * 0.8 + uTint_ * emis * emis * uGlow * 0.6;
     alpha *= uAlpha * smoothstep(0.3, 0.7, mk);
     o = vec4(col * uLightMul, alpha);
   }`;
@@ -119,24 +127,28 @@ const CymRender = (() => {
   const PTS_VS = `#version 300 es
   uniform mat4 uVP, uM; uniform sampler2D uP; uniform int uW, uKind, uRes; uniform float uSize, uHVis, uBase, uView; uniform sampler2D uS, uMask;
   out float vA; out vec3 vC;
-  uniform vec3 uTint;
+  uniform vec3 uTint, uEyeW;
+  ${CymChroma.glsl(false)}
   void main() {
-    vec3 p; vA = 1.0; vC = uTint;
+    vec3 p; vA = 1.0; vC = uTint; float cq = 0.5, ce = 0.5; vec3 cn = vec3(0.0, 1.0, 0.0);
     if (uKind == 0) {   // liquid surface as particles
       int i = gl_VertexID % (uRes + 1), j = gl_VertexID / (uRes + 1); vec2 uv = vec2(i, j) / float(uRes);
       vec4 s = texture(uS, uv); if (texture(uMask, uv).r < 0.5) { gl_Position = vec4(2, 2, 2, 1); return; }
       p = vec3(uv.x * 2.0 - 1.0, uBase + s.r * uHVis, uv.y * 2.0 - 1.0); vA = 0.35 + clamp(abs(s.r - s.g) * 20.0 + s.b * 0.4, 0.0, 1.2);
+      cq = clamp(0.5 + s.r * uHVis * 6.0, 0.0, 1.0); ce = clamp(vA - 0.35, 0.0, 1.0);
     } else if (uKind == 1) {   // sand grain
       vec4 q = texelFetch(uP, ivec2(gl_VertexID % uW, gl_VertexID / uW), 0);
       if (q.x < 0.0) { gl_Position = vec4(2, 2, 2, 1); return; }
       float hop = min(q.z, 1.5) * fract(sin(float(gl_VertexID) * 12.9898) * 43758.5);
       p = vec3(q.x * 2.0 - 1.0, uBase + 0.004 + hop * 0.02, q.y * 2.0 - 1.0); vA = 1.0;
+      cq = clamp(length(p.xz), 0.0, 1.0); ce = clamp(q.z, 0.0, 1.0);
     } else {   // volume particle
       vec4 q = texelFetch(uP, ivec2(gl_VertexID % uW, gl_VertexID / uW), 0);
       p = q.xyz; vA = 0.3 + 0.5 * exp(-q.w * 2.0);   // dimmer each, so thousands overlapping keep their color
-      vC = uTint;
+      vC = uTint; cq = exp(-q.w * 2.0); ce = 1.0 - cq; cn = mat3(uM) * p;
     }
     vec4 w = uM * vec4(p, 1.0); gl_Position = uVP * w;
+    if (uChroma == 1) vC = chroma(cq, ce, p, cn, uEyeW - w.xyz);
     gl_PointSize = clamp(uSize * uView / max(gl_Position.w, 0.02), 1.0, 48.0);
   }`;
   const PTS_FS = `#version 300 es
@@ -169,6 +181,7 @@ const CymRender = (() => {
   precision highp float; in vec3 vO; out vec4 o;
   uniform vec3 uEyeO; uniform int uSteps, uShape, uVis, uQty; uniform float uIso, uLightMul, uAlpha, uGlow; uniform vec3 uTint, uTint2;
   ${CymSim.FIELD_TEX}
+  ${CymChroma.glsl(true)}
   bool inside(vec3 p) { return uShape == 1 || uShape == 3 ? dot(p, p) <= 1.0 : uShape == 2 ? dot(p.xz, p.xz) <= 1.0 && abs(p.y) <= 1.0 : all(lessThanEqual(abs(p), vec3(1.0))); }
   float m0(float a, float b) { return 0.5 * (a + b); }
   float fv(vec3 q) { vec2 f = field(q); return uQty == 1 ? sqrt(f.y) : f.x; }
@@ -195,14 +208,15 @@ const CymRender = (() => {
             vec3 q = ro + rd * (0.5 * (a0 + a1)); float e = 0.04, fq = fv(q);
             vec3 g = vec3(fv(q + vec3(e,0,0)) - fq, fv(q + vec3(0,e,0)) - fq, fv(q + vec3(0,0,e)) - fq);
             vec3 n = normalize(g + 1e-6); float l = 0.35 + 0.65 * abs(dot(n, normalize(vec3(0.4, 0.8, 0.3)))), rim = pow(1.0 - abs(dot(n, rd)), 2.0);
-            vec3 c = (uQty == 1 ? mix(uTint2, uTint, 0.6) : lv > 0.0 ? uTint : uTint2) * l + rim * 0.5;
+            vec3 bc = uChroma == 1 ? chroma(uQty == 1 ? length(q) * 0.85 : lv > 0.0 ? 0.85 : 0.2, uIso, q, n, -rd) : (uQty == 1 ? mix(uTint2, uTint, 0.6) : lv > 0.0 ? uTint : uTint2);
+            vec3 c = bc * l + rim * 0.5;
             float a = uAlpha * (0.45 + 0.4 * rim);
             acc.rgb += (1.0 - acc.a) * c * a; acc.a += (1.0 - acc.a) * a;
           }
           prev = s; first = false;
         } else {           // glowing fog: brightness from the time-averaged pressure (where the sound is strongest)
           float d = f.y / (0.25 + f.y), dd = d * d;                  // 0..1: quiet regions stay clear
-          vec3 c = uQty == 1 ? mix(uTint2, uTint, d) : mix(uTint2, uTint, clamp(f.x * 0.5 + 0.5, 0.0, 1.0));
+          vec3 c = uChroma == 1 ? chroma(uQty == 1 ? d : clamp(f.x * 0.5 + 0.5, 0.0, 1.0), d, p, vec3(0.0), -rd) : uQty == 1 ? mix(uTint2, uTint, d) : mix(uTint2, uTint, clamp(f.x * 0.5 + 0.5, 0.0, 1.0));
           float a = 1.0 - exp(-dd * dt * 2.2 * uAlpha);
           acc.rgb += (1.0 - acc.a) * c * a * (0.8 + uGlow * 0.6); acc.a += (1.0 - acc.a) * a * 0.85;
         }
@@ -216,13 +230,14 @@ const CymRender = (() => {
   precision highp float; in vec3 vO; out vec4 o;
   uniform int uShape; uniform float uLightMul, uAlpha; uniform vec3 uTint, uTint2;
   ${CymSim.FIELD_TEX}
+  ${CymChroma.glsl(true)}
   bool inside(vec3 p) { return uShape == 1 || uShape == 3 ? dot(p, p) <= 1.0 : uShape == 2 ? dot(p.xz, p.xz) <= 1.0 && abs(p.y) <= 1.0 : all(lessThanEqual(abs(p), vec3(1.0))); }
   void main() {
     if (!inside(vO)) discard;
     vec2 f = field(vO); float q = f.x * 3.0;
     float c = abs(fract(q + 0.5) - 0.5), w = fwidth(q);
     float line = smoothstep(w * 1.5, 0.0, c), node = smoothstep(0.08, 0.0, sqrt(f.y)) ;   // nodes: where it never moves
-    vec3 col = mix(uTint2, uTint, clamp(f.x * 0.5 + 0.5, 0.0, 1.0)) * (0.15 + line) + vec3(1.0) * node * 0.6;
+    vec3 col = (uChroma == 1 ? chroma(clamp(f.x * 0.5 + 0.5, 0.0, 1.0), sqrt(f.y), vO, vec3(0.0), vec3(0.0)) : mix(uTint2, uTint, clamp(f.x * 0.5 + 0.5, 0.0, 1.0))) * (0.15 + line) + vec3(1.0) * node * 0.6;
     o = vec4(col * uLightMul, (0.12 + line * 0.75 + node * 0.4) * uAlpha);
   }`;
 
@@ -324,7 +339,7 @@ const CymRender = (() => {
     // Draw one view. V: frame description from the lab (matrices, settings, simulation textures).
     draw(view, V) {
       const gl = this.gl, P = this.p, Mm = V.model, VP = M.mul(view.proj, view.view);
-      const eye = view.eye;
+      const eye = view.eye; CymChroma.eye = eye;
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.disable(gl.CULL_FACE);
       // background
       gl.depthMask(false); gl.bindVertexArray(this.empty); gl.useProgram(P.bg.p);
@@ -348,7 +363,7 @@ const CymRender = (() => {
         if (V.maskTex) { gl.bindTexture(gl.TEXTURE_2D, V.maskTex); }
         if (env === 'liquid' && V.mat === 7) {   // luminous particles
           gl.blendFunc(gl.SRC_ALPHA, gl.ONE); gl.depthMask(false);
-          gl.useProgram(P.pts.p); const u = P.pts.u;
+          gl.useProgram(P.pts.p); const u = P.pts.u; CymChroma.bind(gl, u);
           gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, Mm); gl.uniform1i(u.uKind, 0); gl.uniform1i(u.uRes, V.meshRes);
           gl.uniform1f(u.uHVis, V.hVis); gl.uniform1f(u.uBase, 0); gl.uniform1f(u.uSize, 0.0035 * V.scale * 2); gl.uniform1f(u.uView, view.pxScale);
           gl.uniform3fv(u.uTint, V.tint); gl.uniform1f(u.uGlow, V.glow); gl.uniform1f(u.uLightMul, V.lightMul); gl.uniform1i(u.uSoft, 1);
@@ -356,7 +371,7 @@ const CymRender = (() => {
           gl.bindVertexArray(this.empty); gl.drawArrays(gl.POINTS, 0, (V.meshRes + 1) ** 2);
           gl.depthMask(true); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         } else {
-          gl.useProgram(P.surf.p); const u = P.surf.u;
+          gl.useProgram(P.surf.p); const u = P.surf.u; CymChroma.bind(gl, u);
           gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, Mm); gl.uniform3fv(u.uEye, eye); this.envUniforms(u, V);
           gl.uniform1i(u.uRes, V.meshRes); gl.uniform1f(u.uHVis, V.hVis); gl.uniform1f(u.uBase, env === 'plate' ? 0.001 : 0);
           gl.uniform1f(u.uVScale, V.vScale); gl.uniform1f(u.uHScale, V.hScale); gl.uniform1f(u.uAlpha, V.alpha); gl.uniform1f(u.uRefl, V.refl);
@@ -367,7 +382,7 @@ const CymRender = (() => {
           gl.bindVertexArray(this.gridVao); gl.drawElements(gl.TRIANGLES, V.meshRes * V.meshRes * 6, gl.UNSIGNED_INT, 0);
         }
         if (env === 'plate' && V.sand) {   // sand grains
-          gl.useProgram(P.pts.p); const u = P.pts.u;
+          gl.useProgram(P.pts.p); const u = P.pts.u; CymChroma.bind(gl, u);
           gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, Mm); gl.uniform1i(u.uKind, 1); gl.uniform1i(u.uW, V.sand.W);
           gl.uniform1f(u.uBase, 0.001); gl.uniform1f(u.uSize, 0.0016 * V.scale * 2 * V.grain); gl.uniform1f(u.uView, view.pxScale);
           gl.uniform3fv(u.uTint, V.sandCol); gl.uniform1f(u.uGlow, V.mat === 3 || V.mat === 5 ? V.glow : 0); gl.uniform1f(u.uLightMul, V.lightMul); gl.uniform1i(u.uSoft, 0);
@@ -385,7 +400,7 @@ const CymRender = (() => {
         const shapeI = { cube: 0, sphere: 1, cylinder: 2, free: 3 }[V.vshape];
         if (V.vis === 'particles') {
           gl.blendFunc(gl.SRC_ALPHA, gl.ONE); gl.depthMask(false);
-          gl.useProgram(P.pts.p); const u = P.pts.u;
+          gl.useProgram(P.pts.p); const u = P.pts.u; CymChroma.bind(gl, u);
           gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, Mm); gl.uniform1i(u.uKind, 2); gl.uniform1i(u.uW, V.vparts.W);
           gl.uniform1f(u.uSize, 0.008 * V.scale * 2); gl.uniform1f(u.uView, view.pxScale); gl.uniform3fv(u.uTint, V.tint);
           gl.uniform1f(u.uGlow, V.glow); gl.uniform1f(u.uLightMul, V.lightMul); gl.uniform1i(u.uSoft, 1);
@@ -393,7 +408,7 @@ const CymRender = (() => {
           gl.bindVertexArray(this.empty); gl.drawArrays(gl.POINTS, 0, V.vparts.count);
           gl.depthMask(true); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         } else if (V.vis === 'wire') {
-          const pr = this.vol.slice; gl.useProgram(pr.p); const u = pr.u; gl.depthMask(false);
+          const pr = this.vol.slice; gl.useProgram(pr.p); const u = pr.u; gl.depthMask(false); CymChroma.bind(gl, u);
           gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, Mm); gl.uniform1i(u.uShape, shapeI);
           gl.uniform1f(u.uLightMul, V.lightMul); gl.uniform1f(u.uAlpha, V.alpha); gl.uniform3fv(u.uTint, V.tint); gl.uniform3fv(u.uTint2, V.tint2);
           CymSim.fieldUniforms(gl, u, V.field, V.cph, 3, V.vgain);
@@ -406,7 +421,7 @@ const CymRender = (() => {
           if (!this.low || this.low.w !== lw || this.low.h !== lh) { if (this.low) CymGL.free(gl, this.low); this.low = CymGL.target(gl, lw, lh, 'rgba8', null, gl.LINEAR); }
           gl.bindFramebuffer(gl.FRAMEBUFFER, this.low.fb); gl.viewport(0, 0, lw, lh); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
           gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
-          const pr = this.vol.march; gl.useProgram(pr.p); const u = pr.u;
+          const pr = this.vol.march; gl.useProgram(pr.p); const u = pr.u; CymChroma.bind(gl, u);
           gl.enable(gl.CULL_FACE); gl.cullFace(gl.FRONT);   // draw the far faces so it still works from inside the volume
           gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, Mm);
           gl.uniform3fv(u.uEyeO, M.xf(M.inv(Mm), eye)); gl.uniform1i(u.uSteps, V.steps); gl.uniform1i(u.uShape, shapeI); gl.uniform1i(u.uVis, V.vis === 'iso' ? 1 : 2); gl.uniform1i(u.uQty, V.vqty === 'moving' ? 0 : 1);

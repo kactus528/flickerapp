@@ -19,6 +19,7 @@ const CymVis = (() => {
   precision highp float; in vec2 vP; out vec4 o;
   uniform sampler2D uT; uniform int uKind, uKal, uMirror, uRec; uniform float uN, uRot, uZoom, uLightMul, uGlow, uSrcScale;
   uniform vec2 uOff; uniform vec3 uC0, uC1, uC2, uRim;
+  ${CymChroma.glsl(true)}
   vec2 kal(vec2 p) {
     float r = length(p), a = atan(p.y, p.x) + uRot, seg = 6.2831853 / uN;
     a = mod(a, seg); if (uMirror == 1) a = abs(a - seg * 0.5);
@@ -39,12 +40,17 @@ const CymVis = (() => {
       float v = texture(uT, uv).g, vx = texture(uT, uv + vec2(tx.x, 0)).g - texture(uT, uv - vec2(tx.x, 0)).g, vy = texture(uT, uv + vec2(0, tx.y)).g - texture(uT, uv - vec2(0, tx.y)).g;
       vec3 n = normalize(vec3(-vx * 6.0, -vy * 6.0, 1.0)); float l = 0.55 + 0.45 * dot(n, normalize(vec3(-0.4, 0.5, 0.75)));
       float t = smoothstep(0.05, 0.42, v);
-      col = pal(t) * l + pow(max(dot(n, normalize(vec3(-0.3, 0.4, 1.0))), 0.0), 40.0) * 0.35 * t;
-      col += pal(t) * t * t * uGlow;
+      vec3 pc = uChroma == 1 ? chroma(t, clamp(length(vec2(vx, vy)) * 8.0, 0.0, 1.0), vec3(p.x, t * 2.0 - 1.0, p.y), n, vec3(0.0, 0.0, 1.0)) * smoothstep(0.0, 0.25, t + 0.08) : pal(t);
+      col = pc * l + pow(max(dot(n, normalize(vec3(-0.3, 0.4, 1.0))), 0.0), 40.0) * 0.35 * t;
+      col += pc * t * t * uGlow;
     } else {            // dye (liquid light) or phosphor trace: saturating color, bright where colors meet
       vec3 d = texture(uT, uv).rgb;
       float lx = dot(texture(uT, uv + vec2(tx.x, 0)).rgb - texture(uT, uv - vec2(tx.x, 0)).rgb, vec3(0.33)), ly = dot(texture(uT, uv + vec2(0, tx.y)).rgb - texture(uT, uv - vec2(0, tx.y)).rgb, vec3(0.33));
       col = 1.0 - exp(-d * 1.8);
+      if (uChroma == 1 && uCMap != 0) {   // recolor the ink by the chosen mapping, keeping its brightness
+        float lum = max(col.r, max(col.g, col.b));
+        col = chroma(lum, clamp(length(vec2(lx, ly)) * 4.0, 0.0, 1.0), vec3(p.x, lum * 2.0 - 1.0, p.y), vec3(-lx * 4.0, -ly * 4.0, 1.0), vec3(0.0, 0.0, 1.0)) * lum;
+      }
       col += vec3(1.0) * smoothstep(0.08, 0.5, length(vec2(lx, ly))) * 0.25 * (1.0 + uGlow);
     }
     col *= smoothstep(1.0, 0.985, r);
@@ -58,7 +64,7 @@ const CymVis = (() => {
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, -1, 0, 1, 1, 0, -1, 1, 0]), gl.STATIC_DRAW);
       gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0); gl.bindVertexArray(null);
     }
-    const u = winProg.u; gl.useProgram(winProg.p); gl.disable(gl.BLEND);
+    const u = winProg.u; gl.useProgram(winProg.p); gl.disable(gl.BLEND); CymChroma.bind(gl, u);
     gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, Mm);
     bindTex(gl, 0, tex); gl.uniform1i(u.uT, 0); gl.uniform1i(u.uKind, kind);
     gl.uniform1i(u.uKal, kal ? 1 : 0); gl.uniform1f(u.uN, kal ? kal.n : 6); gl.uniform1f(u.uRot, kal ? kal.rot : 0); gl.uniform1i(u.uMirror, kal && kal.mirror ? 1 : 0);
@@ -168,10 +174,10 @@ const CymVis = (() => {
       this.pass('splat', this.vel[1], this.nv, u => { bindTex(gl, 0, this.vel[0].t); gl.uniform1i(u.uT, 0); gl.uniform2f(u.uPt, x, y); gl.uniform3f(u.uCol, vx, vy, 0); gl.uniform1f(u.uR, r); }); this.swap(this.vel);
       this.pass('splat', this.dye[1], this.nd, u => { bindTex(gl, 0, this.dye[0].t); gl.uniform1i(u.uT, 0); gl.uniform2f(u.uPt, x, y); gl.uniform3fv(u.uCol, col); gl.uniform1f(u.uR, r); }); this.swap(this.dye);
     }
-    update(dt, F, P) {
+    update(dt, F, P, palOv) {
       const gl = this.gl, nv = this.nv, txv = [1 / nv, 1 / nv]; dt = Math.min(0.033, dt); this.t += dt;
       gl.bindVertexArray(this.vao); gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
-      const pal = (PALETTES[P.palette] || PALETTES.psychedelic).map(hex3);
+      const pal = palOv || (PALETTES[P.palette] || PALETTES.psychedelic).map(hex3);
       // one emitter per band, each on its own side, aimed inward and swaying slowly; strength follows the band
       const EM = [[0.5, 0.12, 90], [0.12, 0.55, -10], [0.88, 0.55, 190], [0.5, 0.88, 270]];
       EM.forEach(([x, y, ang], i) => {
@@ -202,7 +208,8 @@ const CymVis = (() => {
   // ring-buffer trails, from a gradient by age.
   const LN_VS = `#version 300 es
   uniform highp sampler2D uPos, uCol; uniform mat4 uVP, uM; uniform vec2 uRes; uniform float uWidth; uniform int uW, uH, uHead, uAge;
-  uniform vec3 uC0, uC1; out vec4 vC; out float vS;
+  uniform vec3 uC0, uC1, uEyeW; out vec4 vC; out float vS;
+  ${CymChroma.glsl(false)}
   void main() {
     int seg = gl_VertexID / 6, k = gl_VertexID % 6, row = seg / (uW - 1), i = seg % (uW - 1);
     vec4 a = texelFetch(uPos, ivec2(i, row), 0), b = texelFetch(uPos, ivec2(i + 1, row), 0);
@@ -214,8 +221,13 @@ const CymVis = (() => {
     vec4 c = endB ? cb : ca;
     c.xy += nrm * side * uWidth / uRes * c.w;
     gl_Position = c; vS = side;
-    if (uAge == 1) { float age = float((uHead - row + uH) % uH) / float(uH); float f = pow(1.0 - age, 2.2); vC = vec4(mix(uC0, uC1, age) * f, f); }
-    else vC = texelFetch(uCol, ivec2(endB ? i + 1 : i, row), 0) * (endB ? b.w : a.w);
+    vec3 wp = (uM * vec4(endB ? b.xyz : a.xyz, 1.0)).xyz, tg = mat3(uM) * (b.xyz - a.xyz);
+    if (uAge == 1) { float age = float((uHead - row + uH) % uH) / float(uH); float f = pow(1.0 - age, 2.2);
+      vC = vec4((uChroma == 1 ? chroma(1.0 - age, f, endB ? b.xyz : a.xyz, tg, uEyeW - wp) : mix(uC0, uC1, age)) * f, f); }
+    else {
+      vC = texelFetch(uCol, ivec2(endB ? i + 1 : i, row), 0) * (endB ? b.w : a.w);
+      if (uChroma == 1 && uCMap != 0) { float lum = max(vC.r, max(vC.g, vC.b)); vC.rgb = chroma(lum, lum, endB ? b.xyz : a.xyz, tg, uEyeW - wp) * lum; }
+    }
   }`;
   const LN_FS = `#version 300 es
   precision highp float; in vec4 vC; in float vS; out vec4 o; uniform float uLightMul, uGlow;
@@ -234,7 +246,7 @@ const CymVis = (() => {
     }
     draw(VP, Mm, res, width, V, opt) {
       const gl = this.gl, u = lnProg.u;
-      gl.useProgram(lnProg.p); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE); gl.depthMask(false);
+      gl.useProgram(lnProg.p); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE); gl.depthMask(false); CymChroma.bind(gl, u);
       gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, Mm); gl.uniform2fv(u.uRes, res); gl.uniform1f(u.uWidth, width);
       gl.uniform1i(u.uW, this.W); gl.uniform1i(u.uH, this.H); gl.uniform1i(u.uHead, opt?.head ?? 0); gl.uniform1i(u.uAge, opt?.age ? 1 : 0);
       gl.uniform3fv(u.uC0, opt?.c0 || [1, 1, 1]); gl.uniform3fv(u.uC1, opt?.c1 || [1, 1, 1]); gl.uniform1f(u.uLightMul, V.lightMul); gl.uniform1f(u.uGlow, V.glow);
@@ -353,14 +365,16 @@ const CymVis = (() => {
   const SPLAT_FS = `#version 300 es
   precision highp float; in vec4 vV; out vec4 o; void main() { o = vV; }`;
   const PT_VS = `#version 300 es
-  uniform sampler2D uP, uV; uniform int uW; uniform mat4 uVP, uM; uniform float uSize, uView, uVis; uniform vec3 uC0, uC1; uniform vec4 uCtr;
+  uniform sampler2D uP, uV; uniform int uW; uniform mat4 uVP, uM; uniform float uSize, uView, uVis; uniform vec3 uC0, uC1, uEyeW; uniform vec4 uCtr;
   out vec3 vC; out float vA;
+  ${CymChroma.glsl(false)}
   void main() {
     ivec2 t = ivec2(gl_VertexID % uW, gl_VertexID / uW); vec4 P = texelFetch(uP, t, 0); float s = texelFetch(uV, t, 0).w;
     vec3 p = (P.xyz - uCtr.xyz) * uCtr.w;
     if (uVis > 0.5) p = vec3(p.x, p.z, -p.y);   // attractors: z up
     vec4 c = uVP * uM * vec4(p, 1.0); gl_Position = c;
     float k = clamp(s * 1.2, 0.0, 1.0); vC = mix(uC1, uC0, k); vA = 0.35 + 0.65 * k;
+    if (uChroma == 1) { vec3 vel = texelFetch(uV, t, 0).xyz; if (uVis > 0.5) vel = vec3(vel.x, vel.z, -vel.y); vC = chroma(k, k, p, mat3(uM) * vel, uEyeW - (uM * vec4(p, 1.0)).xyz); }
     gl_PointSize = clamp(uSize * uView / max(c.w, 0.02), 1.0, 24.0);
   }`;
   const PT_FS = `#version 300 es
@@ -369,7 +383,7 @@ const CymVis = (() => {
   let ptProg = null;
   function drawPoints(gl, VP, Mm, P, Vt, W, count, size, view, V, ctr, attr) {
     if (!ptProg) ptProg = program(gl, PT_VS, PT_FS);
-    const u = ptProg.u; gl.useProgram(ptProg.p); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE); gl.depthMask(false);
+    const u = ptProg.u; gl.useProgram(ptProg.p); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE); gl.depthMask(false); CymChroma.bind(gl, u);
     gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, Mm); gl.uniform1i(u.uW, W); gl.uniform1f(u.uSize, size); gl.uniform1f(u.uView, view.pxScale);
     gl.uniform3fv(u.uC0, V.tint); gl.uniform3fv(u.uC1, V.tint2); gl.uniform4fv(u.uCtr, ctr || [0, 0, 0, 1]); gl.uniform1f(u.uVis, attr ? 1 : 0);
     gl.uniform1f(u.uLightMul, V.lightMul); gl.uniform1f(u.uGlow, V.glow);
@@ -522,7 +536,7 @@ const CymVis = (() => {
     constructor(gl) { this.gl = gl; this.src = null; this.kind = ''; this.zoom = 0; }
     update(dt, F, P, L, sub) {
       if (this.kind !== P.src) { this.src?.dispose?.(); this.src = P.src === 'rd' ? new RD(this.gl, 256) : P.src === 'scope' ? new Scope2D(this.gl, 512) : new Fluid(this.gl, 128, 256); this.kind = P.src; }
-      if (P.src === 'scope') this.src.update(dt, F, sub.scope, sub.tint, sub.tint2); else this.src.update(dt, F, P.src === 'rd' ? sub.rd : sub.fluid);
+      if (P.src === 'scope') this.src.update(dt, F, sub.scope, sub.tint, sub.tint2); else this.src.update(dt, F, P.src === 'rd' ? sub.rd : sub.fluid, sub.pal);
       this.zoom = (this.zoom + P.zoom * dt) % 1000;
     }
     draw(R, view, VP, V, P) {

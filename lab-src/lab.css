@@ -26,3 +26,30 @@
 .cybridge { display: grid; gap: 6px; }
 .cybrres { font-family: var(--mono); font-size: 0.8rem; display: grid; gap: 2px; }
 .okc { color: var(--good); }
+/* Chromatic Engine */
+.cyc-pal { display: inline-flex; align-items: center; gap: 8px; }
+.cyc-pal i { display: inline-block; width: 38px; height: 14px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.25); flex: none; }
+.cyc-chipw { display: inline-flex; gap: 2px; }
+.cyc-ed { display: grid; gap: 8px; margin-top: 4px; }
+.cyc-bar { height: 34px; border-radius: 8px; border: 1px solid var(--line); cursor: copy; }
+.cyc-stops { position: relative; height: 30px; margin: -6px 14px 0; touch-action: none; }
+.cyc-h { position: absolute; top: 0; width: 26px; height: 26px; margin-left: -13px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,0.6); padding: 0; cursor: grab; }
+.cyc-h.sel { border-color: var(--warn, #ffcf6b); box-shadow: 0 0 0 3px rgba(255,207,107,0.45); }
+.cyc-h.lock::after { content: ''; position: absolute; inset: 8px; border-radius: 50%; background: rgba(0,0,0,0.55); }
+.cyc-live { width: 100%; height: 16px; border-radius: 6px; image-rendering: auto; border: 1px solid var(--line); }
+.cyc-livel { margin: 0; }
+.cyc-stopctl { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; font-size: 0.9rem; }
+.cyc-stopctl label, .cyc-ed > label { text-transform: none; letter-spacing: 0; }
+.cyc-stopctl label { display: inline-flex; gap: 6px; align-items: center; }
+.cyc-ed select, .cyc-mod select { font: inherit; background: var(--panel2); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; max-width: 100%; }
+.cyc-ed input[type=color] { width: 46px; height: 30px; border: 1px solid var(--line); background: var(--panel2); border-radius: 8px; padding: 2px; }
+.cyc-mod { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin-bottom: 8px; display: grid; gap: 6px; background: var(--panel2); }
+.cyc-mod label { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 6px; font-size: 0.8rem; color: var(--muted); text-transform: none; letter-spacing: 0; margin: 0; }
+.cyc-mod label input[type=range] { flex: 1 0 100%; width: 100%; margin: 2px 0 0; }
+.cyc-mod output { color: var(--fg); }
+.cyc-mh { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.cyc-mh input[type=checkbox] { width: 20px; height: 20px; }
+.cyc-mh select { flex: 1; min-width: 7.5em; }
+.cyc-meter { flex: 0 0 48px; height: 8px; border-radius: 4px; background: rgba(255,255,255,0.08); overflow: hidden; }
+.cyc-meter b { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #57f2ff, #ff4fd8); }
+.cyc-m3 { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 14px; }

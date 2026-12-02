@@ -267,6 +267,33 @@ textarea:focus-visible, input[type=text]:focus-visible { outline: 2px solid var(
 .cybridge { display: grid; gap: 6px; }
 .cybrres { font-family: var(--mono); font-size: 0.8rem; display: grid; gap: 2px; }
 .okc { color: var(--good); }
+/* Chromatic Engine */
+.cyc-pal { display: inline-flex; align-items: center; gap: 8px; }
+.cyc-pal i { display: inline-block; width: 38px; height: 14px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.25); flex: none; }
+.cyc-chipw { display: inline-flex; gap: 2px; }
+.cyc-ed { display: grid; gap: 8px; margin-top: 4px; }
+.cyc-bar { height: 34px; border-radius: 8px; border: 1px solid var(--line); cursor: copy; }
+.cyc-stops { position: relative; height: 30px; margin: -6px 14px 0; touch-action: none; }
+.cyc-h { position: absolute; top: 0; width: 26px; height: 26px; margin-left: -13px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,0.6); padding: 0; cursor: grab; }
+.cyc-h.sel { border-color: var(--warn, #ffcf6b); box-shadow: 0 0 0 3px rgba(255,207,107,0.45); }
+.cyc-h.lock::after { content: ''; position: absolute; inset: 8px; border-radius: 50%; background: rgba(0,0,0,0.55); }
+.cyc-live { width: 100%; height: 16px; border-radius: 6px; image-rendering: auto; border: 1px solid var(--line); }
+.cyc-livel { margin: 0; }
+.cyc-stopctl { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; font-size: 0.9rem; }
+.cyc-stopctl label, .cyc-ed > label { text-transform: none; letter-spacing: 0; }
+.cyc-stopctl label { display: inline-flex; gap: 6px; align-items: center; }
+.cyc-ed select, .cyc-mod select { font: inherit; background: var(--panel2); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; max-width: 100%; }
+.cyc-ed input[type=color] { width: 46px; height: 30px; border: 1px solid var(--line); background: var(--panel2); border-radius: 8px; padding: 2px; }
+.cyc-mod { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin-bottom: 8px; display: grid; gap: 6px; background: var(--panel2); }
+.cyc-mod label { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 6px; font-size: 0.8rem; color: var(--muted); text-transform: none; letter-spacing: 0; margin: 0; }
+.cyc-mod label input[type=range] { flex: 1 0 100%; width: 100%; margin: 2px 0 0; }
+.cyc-mod output { color: var(--fg); }
+.cyc-mh { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.cyc-mh input[type=checkbox] { width: 20px; height: 20px; }
+.cyc-mh select { flex: 1; min-width: 7.5em; }
+.cyc-meter { flex: 0 0 48px; height: 8px; border-radius: 4px; background: rgba(255,255,255,0.08); overflow: hidden; }
+.cyc-meter b { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #57f2ff, #ff4fd8); }
+.cyc-m3 { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 14px; }
 </style><!--/CYM:css-->
 
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Syne:wght@700;800&family=IBM+Plex+Sans:wght@400;500&family=IBM+Plex+Mono&display=swap">
@@ -5286,6 +5313,438 @@ const CymGL = (() => {
   return { program, FULL_VS, caps, tex, target, free, bindTex, M, Q };
 })();
 
+// ================= Cymatic Laboratory: Chromatic Engine =================
+// One color system shared by every visual. A palette (a gradient of color stops) becomes a 256-entry lookup texture
+// each frame, after palette blending, hue rotation, saturation, accent and the modulation matrix have been applied
+// on the CPU in OKLab (a perceptual color space). Every shader then picks its colors from that texture through one
+// mapping function (height, energy, contours, spatial, iridescence, diffraction). Brightness is kept separate:
+// modulation changes hue and saturation, not lightness, and every color change is speed-limited, so the music can
+// never make the colors flash faster than about twice a second.
+const CymChroma = (() => {
+  // ---------- color math: sRGB <-> OKLab ----------
+  const s2l = c => c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  const l2s = c => c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+  const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+  const rgbHex = c => '#' + c.map(v => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('');
+  function toLab(c) {
+    const r = s2l(c[0]), g = s2l(c[1]), b = s2l(c[2]);
+    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b), m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b), s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s];
+  }
+  function linOf(L, a, b) {
+    const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3, m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3, s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+    return [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s];
+  }
+  const inG = c => c[0] > -1e-4 && c[0] < 1.0001 && c[1] > -1e-4 && c[1] < 1.0001 && c[2] > -1e-4 && c[2] < 1.0001;
+  // OKLab -> sRGB, reducing saturation (not changing hue or lightness) when the color is outside what a screen shows
+  function fromLab(L, a, b) {
+    L = Math.max(0, Math.min(1, L)); let c = linOf(L, a, b);
+    if (!inG(c)) { let lo = 0, hi = 1; for (let k = 0; k < 7; k++) { const m = (lo + hi) / 2; if (inG(linOf(L, a * m, b * m))) lo = m; else hi = m; } c = linOf(L, a * lo, b * lo); }
+    return [l2s(Math.max(0, Math.min(1, c[0]))), l2s(Math.max(0, Math.min(1, c[1]))), l2s(Math.max(0, Math.min(1, c[2])))];
+  }
+  const lch = (L, C, hDeg) => [L, C * Math.cos(hDeg * Math.PI / 180), C * Math.sin(hDeg * Math.PI / 180)];
+
+  // ---------- palettes ----------
+  const P = (name, hexes, accent, note) => ({ name, note, accent, stops: hexes.map((c, i) => ({ c, p: i / (hexes.length - 1) })) });
+  const PALS = {
+    alien: P('Alien Bioluminescence', ['#020a1a', '#063b4f', '#00b3a4', '#3dffcf', '#a8ff3e'], '#c45cff', 'Abyssal blue to living cyan and acid green'),
+    sunset2: P('Psychedelic Sunset', ['#2b0a3d', '#8f1d6b', '#ff3d6e', '#ff8a3d', '#ffd166'], '#3de0ff', 'Violet dusk through rose and tangerine to gold'),
+    opal: P('Liquid Opal', ['#e9f3ff', '#a7d8ff', '#c7b8ff', '#ffc6e8', '#b8fff0', '#fff4c2'], '#ff6fd0', 'Milky pastels with a play of fire; made for iridescence'),
+    jungle: P('Acid Jungle', ['#0b1f0c', '#1f6b1a', '#7cff1a', '#e5ff3d', '#ff3df2'], '#00f0ff', 'Deep canopy, toxic greens, a magenta bloom'),
+    ember: P('Cosmic Ember', ['#05020c', '#2a0b3d', '#7a1438', '#ff4d1a', '#ffb347', '#fff1c9'], '#5ad1ff', 'Space-black to embers and white heat'),
+    psydub: P('Deep Psydub', ['#03040f', '#13235c', '#3b1f8a', '#00a3a3', '#5effb0'], '#ff2fb4', 'Sub-bass blues and indigo, a teal glow'),
+    llama: P('Retro Llamasoft', ['#ff00ff', '#00ffff', '#ffff00', '#ff2a2a', '#2aff2a', '#3a3aff'], '#ffffff', 'Full-saturation vector arcade colors'),
+    gold: P('Alchemical Gold', ['#120a02', '#4a2a06', '#a8650c', '#f2b632', '#fff0b3', '#ffffff'], '#2fd4c0', 'Molten gold with a verdigris accent'),
+    psychedelic: P('Psychedelic', ['#ff2fb4', '#ffd400', '#00e5ff', '#ff7a00'], '#7a3dff'),
+    ink: P('Ink', ['#1f4bff', '#00c2a8', '#8a2bff', '#e8f0ff'], '#ff3d8a'),
+    fire: P('Fire', ['#ff3d00', '#ffb300', '#ff006a', '#fff2b0'], '#3db8ff'),
+    ocean: P('Ocean', ['#00bcd4', '#1de9b6', '#2962ff', '#b2ebf2'], '#ff8a3d'),
+    sunset: P('Sunset', ['#ff5e62', '#ff9966', '#c86dd7', '#ffe29f'], '#3dffb0')
+  };
+  const CURATED = ['alien', 'sunset2', 'opal', 'jungle', 'ember', 'psydub', 'llama', 'gold'], CLASSIC = ['psychedelic', 'ink', 'fire', 'ocean', 'sunset'];
+  let libCache = null;
+  const lib = () => libCache || (libCache = (typeof store !== 'undefined' && store.get('gf-cym-pals')) || []);
+  const saveLib = l => { libCache = l; store.set('gf-cym-pals', l); };
+  function resolve(id, C) {
+    if (id === 'custom' && C.custom && C.custom.stops && C.custom.stops.length >= 2) return C.custom;
+    if (id && id.startsWith('u:')) { const m = lib().find(x => x.name === id.slice(2)); if (m) return m; }
+    return PALS[id] || PALS.alien;
+  }
+  const allIds = () => [...CURATED, ...CLASSIC, ...lib().map(m => 'u:' + m.name)];
+  const nameOf = (id, C) => id === 'custom' ? (C.custom?.name || 'Custom') : resolve(id, C).name;
+  const cssGrad = pal => `linear-gradient(90deg, ${pal.stops.slice().sort((a, b) => a.p - b.p).map(s => `${s.c} ${(s.p * 100).toFixed(1)}%`).join(', ')})`;
+
+  // A palette as 256 OKLab colors from its first stop to its last (cached).
+  const cache = new Map();
+  function baseLut(pal, interp) {
+    const key = interp + JSON.stringify(pal.stops);
+    let out = cache.get(key); if (out) return out;
+    const st = pal.stops.slice().sort((a, b) => a.p - b.p).map(s => ({ p: s.p, rgb: hexRgb(s.c), lab: toLab(hexRgb(s.c)) }));
+    out = new Float32Array(768);
+    for (let i = 0; i < 256; i++) {
+      const u = i / 255; let c;
+      if (u <= st[0].p) c = st[0].lab; else if (u >= st[st.length - 1].p) c = st[st.length - 1].lab;
+      else {
+        let j = 0; while (j < st.length - 2 && u > st[j + 1].p) j++;
+        const A = st[j], B = st[j + 1]; let f = (u - A.p) / Math.max(1e-6, B.p - A.p);
+        if (interp === 'steps') c = f < 0.5 ? A.lab : B.lab;
+        else if (interp === 'rgb') c = toLab(A.rgb.map((v, k) => v + (B.rgb[k] - v) * f));
+        else { if (interp === 'smooth') f = f * f * (3 - 2 * f); c = A.lab.map((v, k) => v + (B.lab[k] - v) * f); }
+      }
+      out[i * 3] = c[0]; out[i * 3 + 1] = c[1]; out[i * 3 + 2] = c[2];
+    }
+    if (cache.size > 48) cache.clear();
+    cache.set(key, out); return out;
+  }
+  function sampleBase(pal, interp, u) { const b = baseLut(pal, interp), i = Math.max(0, Math.min(255, Math.round(u * 255))); return rgbHex(fromLab(b[i * 3], b[i * 3 + 1], b[i * 3 + 2])); }
+
+  // ---------- modulation ----------
+  const SOURCES = [['sub', 'Sub-bass'], ['bass', 'Bass'], ['lowmid', 'Low mids'], ['mid', 'Mids'], ['high', 'Treble'], ['level', 'Loudness'], ['beat', 'Percussion'], ['pitch', 'Dominant pitch'], ['bright', 'Brightness of the sound'], ['lfo', 'LFO'], ['random', 'Slow random']];
+  const DESTS = [['shift', 'Gradient position'], ['pos', 'Palette position (wraps around)'], ['hue', 'Hue rotation'], ['sat', 'Saturation'], ['iri', 'Iridescence'], ['accent', 'Accent color'], ['morph', 'Palette blend'], ['spread', 'Gradient spread']];
+  const MAPS = [['natural', 'Natural'], ['height', 'Height'], ['energy', 'Energy'], ['contour', 'Contours'], ['radial', 'Radial'], ['spherical', 'Spherical'], ['directional', 'Directional'], ['iridescent', 'Iridescent'], ['diffraction', 'Spectral diffraction']];
+  const MAP_I = Object.fromEntries(MAPS.map(([k], i) => [k, i]));
+  const mod = (src, dst, depth, att, rel, on, smooth) => ({ on: on !== false, src, dst, depth, att, rel, smooth: smooth || 0 });
+  const DEFAULT_MODS = () => [
+    mod('sub', 'shift', 0.35, 40, 700), mod('bass', 'sat', 0.3, 30, 400), mod('mid', 'hue', 0.15, 150, 900, true, 0.3), mod('high', 'iri', 0.5, 20, 300),
+    mod('beat', 'accent', 0.6, 10, 350), mod('pitch', 'pos', 1, 5, 250, false), mod('lfo', 'shift', 0.2, 5, 5), mod('random', 'morph', 0.35, 5, 5)
+  ];
+  const DEF = () => ({
+    on: false, pal: 'alien', palB: 'sunset2', blend: 0, morph: 'off', morphMins: 3, interp: 'oklab',
+    map: 'natural', spread: 1, dir: 0, bands: 6, iri: 0, hue: 0, sat: 1, shift: 0, cycle: 0,
+    lumaLock: true, evenL: false, level: 0.7, rate: 1.2, lfo: 0.1, rnd: 0.05,
+    mods: DEFAULT_MODS(), custom: null,
+    gen: { harmony: 'analogous', bias: 'any', style: 'neon', order: 'ramp', n: 5, evolve: 0 }
+  });
+
+  // ---------- runtime state ----------
+  const S = { on: false, tex: null, gl: null, bytes: new Uint8Array(1024), cur: null, tgt: new Float32Array(768), t: 0, cyc: 0, env: [], vals: [],
+    spread: 1, iri: 0, mapI: 0, bands: 6, dir: [1, 0, 0], eye: [0, 0, 0], subPk: 0, rnd: { a: 0.5, b: 0.5, t: 0 }, jr: { i: 0, ph: 0 }, palName: '', evo: null, dst: {} };
+  function ensureTex(gl) {
+    if (S.tex && S.gl === gl) return;
+    S.gl = gl; S.tex = gl.createTexture(); gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, S.tex);
+    S.bytes.fill(255);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, S.bytes);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+  const fract = x => x - Math.floor(x), clamp01 = x => Math.max(0, Math.min(1, x));
+
+  // Each frame: read the sound, run the modulation matrix, build the color table and send it to the GPU.
+  function update(gl, dt, F, A, C) {
+    ensureTex(gl);
+    S.on = !!C.on; if (!S.on) return;
+    S.t += dt; dt = Math.min(0.1, dt);
+    // --- sources (0..1) ---
+    const e = F.e || [0, 0, 0, 0], lvl = F.level || 0, src = {};
+    let sub = 0; if (F.spec) { for (let i = 0; i < 5; i++) sub += F.spec[i]; sub /= 5; }
+    S.subPk = Math.max(sub, S.subPk - 0.12 * dt);
+    src.sub = lvl > 0.02 ? clamp01((sub - (S.subPk - 0.4)) / 0.4) : 0;
+    src.bass = e[0]; src.lowmid = e[1]; src.mid = e[2]; src.high = e[3]; src.level = lvl;
+    src.beat = F.beat ? Math.min(1, 0.5 + (F.punch || 0) / 6) : 0;
+    const f0 = A && A.voiced && A.f0 > 0 ? A.f0 : (A && A.dom) || 0;
+    if (f0 > 30 && lvl > 0.05) S.pc = fract(Math.log2(f0 / 261.6256));
+    src.pitch = S.pc || 0;
+    src.bright = clamp01(((F.hue ?? 0.7) - 0.45) / 0.55);
+    src.lfo = 0.5 + 0.5 * Math.sin(2 * Math.PI * (C.lfo || 0.1) * S.t);
+    const R = S.rnd; if (!R.init) { R.init = 1; R.b = Math.random(); } R.t += dt * (C.rnd || 0.05); if (R.t >= 1) { R.t -= 1; R.a = R.b; R.b = Math.random(); }
+    src.random = R.a + (R.b - R.a) * (0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, R.t)));
+    // --- matrix: each slot follows its source with its own attack, release and smoothing ---
+    const acc = { shift: 0, pos: 0, hue: 0, sat: 0, iri: 0, accent: 0, morph: 0, spread: 0 };
+    (C.mods || []).forEach((m, k) => {
+      const st = S.env[k] || (S.env[k] = { y: 0, z: 0, cx: 1, cy: 0 });
+      if (!m.on) { S.vals[k] = 0; return; }
+      const raw = src[m.src] ?? 0; let y;
+      if (m.src === 'pitch') {   // a circle (B is next to C), so it glides the short way round
+        const a = raw * 2 * Math.PI, k2 = 1 - Math.exp(-dt / Math.max(0.005, (m.rel || 5) / 1000));
+        st.cx += (Math.cos(a) - st.cx) * k2; st.cy += (Math.sin(a) - st.cy) * k2; y = fract(Math.atan2(st.cy, st.cx) / (2 * Math.PI));
+      } else {
+        const tau = (raw > st.y ? m.att : m.rel) / 1000;
+        st.y += (raw - st.y) * (tau > 0.004 ? 1 - Math.exp(-dt / tau) : 1);
+        y = st.y;
+        if (m.smooth > 0) { st.z += (y - st.z) * (1 - Math.exp(-dt / (m.smooth * 1.5))); y = st.z; } else st.z = y;
+      }
+      S.vals[k] = y; if (acc[m.dst] !== undefined) acc[m.dst] += y * m.depth;
+    });
+    S.dst = acc;
+    // --- palette blending ---
+    let idA = C.pal, idB = C.palB, mb = C.blend || 0;
+    const per = Math.max(10, (C.morphMins || 3) * 60);
+    if (C.morph === 'drift') mb = 0.5 - 0.5 * Math.cos(2 * Math.PI * S.t / per);
+    else if (C.morph === 'energy') { S.eL = (S.eL ?? 0) + (lvl - (S.eL ?? 0)) * (1 - Math.exp(-dt / 2)); mb = clamp01(S.eL * 1.3); }
+    else if (C.morph === 'journey') {   // drift from palette to palette, resting on each one
+      const ids = allIds(); S.jr.ph += dt / per;
+      if (S.jr.ph >= 1) { S.jr.ph -= 1; S.jr.i = (S.jr.i + 1) % ids.length; }
+      idA = ids[S.jr.i % ids.length]; idB = ids[(S.jr.i + 1) % ids.length];
+      const x = clamp01((S.jr.ph - 0.25) / 0.5); mb = x * x * (3 - 2 * x);
+    }
+    mb = clamp01(mb + acc.morph);
+    const pa = resolve(idA, C), pb = resolve(idB, C);
+    S.palName = mb > 0.5 ? pb.name : pa.name; S.idA = idA; S.idB = idB; S.blend = mb;
+    // --- evolution: one unlocked stop of your own palette slowly becomes a new color ---
+    if (C.pal === 'custom' && C.custom && C.gen && C.gen.evolve > 0) evolveStep(C, dt);
+    const ba = baseLut(pa, C.interp), bb = mb > 0.001 ? baseLut(pb, C.interp) : null;
+    const accA = toLab(hexRgb(pa.accent || '#ffffff')), accB = toLab(hexRgb(pb.accent || '#ffffff')), ac = accA.map((v, i) => v + (accB[i] - v) * mb);
+    // --- the color table: one loop of the gradient (forward, then back), shifted, rotated, saturated ---
+    S.cyc += (C.cycle || 0) * dt / 60;
+    const off = (C.shift || 0) * 0.5 + S.cyc + acc.shift * 0.5 + acc.pos;
+    const hr = ((C.hue || 0) + acc.hue * 180) * Math.PI / 180, ch = Math.cos(hr), sh = Math.sin(hr), sk = Math.max(0, (C.sat ?? 1) * (1 + acc.sat));
+    const am = clamp01(acc.accent), keepL = C.lumaLock !== false, T = S.tgt;
+    for (let i = 0; i < 256; i++) {
+      const u = 1 - Math.abs(1 - 2 * fract(i / 256 + off)), fu = u * 255, i0 = Math.min(254, Math.floor(fu)), f = fu - i0;
+      let L = ba[i0 * 3] + (ba[i0 * 3 + 3] - ba[i0 * 3]) * f, a = ba[i0 * 3 + 1] + (ba[i0 * 3 + 4] - ba[i0 * 3 + 1]) * f, b = ba[i0 * 3 + 2] + (ba[i0 * 3 + 5] - ba[i0 * 3 + 2]) * f;
+      if (bb) { L += (bb[i0 * 3] + (bb[i0 * 3 + 3] - bb[i0 * 3]) * f - L) * mb; a += (bb[i0 * 3 + 1] + (bb[i0 * 3 + 4] - bb[i0 * 3 + 1]) * f - a) * mb; b += (bb[i0 * 3 + 2] + (bb[i0 * 3 + 5] - bb[i0 * 3 + 2]) * f - b) * mb; }
+      let a2 = (a * ch - b * sh) * sk, b2 = (a * sh + b * ch) * sk;
+      if (am > 0) { a2 += (ac[1] - a2) * am; b2 += (ac[2] - b2) * am; if (!keepL) L += (ac[0] - L) * am; }
+      if (C.evenL) L = C.level ?? 0.7;
+      T[i * 3] = L; T[i * 3 + 1] = a2; T[i * 3 + 2] = b2;
+    }
+    // --- speed limit: no table entry may move faster than the rate allows (OKLab distance per second) ---
+    if (!S.cur) S.cur = Float32Array.from(T);
+    const mx = Math.min(2.4, Math.max(0.1, C.rate ?? 1.2)) * dt, cur = S.cur;
+    for (let i = 0; i < 768; i += 3) {
+      const dL = T[i] - cur[i], da = T[i + 1] - cur[i + 1], db = T[i + 2] - cur[i + 2], d = Math.hypot(dL, da, db);
+      const k = d > mx ? mx / d : 1; cur[i] += dL * k; cur[i + 1] += da * k; cur[i + 2] += db * k;
+    }
+    for (let i = 0; i < 256; i++) { const c = fromLab(cur[i * 3], cur[i * 3 + 1], cur[i * 3 + 2]); S.bytes[i * 4] = c[0] * 255; S.bytes[i * 4 + 1] = c[1] * 255; S.bytes[i * 4 + 2] = c[2] * 255; S.bytes[i * 4 + 3] = 255; }
+    gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, S.tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 1, gl.RGBA, gl.UNSIGNED_BYTE, S.bytes); gl.activeTexture(gl.TEXTURE0);
+    // --- shader settings (smoothed so they glide too) ---
+    const kk = 1 - Math.exp(-dt / 0.15);
+    S.iri += (Math.max(0, (C.iri || 0) + acc.iri * 1.5) - S.iri) * kk;
+    S.spread += ((C.spread || 1) * Math.pow(2, acc.spread * 1.5) - S.spread) * kk;
+    S.mapI = MAP_I[C.map] ?? 0; S.bands = C.bands || 6;
+    const az = (C.dir || 0) * Math.PI / 180; S.dir = [Math.sin(az), 0, Math.cos(az)];
+  }
+  // A color from the live table, at a position along the gradient (0 first stop, 1 last stop).
+  function sample(u) { const i = Math.max(0, Math.min(255, Math.round(clamp01(u) * 128))); return [S.bytes[i * 4] / 255, S.bytes[i * 4 + 1] / 255, S.bytes[i * 4 + 2] / 255]; }
+  const pal4 = () => [0.12, 0.38, 0.64, 0.9].map(sample);
+
+  // Shader side: every visual calls chroma(q, e, p, n, v) with what it knows about the point being drawn:
+  // q its own quantity (height, concentration, age) 0..1, e motion or energy 0..1, p object-space position,
+  // n a normal or direction (zero if none), v the direction toward the eye.
+  function glsl(frag) {
+    return `
+  uniform sampler2D uLut; uniform int uChroma, uCMap; uniform float uCSpread, uCIri, uCBands; uniform vec3 uCDir;
+  vec3 cLut(float t) { return texture(uLut, vec2(t * 0.5 * uCSpread, 0.5)).rgb; }
+  vec3 chroma(float q, float e, vec3 p, vec3 n, vec3 v) {
+    float nv = dot(n, n) > 1e-5 && dot(v, v) > 1e-5 ? abs(dot(normalize(n), normalize(v))) : 0.6, rim = 1.0 - nv, t = q;
+    if (uCMap == 1) t = p.y * 0.5 + 0.5;
+    else if (uCMap == 2) t = e;
+    else if (uCMap == 4) t = length(p.xz);
+    else if (uCMap == 5) t = length(p);
+    else if (uCMap == 6) t = dot(p, uCDir) * 0.5 + 0.5;
+    else if (uCMap == 7) t = q * 0.35 + rim * 1.5;
+    else if (uCMap == 8) t = q * 0.2 + rim * 3.0;
+    t += uCIri * rim;
+    if (uCMap == 3) {
+      float b = t * uCBands, f = fract(b), d = min(f, 1.0 - f);
+      float edge = ${frag ? '1.0 - smoothstep(0.0, max(fwidth(b) * 1.5, 0.02), d)' : '1.0 - smoothstep(0.0, 0.12, d)'};
+      return cLut((floor(b) + 0.5) / uCBands) * 0.5 + cLut(t + 0.3) * edge * 1.1;
+    }
+    vec3 c = cLut(t);
+    if (uCMap == 8) { float g = pow(abs(sin(t * 9.42478)), 6.0); vec3 rb = 0.5 + 0.5 * cos(6.2832 * (t * 1.7 + vec3(0.0, 0.33, 0.67))); c = mix(c, rb, 0.3) * (0.55 + 1.1 * g); }
+    return c;
+  }`;
+  }
+  function bind(gl, u) {
+    if (!u || (u.uLut === undefined && u.uChroma === undefined)) return;
+    ensureTex(gl);
+    gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, S.tex); gl.activeTexture(gl.TEXTURE0);
+    const L = x => x ?? null;
+    gl.uniform1i(L(u.uLut), 7); gl.uniform1i(L(u.uChroma), S.on ? 1 : 0); gl.uniform1i(L(u.uCMap), S.mapI);
+    gl.uniform1f(L(u.uCSpread), S.spread); gl.uniform1f(L(u.uCIri), S.iri); gl.uniform1f(L(u.uCBands), S.bands); gl.uniform3fv(L(u.uCDir), S.dir);
+    if (u.uEyeW) gl.uniform3fv(u.uEyeW, S.eye);
+  }
+
+  // ---------- intelligent randomization ----------
+  const HARM = { analogous: [0, 30, -30, 60, -60, 15], complementary: [0, 180, 20, 200, -20], triadic: [0, 120, 240], split: [0, 150, 210, 0], tetradic: [0, 90, 180, 270], mono: [0, 0, 8, -8] };
+  const STYLE = { neon: [[0.62, 0.88], [0.17, 0.32]], pastel: [[0.8, 0.93], [0.04, 0.1]], earthy: [[0.3, 0.68], [0.03, 0.1]], jewel: [[0.35, 0.62], [0.12, 0.22]], deep: [[0.12, 0.9], [0.08, 0.24]] };
+  const rr = (a, b) => a + Math.random() * (b - a);
+  function baseHue(bias, style) {
+    if (bias === 'warm') return rr(-30, 105);
+    if (bias === 'cool') return rr(150, 300);
+    if (style === 'earthy') return rr(30, 110);
+    return rr(0, 360);
+  }
+  function genColor(g, h, i, n) {
+    const style = g._style, [Lr, Cr] = STYLE[style];
+    let L = style === 'deep' ? Lr[0] + (Lr[1] - Lr[0]) * (n > 1 ? i / (n - 1) : 0.5) : rr(Lr[0], Lr[1]);
+    let C = rr(Cr[0], Cr[1]);
+    let lab = lch(L, C, h); for (let k = 0; k < 8 && !inG(linOf(...lab)); k++) { C *= 0.82; lab = lch(L, C, h); }
+    return { L, hex: rgbHex(fromLab(...lab)) };
+  }
+  function randomize(C) {
+    const g = C.gen || (C.gen = DEF().gen), n = Math.max(2, Math.min(8, g.n | 0 || 5));
+    g._style = g.style === 'any' ? Object.keys(STYLE)[Math.floor(Math.random() * 5)] : g.style;
+    const old = C.pal === 'custom' && C.custom ? C.custom.stops.slice().sort((a, b) => a.p - b.p) : [];
+    const lockedHue = old.find(s => s.lock);
+    let h0 = lockedHue ? (() => { const l = toLab(hexRgb(lockedHue.c)); return Math.atan2(l[2], l[1]) * 180 / Math.PI; })() : baseHue(g.bias, g._style);
+    const squeeze = g.bias === 'any' ? 1 : 0.45, offs = HARM[g.harmony] || HARM.analogous;
+    g.base = h0;
+    let cols = [];
+    for (let i = 0; i < n; i++) { const h = h0 + offs[i % offs.length] * squeeze + rr(-8, 8); cols.push(genColor(g, h, i, n)); }
+    if (g.order === 'ramp' && g._style !== 'deep') cols.sort((a, b) => a.L - b.L);
+    const stops = cols.map((c, i) => ({ c: c.hex, p: n > 1 ? i / (n - 1) : 0 }));
+    old.forEach((s, i) => { if (s.lock && i < stops.length) stops[i] = { c: s.c, p: s.p, lock: true }; });   // locked stops stay
+    const acc = genColor({ _style: 'neon' }, h0 + 180, 0, 1).hex;
+    C.custom = { name: 'Discovered', stops, accent: C.custom?.accentLock ? C.custom.accent : acc, accentLock: C.custom?.accentLock };
+    C.pal = 'custom';
+  }
+  function evolveStep(C, dt) {
+    const g = C.gen, st = C.custom.stops;
+    if (!S.evo) {
+      S.evoWait = (S.evoWait ?? 0) - dt; if (S.evoWait > 0) return;
+      const free = st.map((s, i) => s.lock ? -1 : i).filter(i => i >= 0); if (!free.length) { S.evoWait = 5; return; }
+      const i = free[Math.floor(Math.random() * free.length)];
+      g._style = g.style === 'any' ? Object.keys(STYLE)[Math.floor(Math.random() * 5)] : g.style;
+      const offs = HARM[g.harmony] || HARM.analogous, h = (g.base ?? baseHue(g.bias, g._style)) + offs[Math.floor(Math.random() * offs.length)] * (g.bias === 'any' ? 1 : 0.45) + rr(-12, 12);
+      const to = genColor(g, h, i, st.length).hex, oldL = toLab(hexRgb(st[i].c)), tl = toLab(hexRgb(to));
+      if (g.order === 'ramp') tl[0] = oldL[0];   // keep the gradient's light-to-dark order
+      S.evo = { i, from: oldL, to: tl, t: 0, dur: Math.max(2, 36 / g.evolve) };
+    }
+    const E = S.evo; E.t += dt; const f = Math.min(1, E.t / E.dur), s = f * f * (3 - 2 * f);
+    if (st[E.i]) st[E.i].c = rgbHex(fromLab(...E.from.map((v, k) => v + (E.to[k] - v) * s)));
+    if (f >= 1) { S.evo = null; S.evoWait = Math.max(0.5, 60 / g.evolve - E.dur); }
+  }
+  // Pull color codes out of any text: #hex, a coolors.co link, a CSS gradient, a list.
+  function parse(text) {
+    const out = []; const re = /#([0-9a-f]{6}|[0-9a-f]{3})\b|\b([0-9a-f]{6})\b/gi; let m;
+    while ((m = re.exec(text)) && out.length < 12) { let h = (m[1] || m[2]).toLowerCase(); if (h.length === 3) h = h.split('').map(c => c + c).join(''); out.push('#' + h); }
+    return out;
+  }
+
+  // ---------- interface pieces (the lab places them in its Chromatic Engine section) ----------
+  const UI = { sel: 0, drag: null, els: {} };
+  function fork(C) {
+    if (C.pal === 'custom' && C.custom) return C.custom;
+    const b = resolve(C.pal, C); C.custom = { name: 'Custom (from ' + b.name + ')', stops: b.stops.map(s => ({ c: s.c, p: s.p })), accent: b.accent }; C.pal = 'custom'; return C.custom;
+  }
+  function chip(id, C, cur, onPick, onDel) {
+    const pal = resolve(id, C), b = document.createElement('span'); b.className = 'cyc-chipw';
+    b.innerHTML = `<button class="chip cyc-pal" type="button" aria-pressed="${id === cur}"><i style="background:${cssGrad(pal)}"></i>${(id === 'custom' ? nameOf(id, C) : pal.name).replace(/</g, '&lt;')}</button>${onDel ? '<button class="chip" type="button" aria-label="Delete">×</button>' : ''}`;
+    b.children[0].addEventListener('click', () => onPick(id)); if (onDel) b.children[1].addEventListener('click', onDel);
+    return b;
+  }
+  function mountLibrary(el, getC, changed) {
+    UI.els.lib = el; UI.getC = getC; UI.changed = changed; renderLibrary();
+  }
+  function renderLibrary() {
+    const el = UI.els.lib; if (!el) return; const C = UI.getC(); el.innerHTML = '';
+    const pick = id => { C.pal = id; if (C.morph === 'journey') C.morph = 'off'; if (!C.on) { C.on = true; } UI.sel = 0; UI.changed('chroma.pal'); renderLibrary(); };
+    const grp = (title, ids, del) => { if (!ids.length) return; const h = document.createElement('p'); h.className = 'lbl cygroup'; h.textContent = title; el.append(h);
+      const box = document.createElement('div'); box.className = 'presets'; ids.forEach(id => box.append(chip(id, C, C.pal, pick, del ? () => { saveLib(lib().filter(m => 'u:' + m.name !== id)); if (C.pal === id) C.pal = 'alien'; UI.changed('chroma.pal'); renderLibrary(); } : null))); el.append(box); };
+    grp('Curated', CURATED); grp('Classic', CLASSIC);
+    grp('Yours', lib().map(m => 'u:' + m.name), true);
+    if (C.custom) grp('Working palette', ['custom']);
+    const sb = UI.els.palB; if (sb) { const ids = [...allIds(), ...(C.custom ? ['custom'] : [])]; sb.innerHTML = ids.map(id => `<option value="${id}">${nameOf(id, C).replace(/</g, '&lt;')}</option>`).join(''); sb.value = C.palB; }
+  }
+  function mountEditor(el, getC, changed) {
+    el.innerHTML = `<div class="cyc-ed"><div class="cyc-bar" id="cycBar"></div><div class="cyc-stops" id="cycStops"></div>
+      <p class="note cyc-livel">Live colors (after modulation)</p><canvas class="cyc-live" id="cycLive" width="128" height="1"></canvas>
+      <div class="cyc-stopctl"><label>Stop <input type="color" id="cycCol"></label><label class="toggle"><input type="checkbox" id="cycLock"> Lock</label>
+      <button class="chip" type="button" id="cycAdd">Add stop</button><button class="chip" type="button" id="cycDel">Remove stop</button><label>Accent <input type="color" id="cycAcc"></label></div>
+      <label class="lbl">Blend toward <select id="cycB"></select></label></div>`;
+    const q = s => el.querySelector(s); UI.els.ed = el; UI.els.palB = q('#cycB');
+    const bar = q('#cycBar'), stopsEl = q('#cycStops');
+    const posOf = ev => { const r = bar.getBoundingClientRect(); return clamp01((ev.clientX - r.left) / r.width); };
+    stopsEl.addEventListener('pointerdown', ev => {
+      const h = ev.target.closest('.cyc-h'); if (!h) return; ev.preventDefault();
+      UI.sel = +h.dataset.i; UI.drag = { id: ev.pointerId, i: UI.sel, moved: false }; h.setPointerCapture(ev.pointerId); refreshEditor();
+    });
+    stopsEl.addEventListener('pointermove', ev => {
+      const d = UI.drag; if (!d || d.id !== ev.pointerId) return;
+      const C = getC(), cu = fork(C); d.moved = true; cu.stops[d.i].p = posOf(ev); changed('chroma.custom'); refreshEditor();
+    });
+    const end = ev => { if (UI.drag && UI.drag.id === ev.pointerId) UI.drag = null; };
+    stopsEl.addEventListener('pointerup', end); stopsEl.addEventListener('pointercancel', end);
+    bar.addEventListener('click', ev => {   // tap the bar to add a stop there
+      const C = getC(), p = posOf(ev), col = sampleBase(resolve(C.pal, C), C.interp, p), cu = fork(C);
+      cu.stops.push({ c: col, p }); UI.sel = cu.stops.length - 1; changed('chroma.custom'); renderLibrary(); refreshEditor(true);
+    });
+    q('#cycCol').addEventListener('input', ev => { const cu = fork(getC()); if (cu.stops[UI.sel]) cu.stops[UI.sel].c = ev.target.value; changed('chroma.custom'); renderLibrary(); refreshEditor(); });
+    q('#cycLock').addEventListener('change', ev => { const cu = fork(getC()); if (cu.stops[UI.sel]) cu.stops[UI.sel].lock = ev.target.checked; changed('chroma.custom'); refreshEditor(); });
+    q('#cycAcc').addEventListener('input', ev => { const cu = fork(getC()); cu.accent = ev.target.value; cu.accentLock = true; changed('chroma.custom'); });
+    q('#cycAdd').addEventListener('click', () => {
+      const C = getC(), cu = fork(C), ps = cu.stops.map(s => s.p).sort((a, b) => a - b); let best = 0, at = 0.5;
+      for (let i = 0; i < ps.length - 1; i++) if (ps[i + 1] - ps[i] > best) { best = ps[i + 1] - ps[i]; at = (ps[i] + ps[i + 1]) / 2; }
+      cu.stops.push({ c: sampleBase(cu, C.interp, at), p: at }); UI.sel = cu.stops.length - 1; changed('chroma.custom'); renderLibrary(); refreshEditor(true);
+    });
+    q('#cycDel').addEventListener('click', () => { const cu = fork(getC()); if (cu.stops.length > 2) { cu.stops.splice(UI.sel, 1); UI.sel = 0; changed('chroma.custom'); renderLibrary(); refreshEditor(true); } });
+    UI.els.palB.addEventListener('change', ev => { const C = getC(); C.palB = ev.target.value; changed('chroma.palB'); });
+    refreshEditor(true);
+    setInterval(() => {   // the live strip and the matrix meters
+      if (!el.offsetParent) return;
+      const cv = q('#cycLive'), c2 = cv.getContext('2d'), img = c2.createImageData(128, 1); img.data.set(S.bytes.subarray(0, 512)); c2.putImageData(img, 0, 0);
+      UI.els.mods && UI.els.mods.querySelectorAll('.cyc-meter b').forEach((b, k) => b.style.width = Math.round((S.vals[k] || 0) * 100) + '%');
+      const C = getC(); if (C.gen && C.gen.evolve > 0 && C.pal === 'custom' && !UI.drag) refreshEditor();
+    }, 120);
+  }
+  function refreshEditor(rebuild) {
+    const el = UI.els.ed; if (!el || !UI.getC) return; const C = UI.getC(), pal = resolve(C.pal, C);
+    const q = s => el.querySelector(s), stopsEl = q('#cycStops');
+    q('#cycBar').style.background = cssGrad(pal);
+    if (rebuild || stopsEl.children.length !== pal.stops.length) stopsEl.innerHTML = pal.stops.map((s, i) => `<button class="cyc-h" type="button" data-i="${i}" aria-label="Color stop ${i + 1}"></button>`).join('');
+    [...stopsEl.children].forEach((h, i) => { const s = pal.stops[i]; if (!s) return; h.style.left = (s.p * 100) + '%'; h.style.background = s.c; h.classList.toggle('sel', i === UI.sel); h.classList.toggle('lock', !!s.lock); });
+    const s = pal.stops[UI.sel] || pal.stops[0];
+    if (document.activeElement !== q('#cycCol')) q('#cycCol').value = s.c;
+    q('#cycLock').checked = !!s.lock; q('#cycAcc').value = pal.accent || '#ffffff';
+    if (UI.els.palB && document.activeElement !== UI.els.palB) UI.els.palB.value = C.palB;
+  }
+  function mountMods(el, getC, changed) {
+    UI.els.mods = el;
+    const C0 = getC(); if (!C0.mods) C0.mods = DEFAULT_MODS();
+    const opts = (list, v) => list.map(([k, n]) => `<option value="${k}"${k === v ? ' selected' : ''}>${n}</option>`).join('');
+    const msOf = x => x <= 0 ? 0 : Math.round(5 * Math.pow(1000, x / 1000)), xOf = ms => ms <= 5 ? 0 : Math.round(Math.log(ms / 5) / Math.log(1000) * 1000);
+    const fmtMs = ms => ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(1) + ' s';
+    const build = () => {
+      const C = getC();
+      el.innerHTML = C.mods.map((m, k) => `<div class="cyc-mod" data-k="${k}">
+        <div class="cyc-mh"><input type="checkbox" class="on" aria-label="Slot ${k + 1} on"${m.on ? ' checked' : ''}><select class="src" aria-label="Source">${opts(SOURCES, m.src)}</select><span>→</span><select class="dst" aria-label="Destination">${opts(DESTS, m.dst)}</select><i class="cyc-meter"><b></b></i></div>
+        <div class="cyc-m3"><label>Depth <output>${Math.round(m.depth * 100)}%</output><input type="range" class="depth" min="-100" max="100" value="${Math.round(m.depth * 100)}"></label>
+        <label>Attack <output>${fmtMs(m.att)}</output><input type="range" class="att" min="0" max="1000" value="${xOf(m.att)}"></label>
+        <label>Release <output>${fmtMs(m.rel)}</output><input type="range" class="rel" min="0" max="1000" value="${xOf(m.rel)}"></label>
+        <label>Smoothing <output>${Math.round(m.smooth * 100)}%</output><input type="range" class="sm" min="0" max="100" value="${Math.round(m.smooth * 100)}"></label></div></div>`).join('')
+        + '<button class="chip" type="button" id="cycModReset">Default modulation</button>';
+      el.querySelectorAll('.cyc-mod').forEach(card => {
+        const k = +card.dataset.k, m = () => getC().mods[k], out = c => card.querySelector('.' + c).previousElementSibling;
+        card.querySelector('.on').addEventListener('change', e => { m().on = e.target.checked; changed('chroma.mods'); });
+        card.querySelector('.src').addEventListener('change', e => { m().src = e.target.value; changed('chroma.mods'); });
+        card.querySelector('.dst').addEventListener('change', e => { m().dst = e.target.value; changed('chroma.mods'); });
+        card.querySelector('.depth').addEventListener('input', e => { m().depth = e.target.value / 100; out('depth').textContent = e.target.value + '%'; changed('chroma.mods'); });
+        card.querySelector('.att').addEventListener('input', e => { m().att = msOf(+e.target.value); out('att').textContent = fmtMs(m().att); changed('chroma.mods'); });
+        card.querySelector('.rel').addEventListener('input', e => { m().rel = msOf(+e.target.value); out('rel').textContent = fmtMs(m().rel); changed('chroma.mods'); });
+        card.querySelector('.sm').addEventListener('input', e => { m().smooth = e.target.value / 100; out('sm').textContent = e.target.value + '%'; changed('chroma.mods'); });
+      });
+      el.querySelector('#cycModReset').addEventListener('click', () => { getC().mods = DEFAULT_MODS(); changed('chroma.mods'); build(); });
+    };
+    build(); UI.rebuildMods = build;
+  }
+  function mountLibTools(el, getC, changed) {
+    el.innerHTML = `<div class="cysave"><input type="text" id="cycName" placeholder="Name this palette" maxlength="40"><button class="chip" type="button" id="cycSave">Save palette</button></div>
+      <div class="cysave"><input type="text" id="cycImp" placeholder="Paste colors: #hex codes, a coolors.co link…"><button class="chip" type="button" id="cycImport">Import</button></div>
+      <button class="chip" type="button" id="cycExport">Copy this palette's colors</button> <span class="note" id="cycMsg"></span>`;
+    const q = s => el.querySelector(s), msg = t => { q('#cycMsg').textContent = t; };
+    q('#cycSave').addEventListener('click', () => {
+      const C = getC(), pal = resolve(C.pal, C), name = (q('#cycName').value.trim() || 'Palette ' + (lib().length + 1)).slice(0, 40);
+      const l = lib().filter(m => m.name !== name); l.push({ name, stops: pal.stops.map(s => ({ c: s.c, p: s.p })), accent: pal.accent }); saveLib(l);
+      C.pal = 'u:' + name; q('#cycName').value = ''; changed('chroma.pal'); renderLibrary(); msg('Saved: ' + name);
+    });
+    q('#cycImport').addEventListener('click', () => {
+      const cols = parse(q('#cycImp').value); if (cols.length < 2) { msg('Found ' + cols.length + ' color code' + (cols.length === 1 ? '' : 's') + '; need at least 2.'); return; }
+      const C = getC(); C.custom = { name: 'Imported', stops: cols.map((c, i) => ({ c, p: i / (cols.length - 1) })), accent: cols[cols.length - 1] }; C.pal = 'custom'; C.on = true;
+      q('#cycImp').value = ''; changed('chroma.custom'); renderLibrary(); refreshEditor(true); msg('Imported ' + cols.length + ' colors.');
+    });
+    q('#cycExport').addEventListener('click', async () => {
+      const C = getC(), txt = resolve(C.pal, C).stops.slice().sort((a, b) => a.p - b.p).map(s => s.c).join(', ');
+      try { await navigator.clipboard.writeText(txt); msg('Copied: ' + txt); } catch { msg(txt); }
+    });
+  }
+  function refresh() { if (UI.els.lib) { const C = UI.getC(); const key = C.pal + '|' + lib().length + '|' + !!C.custom + '|' + C.palB; if (key !== UI.libKey) { UI.libKey = key; renderLibrary(); } } if (!UI.drag) refreshEditor(); }
+
+  return { PALS, CURATED, CLASSIC, MAPS, SOURCES, DESTS, DEF, DEFAULT_MODS, S, update, bind, glsl, sample, pal4, resolve, nameOf, allIds, randomize, parse, toLab, fromLab, hexRgb, rgbHex, fork,
+    ui: { mountLibrary, mountEditor, mountMods, mountLibTools, refresh, renderLibrary, refreshEditor }, set eye(v) { S.eye = v; } };
+})();
+
 // ================= Cymatic Laboratory: physics =================
 // Liquid and plate are solved on the GPU as height fields on a square grid (one texel per cell), with the container
 // shape as a mask. Real-world parameters (gravity, surface tension, depth, viscosity, plate stiffness, sizes, Hz)
@@ -5842,6 +6301,7 @@ const CymRender = (() => {
   uniform float uHVis, uVScale, uAlpha, uRefl, uEmis, uGlow, uFloorY, uHScale, uLocal, uLocalMul;
   uniform vec3 uTint; uniform int uMat, uQty, uKind, uContours;
   ${ENV}
+  ${CymChroma.glsl(true)}
   vec3 viridis(float t) { t = clamp(t, 0.0, 1.0);
     vec3 c0 = vec3(0.2777, 0.0054, 0.334), c1 = vec3(0.105, 1.4046, 1.3845), c2 = vec3(-0.3309, 0.2148, 0.0951), c3 = vec3(-4.6342, -5.7991, -19.3324), c4 = vec3(6.2283, 14.1799, 56.6905), c5 = vec3(4.7764, -13.7451, -65.353), c6 = vec3(-5.4355, 4.6459, 26.3124);
     return c0 + t * (c1 + t * (c2 + t * (c3 + t * (c4 + t * (c5 + t * c6))))); }
@@ -5859,43 +6319,50 @@ const CymRender = (() => {
     vec3 L = uLightDir, hv = normalize(L + v);
     float spec = pow(max(dot(n, hv), 0.0), 240.0) * 6.0, diff = max(dot(n, L), 0.0);
     vec3 refl = env(r), col; float alpha = 1.0, emis = 0.0;
+    // the Chromatic Engine paints every material except the scientific view and bare plate metal
+    bool chr = uChroma == 1 && uMat != 8 && uMat != 9;
+    vec3 uTint_ = chr ? chroma(clamp(0.5 + h * 0.7, 0.0, 1.0), clamp(abs(vel) * 0.8 + env2 * 0.6, 0.0, 1.0), vec3(vUv.x * 2.0 - 1.0, h, vUv.y * 2.0 - 1.0), n, v) : uTint;
     // what lies under clear material: the dish floor with a faint grid, seen through the bent surface
     vec2 fuv = vUv * 2.0 - 1.0 + nObj.xz * 0.12;
     float grid = smoothstep(0.03, 0.0, abs(fract(fuv.x * 6.0) - 0.5) - 0.47) + smoothstep(0.03, 0.0, abs(fract(fuv.y * 6.0) - 0.5) - 0.47);
-    vec3 under = uTint * 0.22 + vec3(0.015) + grid * 0.04 * uTint;
+    vec3 under = uTint_ * 0.22 + vec3(0.015) + grid * 0.04 * uTint_;
     if (uMat == 0) {                       // clear water
       col = mix(under * (0.55 + 0.45 * diff), refl, fres * uRefl) + spec * uLightCol + pow(max(dot(n, hv), 0.0), 30.0) * 0.12 * uLightCol;
     } else if (uMat == 1) {                // mercury
-      col = refl * vec3(0.78, 0.8, 0.84) * (0.55 + 0.45 * uRefl) + spec * uLightCol * 1.5;
+      col = refl * (chr ? mix(vec3(0.78, 0.8, 0.84), uTint_, 0.75) : vec3(0.78, 0.8, 0.84)) * (0.55 + 0.45 * uRefl) + spec * uLightCol * 1.5;
     } else if (uMat == 2) {                // iridescent: thin film, its color set by thickness and viewing angle
       float th = 1.2 + h * 0.6 + env2 * 0.3, ct = max(dot(n, v), 0.0);
-      vec3 film = 0.5 + 0.5 * cos(6.2832 * (th * (1.3 + ct) + vec3(0.0, 0.33, 0.67)));
+      vec3 film = chr ? cLut(th * (1.3 + ct) * 0.7) : 0.5 + 0.5 * cos(6.2832 * (th * (1.3 + ct) + vec3(0.0, 0.33, 0.67)));
       col = mix(under * 0.5, film * (0.4 + refl * 0.6), 0.55 + 0.45 * fres) + spec * uLightCol;
     } else if (uMat == 3) {                // bioluminescent: glows where the surface moves fastest
       emis = 0.5 * smoothstep(0.15, 0.8, abs(vel)) + 0.6 * smoothstep(0.1, 0.55, env2) + 0.3 * smoothstep(0.2, 0.7, h);
-      col = vec3(0.01, 0.02, 0.04) + refl * fres * 0.4 * uRefl + uTint * emis * 1.6 * uEmis;
+      col = vec3(0.01, 0.02, 0.04) + refl * fres * 0.4 * uRefl + uTint_ * emis * 1.6 * uEmis;
     } else if (uMat == 4) {                // liquid gold
-      col = refl * vec3(1.0, 0.76, 0.33) * (0.5 + 0.5 * uRefl) + spec * vec3(1.0, 0.9, 0.6) * 1.4 + vec3(0.06, 0.04, 0.0) * diff;
+      vec3 gc = chr ? uTint_ : vec3(1.0, 0.76, 0.33);
+      col = refl * gc * (0.5 + 0.5 * uRefl) + spec * mix(vec3(1.0, 0.9, 0.6), gc, 0.4) * 1.4 + gc * 0.06 * diff;
     } else if (uMat == 5) {                // emissive geometry: glowing contours of equal height
       float c = abs(fract(h * 3.0 + 0.5) - 0.5), w = fwidth(h * 3.0);
       emis = smoothstep(w * 1.5, 0.0, c) + 0.15 * smoothstep(0.3, 1.2, abs(h));
-      col = vec3(0.01) + refl * fres * 0.25 * uRefl + uTint * emis * 1.8 * uEmis;
+      col = vec3(0.01) + refl * fres * 0.25 * uRefl + uTint_ * emis * 1.8 * uEmis;
     } else if (uMat == 6) {                // translucent crystal: faceted normals, strong sparkle
       vec3 fn = normalize(floor(nObj * 5.0 + 0.5) / 5.0), wn = normalize(mat3(uM) * fn), rr = reflect(-v, wn);
       float f2 = 0.08 + 0.92 * pow(1.0 - max(dot(wn, v), 0.0), 3.0);
-      col = mix(under * 0.8 + uTint * 0.25, env(rr) * 1.2, f2 * uRefl) + pow(max(dot(wn, normalize(L + v)), 0.0), 80.0) * 3.0 * uLightCol;
+      col = mix(under * 0.8 + uTint_ * 0.25, env(rr) * 1.2, f2 * uRefl) + pow(max(dot(wn, normalize(L + v)), 0.0), 80.0) * 3.0 * uLightCol;
       alpha = 0.92;
     } else if (uMat == 8) {                // scientific: height, velocity (pressure in linear theory) or amplitude
       float q = uQty == 0 ? h * 0.8 : uQty == 1 ? vel * 0.7 : env2 * 0.7;
       col = uQty == 2 ? viridis(q) : diverge(q);
       col *= 0.75 + 0.25 * diff;
       if (uContours == 1) { float c = abs(fract(q * 8.0) - 0.5), w = fwidth(q * 8.0); col = mix(col, vec3(0.05), smoothstep(w * 1.2, 0.0, c) * 0.6); }
+    } else if (uMat == 10) {               // chromatic paint: the palette itself, lit, glowing where it moves
+      emis = 0.35 * smoothstep(0.1, 0.8, abs(vel)) + 0.25 * smoothstep(0.2, 0.9, env2);
+      col = uTint_ * (0.22 + 0.78 * diff) + refl * fres * 0.35 * uRefl + spec * uLightCol * 0.7 + uTint_ * emis * uEmis;
     } else {                                // plate (uMat 9): the metal under the sand
-      col = mix(uTint * (0.35 + 0.65 * diff), refl * uTint, 0.35 * uRefl) + spec * uLightCol * 0.6;
+      col = mix(uTint_ * (0.35 + 0.65 * diff), refl * uTint_, 0.35 * uRefl) + spec * uLightCol * 0.6;
     }
     // localized geometry illumination: crests light up; it can follow the flicker separately from the room
-    if (uLocal > 0.0) { float crest = smoothstep(0.3, 1.2, h); col += uTint * crest * uLocal * uLocalMul * 1.5; emis = max(emis, crest * uLocal); }
-    col += col * emis * uGlow * 0.8 + uTint * emis * emis * uGlow * 0.6;
+    if (uLocal > 0.0) { float crest = smoothstep(0.3, 1.2, h); col += uTint_ * crest * uLocal * uLocalMul * 1.5; emis = max(emis, crest * uLocal); }
+    col += col * emis * uGlow * 0.8 + uTint_ * emis * emis * uGlow * 0.6;
     alpha *= uAlpha * smoothstep(0.3, 0.7, mk);
     o = vec4(col * uLightMul, alpha);
   }`;
@@ -5904,24 +6371,28 @@ const CymRender = (() => {
   const PTS_VS = `#version 300 es
   uniform mat4 uVP, uM; uniform sampler2D uP; uniform int uW, uKind, uRes; uniform float uSize, uHVis, uBase, uView; uniform sampler2D uS, uMask;
   out float vA; out vec3 vC;
-  uniform vec3 uTint;
+  uniform vec3 uTint, uEyeW;
+  ${CymChroma.glsl(false)}
   void main() {
-    vec3 p; vA = 1.0; vC = uTint;
+    vec3 p; vA = 1.0; vC = uTint; float cq = 0.5, ce = 0.5; vec3 cn = vec3(0.0, 1.0, 0.0);
     if (uKind == 0) {   // liquid surface as particles
       int i = gl_VertexID % (uRes + 1), j = gl_VertexID / (uRes + 1); vec2 uv = vec2(i, j) / float(uRes);
       vec4 s = texture(uS, uv); if (texture(uMask, uv).r < 0.5) { gl_Position = vec4(2, 2, 2, 1); return; }
       p = vec3(uv.x * 2.0 - 1.0, uBase + s.r * uHVis, uv.y * 2.0 - 1.0); vA = 0.35 + clamp(abs(s.r - s.g) * 20.0 + s.b * 0.4, 0.0, 1.2);
+      cq = clamp(0.5 + s.r * uHVis * 6.0, 0.0, 1.0); ce = clamp(vA - 0.35, 0.0, 1.0);
     } else if (uKind == 1) {   // sand grain
       vec4 q = texelFetch(uP, ivec2(gl_VertexID % uW, gl_VertexID / uW), 0);
       if (q.x < 0.0) { gl_Position = vec4(2, 2, 2, 1); return; }
       float hop = min(q.z, 1.5) * fract(sin(float(gl_VertexID) * 12.9898) * 43758.5);
       p = vec3(q.x * 2.0 - 1.0, uBase + 0.004 + hop * 0.02, q.y * 2.0 - 1.0); vA = 1.0;
+      cq = clamp(length(p.xz), 0.0, 1.0); ce = clamp(q.z, 0.0, 1.0);
     } else {   // volume particle
       vec4 q = texelFetch(uP, ivec2(gl_VertexID % uW, gl_VertexID / uW), 0);
       p = q.xyz; vA = 0.3 + 0.5 * exp(-q.w * 2.0);   // dimmer each, so thousands overlapping keep their color
-      vC = uTint;
+      vC = uTint; cq = exp(-q.w * 2.0); ce = 1.0 - cq; cn = mat3(uM) * p;
     }
     vec4 w = uM * vec4(p, 1.0); gl_Position = uVP * w;
+    if (uChroma == 1) vC = chroma(cq, ce, p, cn, uEyeW - w.xyz);
     gl_PointSize = clamp(uSize * uView / max(gl_Position.w, 0.02), 1.0, 48.0);
   }`;
   const PTS_FS = `#version 300 es
@@ -5954,6 +6425,7 @@ const CymRender = (() => {
   precision highp float; in vec3 vO; out vec4 o;
   uniform vec3 uEyeO; uniform int uSteps, uShape, uVis, uQty; uniform float uIso, uLightMul, uAlpha, uGlow; uniform vec3 uTint, uTint2;
   ${CymSim.FIELD_TEX}
+  ${CymChroma.glsl(true)}
   bool inside(vec3 p) { return uShape == 1 || uShape == 3 ? dot(p, p) <= 1.0 : uShape == 2 ? dot(p.xz, p.xz) <= 1.0 && abs(p.y) <= 1.0 : all(lessThanEqual(abs(p), vec3(1.0))); }
   float m0(float a, float b) { return 0.5 * (a + b); }
   float fv(vec3 q) { vec2 f = field(q); return uQty == 1 ? sqrt(f.y) : f.x; }
@@ -5980,14 +6452,15 @@ const CymRender = (() => {
             vec3 q = ro + rd * (0.5 * (a0 + a1)); float e = 0.04, fq = fv(q);
             vec3 g = vec3(fv(q + vec3(e,0,0)) - fq, fv(q + vec3(0,e,0)) - fq, fv(q + vec3(0,0,e)) - fq);
             vec3 n = normalize(g + 1e-6); float l = 0.35 + 0.65 * abs(dot(n, normalize(vec3(0.4, 0.8, 0.3)))), rim = pow(1.0 - abs(dot(n, rd)), 2.0);
-            vec3 c = (uQty == 1 ? mix(uTint2, uTint, 0.6) : lv > 0.0 ? uTint : uTint2) * l + rim * 0.5;
+            vec3 bc = uChroma == 1 ? chroma(uQty == 1 ? length(q) * 0.85 : lv > 0.0 ? 0.85 : 0.2, uIso, q, n, -rd) : (uQty == 1 ? mix(uTint2, uTint, 0.6) : lv > 0.0 ? uTint : uTint2);
+            vec3 c = bc * l + rim * 0.5;
             float a = uAlpha * (0.45 + 0.4 * rim);
             acc.rgb += (1.0 - acc.a) * c * a; acc.a += (1.0 - acc.a) * a;
           }
           prev = s; first = false;
         } else {           // glowing fog: brightness from the time-averaged pressure (where the sound is strongest)
           float d = f.y / (0.25 + f.y), dd = d * d;                  // 0..1: quiet regions stay clear
-          vec3 c = uQty == 1 ? mix(uTint2, uTint, d) : mix(uTint2, uTint, clamp(f.x * 0.5 + 0.5, 0.0, 1.0));
+          vec3 c = uChroma == 1 ? chroma(uQty == 1 ? d : clamp(f.x * 0.5 + 0.5, 0.0, 1.0), d, p, vec3(0.0), -rd) : uQty == 1 ? mix(uTint2, uTint, d) : mix(uTint2, uTint, clamp(f.x * 0.5 + 0.5, 0.0, 1.0));
           float a = 1.0 - exp(-dd * dt * 2.2 * uAlpha);
           acc.rgb += (1.0 - acc.a) * c * a * (0.8 + uGlow * 0.6); acc.a += (1.0 - acc.a) * a * 0.85;
         }
@@ -6001,13 +6474,14 @@ const CymRender = (() => {
   precision highp float; in vec3 vO; out vec4 o;
   uniform int uShape; uniform float uLightMul, uAlpha; uniform vec3 uTint, uTint2;
   ${CymSim.FIELD_TEX}
+  ${CymChroma.glsl(true)}
   bool inside(vec3 p) { return uShape == 1 || uShape == 3 ? dot(p, p) <= 1.0 : uShape == 2 ? dot(p.xz, p.xz) <= 1.0 && abs(p.y) <= 1.0 : all(lessThanEqual(abs(p), vec3(1.0))); }
   void main() {
     if (!inside(vO)) discard;
     vec2 f = field(vO); float q = f.x * 3.0;
     float c = abs(fract(q + 0.5) - 0.5), w = fwidth(q);
     float line = smoothstep(w * 1.5, 0.0, c), node = smoothstep(0.08, 0.0, sqrt(f.y)) ;   // nodes: where it never moves
-    vec3 col = mix(uTint2, uTint, clamp(f.x * 0.5 + 0.5, 0.0, 1.0)) * (0.15 + line) + vec3(1.0) * node * 0.6;
+    vec3 col = (uChroma == 1 ? chroma(clamp(f.x * 0.5 + 0.5, 0.0, 1.0), sqrt(f.y), vO, vec3(0.0), vec3(0.0)) : mix(uTint2, uTint, clamp(f.x * 0.5 + 0.5, 0.0, 1.0))) * (0.15 + line) + vec3(1.0) * node * 0.6;
     o = vec4(col * uLightMul, (0.12 + line * 0.75 + node * 0.4) * uAlpha);
   }`;
 
@@ -6109,7 +6583,7 @@ const CymRender = (() => {
     // Draw one view. V: frame description from the lab (matrices, settings, simulation textures).
     draw(view, V) {
       const gl = this.gl, P = this.p, Mm = V.model, VP = M.mul(view.proj, view.view);
-      const eye = view.eye;
+      const eye = view.eye; CymChroma.eye = eye;
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.disable(gl.CULL_FACE);
       // background
       gl.depthMask(false); gl.bindVertexArray(this.empty); gl.useProgram(P.bg.p);
@@ -6133,7 +6607,7 @@ const CymRender = (() => {
         if (V.maskTex) { gl.bindTexture(gl.TEXTURE_2D, V.maskTex); }
         if (env === 'liquid' && V.mat === 7) {   // luminous particles
           gl.blendFunc(gl.SRC_ALPHA, gl.ONE); gl.depthMask(false);
-          gl.useProgram(P.pts.p); const u = P.pts.u;
+          gl.useProgram(P.pts.p); const u = P.pts.u; CymChroma.bind(gl, u);
           gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, Mm); gl.uniform1i(u.uKind, 0); gl.uniform1i(u.uRes, V.meshRes);
           gl.uniform1f(u.uHVis, V.hVis); gl.uniform1f(u.uBase, 0); gl.uniform1f(u.uSize, 0.0035 * V.scale * 2); gl.uniform1f(u.uView, view.pxScale);
           gl.uniform3fv(u.uTint, V.tint); gl.uniform1f(u.uGlow, V.glow); gl.uniform1f(u.uLightMul, V.lightMul); gl.uniform1i(u.uSoft, 1);
@@ -6141,7 +6615,7 @@ const CymRender = (() => {
           gl.bindVertexArray(this.empty); gl.drawArrays(gl.POINTS, 0, (V.meshRes + 1) ** 2);
           gl.depthMask(true); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         } else {
-          gl.useProgram(P.surf.p); const u = P.surf.u;
+          gl.useProgram(P.surf.p); const u = P.surf.u; CymChroma.bind(gl, u);
           gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, Mm); gl.uniform3fv(u.uEye, eye); this.envUniforms(u, V);
           gl.uniform1i(u.uRes, V.meshRes); gl.uniform1f(u.uHVis, V.hVis); gl.uniform1f(u.uBase, env === 'plate' ? 0.001 : 0);
           gl.uniform1f(u.uVScale, V.vScale); gl.uniform1f(u.uHScale, V.hScale); gl.uniform1f(u.uAlpha, V.alpha); gl.uniform1f(u.uRefl, V.refl);
@@ -6152,7 +6626,7 @@ const CymRender = (() => {
           gl.bindVertexArray(this.gridVao); gl.drawElements(gl.TRIANGLES, V.meshRes * V.meshRes * 6, gl.UNSIGNED_INT, 0);
         }
         if (env === 'plate' && V.sand) {   // sand grains
-          gl.useProgram(P.pts.p); const u = P.pts.u;
+          gl.useProgram(P.pts.p); const u = P.pts.u; CymChroma.bind(gl, u);
           gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, Mm); gl.uniform1i(u.uKind, 1); gl.uniform1i(u.uW, V.sand.W);
           gl.uniform1f(u.uBase, 0.001); gl.uniform1f(u.uSize, 0.0016 * V.scale * 2 * V.grain); gl.uniform1f(u.uView, view.pxScale);
           gl.uniform3fv(u.uTint, V.sandCol); gl.uniform1f(u.uGlow, V.mat === 3 || V.mat === 5 ? V.glow : 0); gl.uniform1f(u.uLightMul, V.lightMul); gl.uniform1i(u.uSoft, 0);
@@ -6170,7 +6644,7 @@ const CymRender = (() => {
         const shapeI = { cube: 0, sphere: 1, cylinder: 2, free: 3 }[V.vshape];
         if (V.vis === 'particles') {
           gl.blendFunc(gl.SRC_ALPHA, gl.ONE); gl.depthMask(false);
-          gl.useProgram(P.pts.p); const u = P.pts.u;
+          gl.useProgram(P.pts.p); const u = P.pts.u; CymChroma.bind(gl, u);
           gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, Mm); gl.uniform1i(u.uKind, 2); gl.uniform1i(u.uW, V.vparts.W);
           gl.uniform1f(u.uSize, 0.008 * V.scale * 2); gl.uniform1f(u.uView, view.pxScale); gl.uniform3fv(u.uTint, V.tint);
           gl.uniform1f(u.uGlow, V.glow); gl.uniform1f(u.uLightMul, V.lightMul); gl.uniform1i(u.uSoft, 1);
@@ -6178,7 +6652,7 @@ const CymRender = (() => {
           gl.bindVertexArray(this.empty); gl.drawArrays(gl.POINTS, 0, V.vparts.count);
           gl.depthMask(true); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         } else if (V.vis === 'wire') {
-          const pr = this.vol.slice; gl.useProgram(pr.p); const u = pr.u; gl.depthMask(false);
+          const pr = this.vol.slice; gl.useProgram(pr.p); const u = pr.u; gl.depthMask(false); CymChroma.bind(gl, u);
           gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, Mm); gl.uniform1i(u.uShape, shapeI);
           gl.uniform1f(u.uLightMul, V.lightMul); gl.uniform1f(u.uAlpha, V.alpha); gl.uniform3fv(u.uTint, V.tint); gl.uniform3fv(u.uTint2, V.tint2);
           CymSim.fieldUniforms(gl, u, V.field, V.cph, 3, V.vgain);
@@ -6191,7 +6665,7 @@ const CymRender = (() => {
           if (!this.low || this.low.w !== lw || this.low.h !== lh) { if (this.low) CymGL.free(gl, this.low); this.low = CymGL.target(gl, lw, lh, 'rgba8', null, gl.LINEAR); }
           gl.bindFramebuffer(gl.FRAMEBUFFER, this.low.fb); gl.viewport(0, 0, lw, lh); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
           gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
-          const pr = this.vol.march; gl.useProgram(pr.p); const u = pr.u;
+          const pr = this.vol.march; gl.useProgram(pr.p); const u = pr.u; CymChroma.bind(gl, u);
           gl.enable(gl.CULL_FACE); gl.cullFace(gl.FRONT);   // draw the far faces so it still works from inside the volume
           gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, Mm);
           gl.uniform3fv(u.uEyeO, M.xf(M.inv(Mm), eye)); gl.uniform1i(u.uSteps, V.steps); gl.uniform1i(u.uShape, shapeI); gl.uniform1i(u.uVis, V.vis === 'iso' ? 1 : 2); gl.uniform1i(u.uQty, V.vqty === 'moving' ? 0 : 1);
@@ -6247,6 +6721,7 @@ const CymVis = (() => {
   precision highp float; in vec2 vP; out vec4 o;
   uniform sampler2D uT; uniform int uKind, uKal, uMirror, uRec; uniform float uN, uRot, uZoom, uLightMul, uGlow, uSrcScale;
   uniform vec2 uOff; uniform vec3 uC0, uC1, uC2, uRim;
+  ${CymChroma.glsl(true)}
   vec2 kal(vec2 p) {
     float r = length(p), a = atan(p.y, p.x) + uRot, seg = 6.2831853 / uN;
     a = mod(a, seg); if (uMirror == 1) a = abs(a - seg * 0.5);
@@ -6267,12 +6742,17 @@ const CymVis = (() => {
       float v = texture(uT, uv).g, vx = texture(uT, uv + vec2(tx.x, 0)).g - texture(uT, uv - vec2(tx.x, 0)).g, vy = texture(uT, uv + vec2(0, tx.y)).g - texture(uT, uv - vec2(0, tx.y)).g;
       vec3 n = normalize(vec3(-vx * 6.0, -vy * 6.0, 1.0)); float l = 0.55 + 0.45 * dot(n, normalize(vec3(-0.4, 0.5, 0.75)));
       float t = smoothstep(0.05, 0.42, v);
-      col = pal(t) * l + pow(max(dot(n, normalize(vec3(-0.3, 0.4, 1.0))), 0.0), 40.0) * 0.35 * t;
-      col += pal(t) * t * t * uGlow;
+      vec3 pc = uChroma == 1 ? chroma(t, clamp(length(vec2(vx, vy)) * 8.0, 0.0, 1.0), vec3(p.x, t * 2.0 - 1.0, p.y), n, vec3(0.0, 0.0, 1.0)) * smoothstep(0.0, 0.25, t + 0.08) : pal(t);
+      col = pc * l + pow(max(dot(n, normalize(vec3(-0.3, 0.4, 1.0))), 0.0), 40.0) * 0.35 * t;
+      col += pc * t * t * uGlow;
     } else {            // dye (liquid light) or phosphor trace: saturating color, bright where colors meet
       vec3 d = texture(uT, uv).rgb;
       float lx = dot(texture(uT, uv + vec2(tx.x, 0)).rgb - texture(uT, uv - vec2(tx.x, 0)).rgb, vec3(0.33)), ly = dot(texture(uT, uv + vec2(0, tx.y)).rgb - texture(uT, uv - vec2(0, tx.y)).rgb, vec3(0.33));
       col = 1.0 - exp(-d * 1.8);
+      if (uChroma == 1 && uCMap != 0) {   // recolor the ink by the chosen mapping, keeping its brightness
+        float lum = max(col.r, max(col.g, col.b));
+        col = chroma(lum, clamp(length(vec2(lx, ly)) * 4.0, 0.0, 1.0), vec3(p.x, lum * 2.0 - 1.0, p.y), vec3(-lx * 4.0, -ly * 4.0, 1.0), vec3(0.0, 0.0, 1.0)) * lum;
+      }
       col += vec3(1.0) * smoothstep(0.08, 0.5, length(vec2(lx, ly))) * 0.25 * (1.0 + uGlow);
     }
     col *= smoothstep(1.0, 0.985, r);
@@ -6286,7 +6766,7 @@ const CymVis = (() => {
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, -1, 0, 1, 1, 0, -1, 1, 0]), gl.STATIC_DRAW);
       gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0); gl.bindVertexArray(null);
     }
-    const u = winProg.u; gl.useProgram(winProg.p); gl.disable(gl.BLEND);
+    const u = winProg.u; gl.useProgram(winProg.p); gl.disable(gl.BLEND); CymChroma.bind(gl, u);
     gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, Mm);
     bindTex(gl, 0, tex); gl.uniform1i(u.uT, 0); gl.uniform1i(u.uKind, kind);
     gl.uniform1i(u.uKal, kal ? 1 : 0); gl.uniform1f(u.uN, kal ? kal.n : 6); gl.uniform1f(u.uRot, kal ? kal.rot : 0); gl.uniform1i(u.uMirror, kal && kal.mirror ? 1 : 0);
@@ -6396,10 +6876,10 @@ const CymVis = (() => {
       this.pass('splat', this.vel[1], this.nv, u => { bindTex(gl, 0, this.vel[0].t); gl.uniform1i(u.uT, 0); gl.uniform2f(u.uPt, x, y); gl.uniform3f(u.uCol, vx, vy, 0); gl.uniform1f(u.uR, r); }); this.swap(this.vel);
       this.pass('splat', this.dye[1], this.nd, u => { bindTex(gl, 0, this.dye[0].t); gl.uniform1i(u.uT, 0); gl.uniform2f(u.uPt, x, y); gl.uniform3fv(u.uCol, col); gl.uniform1f(u.uR, r); }); this.swap(this.dye);
     }
-    update(dt, F, P) {
+    update(dt, F, P, palOv) {
       const gl = this.gl, nv = this.nv, txv = [1 / nv, 1 / nv]; dt = Math.min(0.033, dt); this.t += dt;
       gl.bindVertexArray(this.vao); gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
-      const pal = (PALETTES[P.palette] || PALETTES.psychedelic).map(hex3);
+      const pal = palOv || (PALETTES[P.palette] || PALETTES.psychedelic).map(hex3);
       // one emitter per band, each on its own side, aimed inward and swaying slowly; strength follows the band
       const EM = [[0.5, 0.12, 90], [0.12, 0.55, -10], [0.88, 0.55, 190], [0.5, 0.88, 270]];
       EM.forEach(([x, y, ang], i) => {
@@ -6430,7 +6910,8 @@ const CymVis = (() => {
   // ring-buffer trails, from a gradient by age.
   const LN_VS = `#version 300 es
   uniform highp sampler2D uPos, uCol; uniform mat4 uVP, uM; uniform vec2 uRes; uniform float uWidth; uniform int uW, uH, uHead, uAge;
-  uniform vec3 uC0, uC1; out vec4 vC; out float vS;
+  uniform vec3 uC0, uC1, uEyeW; out vec4 vC; out float vS;
+  ${CymChroma.glsl(false)}
   void main() {
     int seg = gl_VertexID / 6, k = gl_VertexID % 6, row = seg / (uW - 1), i = seg % (uW - 1);
     vec4 a = texelFetch(uPos, ivec2(i, row), 0), b = texelFetch(uPos, ivec2(i + 1, row), 0);
@@ -6442,8 +6923,13 @@ const CymVis = (() => {
     vec4 c = endB ? cb : ca;
     c.xy += nrm * side * uWidth / uRes * c.w;
     gl_Position = c; vS = side;
-    if (uAge == 1) { float age = float((uHead - row + uH) % uH) / float(uH); float f = pow(1.0 - age, 2.2); vC = vec4(mix(uC0, uC1, age) * f, f); }
-    else vC = texelFetch(uCol, ivec2(endB ? i + 1 : i, row), 0) * (endB ? b.w : a.w);
+    vec3 wp = (uM * vec4(endB ? b.xyz : a.xyz, 1.0)).xyz, tg = mat3(uM) * (b.xyz - a.xyz);
+    if (uAge == 1) { float age = float((uHead - row + uH) % uH) / float(uH); float f = pow(1.0 - age, 2.2);
+      vC = vec4((uChroma == 1 ? chroma(1.0 - age, f, endB ? b.xyz : a.xyz, tg, uEyeW - wp) : mix(uC0, uC1, age)) * f, f); }
+    else {
+      vC = texelFetch(uCol, ivec2(endB ? i + 1 : i, row), 0) * (endB ? b.w : a.w);
+      if (uChroma == 1 && uCMap != 0) { float lum = max(vC.r, max(vC.g, vC.b)); vC.rgb = chroma(lum, lum, endB ? b.xyz : a.xyz, tg, uEyeW - wp) * lum; }
+    }
   }`;
   const LN_FS = `#version 300 es
   precision highp float; in vec4 vC; in float vS; out vec4 o; uniform float uLightMul, uGlow;
@@ -6462,7 +6948,7 @@ const CymVis = (() => {
     }
     draw(VP, Mm, res, width, V, opt) {
       const gl = this.gl, u = lnProg.u;
-      gl.useProgram(lnProg.p); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE); gl.depthMask(false);
+      gl.useProgram(lnProg.p); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE); gl.depthMask(false); CymChroma.bind(gl, u);
       gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, Mm); gl.uniform2fv(u.uRes, res); gl.uniform1f(u.uWidth, width);
       gl.uniform1i(u.uW, this.W); gl.uniform1i(u.uH, this.H); gl.uniform1i(u.uHead, opt?.head ?? 0); gl.uniform1i(u.uAge, opt?.age ? 1 : 0);
       gl.uniform3fv(u.uC0, opt?.c0 || [1, 1, 1]); gl.uniform3fv(u.uC1, opt?.c1 || [1, 1, 1]); gl.uniform1f(u.uLightMul, V.lightMul); gl.uniform1f(u.uGlow, V.glow);
@@ -6581,14 +7067,16 @@ const CymVis = (() => {
   const SPLAT_FS = `#version 300 es
   precision highp float; in vec4 vV; out vec4 o; void main() { o = vV; }`;
   const PT_VS = `#version 300 es
-  uniform sampler2D uP, uV; uniform int uW; uniform mat4 uVP, uM; uniform float uSize, uView, uVis; uniform vec3 uC0, uC1; uniform vec4 uCtr;
+  uniform sampler2D uP, uV; uniform int uW; uniform mat4 uVP, uM; uniform float uSize, uView, uVis; uniform vec3 uC0, uC1, uEyeW; uniform vec4 uCtr;
   out vec3 vC; out float vA;
+  ${CymChroma.glsl(false)}
   void main() {
     ivec2 t = ivec2(gl_VertexID % uW, gl_VertexID / uW); vec4 P = texelFetch(uP, t, 0); float s = texelFetch(uV, t, 0).w;
     vec3 p = (P.xyz - uCtr.xyz) * uCtr.w;
     if (uVis > 0.5) p = vec3(p.x, p.z, -p.y);   // attractors: z up
     vec4 c = uVP * uM * vec4(p, 1.0); gl_Position = c;
     float k = clamp(s * 1.2, 0.0, 1.0); vC = mix(uC1, uC0, k); vA = 0.35 + 0.65 * k;
+    if (uChroma == 1) { vec3 vel = texelFetch(uV, t, 0).xyz; if (uVis > 0.5) vel = vec3(vel.x, vel.z, -vel.y); vC = chroma(k, k, p, mat3(uM) * vel, uEyeW - (uM * vec4(p, 1.0)).xyz); }
     gl_PointSize = clamp(uSize * uView / max(c.w, 0.02), 1.0, 24.0);
   }`;
   const PT_FS = `#version 300 es
@@ -6597,7 +7085,7 @@ const CymVis = (() => {
   let ptProg = null;
   function drawPoints(gl, VP, Mm, P, Vt, W, count, size, view, V, ctr, attr) {
     if (!ptProg) ptProg = program(gl, PT_VS, PT_FS);
-    const u = ptProg.u; gl.useProgram(ptProg.p); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE); gl.depthMask(false);
+    const u = ptProg.u; gl.useProgram(ptProg.p); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE); gl.depthMask(false); CymChroma.bind(gl, u);
     gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, Mm); gl.uniform1i(u.uW, W); gl.uniform1f(u.uSize, size); gl.uniform1f(u.uView, view.pxScale);
     gl.uniform3fv(u.uC0, V.tint); gl.uniform3fv(u.uC1, V.tint2); gl.uniform4fv(u.uCtr, ctr || [0, 0, 0, 1]); gl.uniform1f(u.uVis, attr ? 1 : 0);
     gl.uniform1f(u.uLightMul, V.lightMul); gl.uniform1f(u.uGlow, V.glow);
@@ -6750,7 +7238,7 @@ const CymVis = (() => {
     constructor(gl) { this.gl = gl; this.src = null; this.kind = ''; this.zoom = 0; }
     update(dt, F, P, L, sub) {
       if (this.kind !== P.src) { this.src?.dispose?.(); this.src = P.src === 'rd' ? new RD(this.gl, 256) : P.src === 'scope' ? new Scope2D(this.gl, 512) : new Fluid(this.gl, 128, 256); this.kind = P.src; }
-      if (P.src === 'scope') this.src.update(dt, F, sub.scope, sub.tint, sub.tint2); else this.src.update(dt, F, P.src === 'rd' ? sub.rd : sub.fluid);
+      if (P.src === 'scope') this.src.update(dt, F, sub.scope, sub.tint, sub.tint2); else this.src.update(dt, F, P.src === 'rd' ? sub.rd : sub.fluid, sub.pal);
       this.zoom = (this.zoom + P.zoom * dt) % 1000;
     }
     draw(R, view, VP, V, P) {
@@ -6785,7 +7273,8 @@ const CymLab = (() => {
     swarm: { mode: 'field', count: 16384, speed: 1, k1: 1, k2: 1, k3: 1 },
     attr: { system: 'lorenz', count: 16384, speed: 1, mod: 1 },
     vector: { palette: 'psychedelic', travel: 0, musicTravel: false, spin: 0, grid: true, wall: true, ribbons: true, shapes: true, tunnel: true },
-    perf: { res: 256, quality: 'auto', diag: false }
+    perf: { res: 256, quality: 'auto', diag: false },
+    chroma: CymChroma.DEF()
   };
   const clone = o => JSON.parse(JSON.stringify(o));
   const VIS_ENVS = ['rd', 'fluid', 'kal', 'scope', 'swarm', 'attr', 'vector'], WIN_ENVS = ['rd', 'fluid', 'kal'];
@@ -6892,8 +7381,9 @@ const CymLab = (() => {
     const keepPerf = clone(L.perf), keepFlick = { on: false };
     // Your own sound wins: while a song (or the microphone) is playing, presets change the scene and keep the audio.
     const keepAudio = L.audio.source !== 'gen' ? clone(L.audio) : null;
+    const keepChroma = p.cfg.chroma ? null : clone(L.chroma);   // your colors stay unless the preset brings its own
     Object.assign(L, merge(clone(DEF), clone(p.cfg)));
-    L.perf = keepPerf; L.flick.on = keepFlick.on;
+    L.perf = keepPerf; L.flick.on = keepFlick.on; if (keepChroma) L.chroma = keepChroma;
     if (keepAudio) for (const k of ['source', 'sens', 'gateDb', 'lo', 'hi', 'smooth', 'taps']) L.audio[k] = keepAudio[k];
     if (p.cfg.liquid?.fluid) setFluid(p.cfg.liquid.fluid, true);
     L.preset = p.name; changed('preset');
@@ -7015,6 +7505,9 @@ const CymLab = (() => {
     live.level = (live.level ?? 0) + (lv - (live.level ?? 0)) * Math.min(1, dt * 6);
     const hc = Math.max(0, Math.min(1, (Math.log2(A.centroid || 500) - Math.log2(150)) / Math.log2(5000 / 150)));
     live.hue = (live.hue ?? 0.5) + (0.45 + hc * 0.55 - (live.hue ?? 0.5)) * Math.min(1, dt * 1.5);
+    const F = features(A, src, dt);
+    CymChroma.update(gl, dt, F, A, L.chroma);
+    const cpal = L.chroma.on ? CymChroma.pal4() : null;
     let comps = CymCouple.components(A, src);
     comps.forEach(c => c.a *= breath);
     comps = comps.filter(c => c.f > 0.5 && c.a > 0.002).sort((a, b) => b.a - a.a);
@@ -7080,12 +7573,12 @@ const CymLab = (() => {
       if (V.vis === 'particles' && vparts && live.modes.length && speed > 0) vparts.update(vfield, live.cph, V.shape, Math.min(0.05, dt * speed), V.pull ?? 4, V.jit ?? 0.08, Math.max(0.05, live.vgain), src === 'gen' ? 0.0005 : 0.0015);
       live.slowmo = 1; live.steps = 0;
     } else if (isVis()) {
-      const o = visObjs[L.env] || ensureVis(), F = features(A, src, dt);
+      const o = visObjs[L.env] || ensureVis();
       if (speed > 0) {
         const vdt = dt * speed;
-        if (L.env === 'kal') o.update(vdt, F, L.kal, L, { rd: L.rd, fluid: L.fluid, scope: L.scope, tint: hexC(L.look.tint), tint2: hexC(L.look.tint2) });
-        else if (L.env === 'vector') o.update(vdt, F, L.vector, (CymVis.PALETTES[L.vector.palette] || CymVis.PALETTES.psychedelic).map(CymVis.hex3).map(c => L.look.react ? reactTint(c) : c));
-        else o.update(vdt, F, L[L.env]);
+        if (L.env === 'kal') o.update(vdt, F, L.kal, L, { rd: L.rd, fluid: L.fluid, scope: L.scope, tint: hexC(L.look.tint), tint2: hexC(L.look.tint2), pal: cpal });
+        else if (L.env === 'vector') o.update(vdt, F, L.vector, cpal || (CymVis.PALETTES[L.vector.palette] || CymVis.PALETTES.psychedelic).map(CymVis.hex3).map(c => L.look.react ? reactTint(c) : c));
+        else o.update(vdt, F, L[L.env], cpal);
       }
       live.slowmo = 1; live.steps = 0; live.F = F;
     }
@@ -7223,7 +7716,7 @@ const CymLab = (() => {
   }
 
   // ---------- VR ----------
-  const vr = { anchor: [0, 1.0, -0.55], rot: [0, 0, 0, 1], size: 0.18, grabs: new Map(), hudOn: true, btn: {}, hudTex: null, hudCv: null, hudDirty: true };
+  const vr = { anchor: [0, 1.0, -0.55], rot: [0, 0, 0, 1], size: 0.18, grabs: new Map(), hudOn: true, btn: {}, tr: {}, hudTex: null, hudCv: null, hudDirty: true };
   async function enterVR() {
     if (!initGL()) { toast(err); return; }
     if (!navigator.xr || !(await navigator.xr.isSessionSupported('immersive-vr').catch(() => false))) { toast('VR isn\'t available in this browser.'); return; }
@@ -7284,6 +7777,13 @@ const CymLab = (() => {
       const fw = Q.rot(q, [0, 0, -1]); vr.rays.push([pos, pos.map((v, i) => v + fw[i] * 0.06)]);
       const g = src.gamepad, side = src.handedness, b = g.buttons, ax = g.axes;
       const press = i => { const k = side + i, on = !!b[i]?.pressed, was = vr.btn[k]; vr.btn[k] = on; return on && !was; };
+      // triggers: a tap does one thing, holding (0.6 s) another
+      const trig = () => { const st = vr.tr[side] || (vr.tr[side] = { down: 0, fired: false }), on = !!b[0]?.pressed, now = performance.now();
+        if (on && !st.down) { st.down = now; st.fired = false; }
+        if (on && !st.fired && now - st.down > 600) { st.fired = true; return 'hold'; }
+        if (!on && st.down) { const r = st.fired ? null : 'tap'; st.down = 0; return r; }
+        return null; };
+      const tg = trig();
       if (side === 'left') vr.hudM = M.mul(M.trs(pos, q, 1), M.mul(M.trs([0, 0.045, 0.02], Q.axis([1, 0, 0], -1.0), 1), scaleM(0.085, 0.0425)));
       if (b[1]?.pressed) hands.push({ side, pos, q }); else vr.grabs.delete(side);
       // thumbstick click on either hand: stop any flashing at once
@@ -7294,9 +7794,8 @@ const CymLab = (() => {
         if (Math.abs(zx) > 0.3) vr.rot = Q.mul(Q.axis([0, 1, 0], -zx * dt * 1.2), vr.rot);
         if (press(4)) { live.paused = !live.paused; toastVR(live.paused ? 'Paused' : 'Running'); }
         if (press(5)) { resetVR(pose); toastVR('View reset'); }
-        if (press(0)) { const mats = L.env === 'volume' ? ['particles', 'iso', 'fog', 'wire'] : [0, 1, 2, 3, 4, 5, 6, 7, 8];
-          if (L.env === 'volume') { const i = mats.indexOf(L.volume.vis); L.volume.vis = mats[(i + 1) % mats.length]; toastVR(VIS_NAMES[L.volume.vis]); }
-          else { L.look.mat = (L.look.mat + 1) % 9; toastVR(MAT_NAMES[L.look.mat]); } changed('look.mat'); }
+        if (tg === 'tap') toastVR(nextVariation());
+        else if (tg === 'hold') { const C = L.chroma, ids = CymChroma.allIds(), i = ids.indexOf(C.pal); C.pal = ids[(i + 1) % ids.length]; if (C.morph === 'journey') C.morph = 'off'; C.on = true; changed('chroma.pal'); toastVR(CymChroma.nameOf(C.pal, C)); }
       } else if (side === 'left') {
         const fy = -(ax[3] || 0), fx = ax[2] || 0;
         if (Math.abs(fy) > 0.15 && L.env === 'vector') { L.vector.travel = Math.max(0, Math.min(3, L.vector.travel + fy * dt * 0.8)); if (fy < 0 && L.vector.travel < 0.03) L.vector.travel = 0; vr.hudDirty = true; }
@@ -7304,7 +7803,8 @@ const CymLab = (() => {
         if (Math.abs(fx) > 0.3) { const k = L.env === 'liquid' ? 'liquid' : null; if (k) { L.liquid.accel = Math.max(0, Math.min(4, L.liquid.accel + fx * dt * 0.6)); } else CymCouple.P.strength = L.couple.strength = Math.max(0, Math.min(3, L.couple.strength + fx * dt * 0.6)); }
         if (press(4)) { const sp = [1, 0.5, 0.25, 0.1], i = sp.indexOf(L.view.speed); L.view.speed = sp[(i + 1) % sp.length]; toastVR('Speed ×' + L.view.speed); }
         if (press(5)) { vr.hudOn = !vr.hudOn; }
-        if (press(0)) { const cur = PRESETS.find(p => p.name === L.preset), grp = PRESETS.filter(p => p.group === (cur?.group || (L.audio.source === 'gen' ? 'explore' : 'music'))), i = grp.indexOf(cur), nx = grp[(i + 1) % grp.length]; applyPreset(nx); toastVR(nx.name); }
+        if (tg === 'tap') { const cur = PRESETS.find(p => p.name === L.preset), grp = PRESETS.filter(p => p.group === (cur?.group || (L.audio.source === 'gen' ? 'explore' : 'music'))), i = grp.indexOf(cur), nx = grp[(i + 1) % grp.length]; applyPreset(nx); toastVR(nx.name); }
+        else if (tg === 'hold') { CymChroma.randomize(L.chroma); L.chroma.on = true; changed('chroma.custom'); toastVR('New palette'); }
       }
     }
     // grab: one hand moves and turns the experiment; two hands scale it about their midpoint
@@ -7326,6 +7826,26 @@ const CymLab = (() => {
         vr.anchor = mid.map((v, i) => v + rel[i]); vr.size = g.size * k; vr.rot = Q.norm(Q.mul(qy, g.rot));
       }
     }
+  }
+  // Right trigger: the next variation of whatever is showing (its own species, styles or systems).
+  const LIQ_MATS = [0, 1, 2, 3, 4, 5, 6, 7, 10, 8];
+  const VARS = {
+    fluid: [['Classic pour', { force: 1, swirl: 1, fade: 0.35, ink: 1 }], ['Long trails', { force: 0.7, swirl: 1.8, fade: 0.12, ink: 1.2 }], ['Splashes', { force: 1.7, swirl: 0.6, fade: 0.6, ink: 1.1 }], ['Whirlpools', { force: 0.6, swirl: 2.8, fade: 0.2, ink: 1 }]],
+    kal: [['Liquid Light ×8', { src: 'fluid', n: 8, rec: false }], ['Living Geometry ×6, nested', { src: 'rd', n: 6, rec: true }], ['Oscilloscope ×10', { src: 'scope', n: 10, rec: false }], ['Liquid Light ×12, nested', { src: 'fluid', n: 12, rec: true }], ['Living Geometry ×5', { src: 'rd', n: 5, rec: false }]],
+    scope: [['Classic', { delay: 2.5, trail: 36 }], ['Tight knots', { delay: 0.8, trail: 24 }], ['Wide sculpture', { delay: 5, trail: 40 }], ['Ribbons', { delay: 9, trail: 60 }]],
+    vector: [['Everything', { grid: true, wall: true, ribbons: true, shapes: true, tunnel: true }], ['Tunnel', { grid: true, wall: false, ribbons: false, shapes: false, tunnel: true }], ['Spectrum wall', { grid: true, wall: true, ribbons: false, shapes: false, tunnel: false }], ['Ribbons and shapes', { grid: true, wall: false, ribbons: true, shapes: true, tunnel: false }]]
+  };
+  function nextVariation() {
+    const e = L.env, cyc = (list, cur) => list[(list.indexOf(cur) + 1) % list.length];
+    let name;
+    if (e === 'liquid') { L.look.mat = cyc(LIQ_MATS, L.look.mat); name = MAT_NAMES[L.look.mat]; }
+    else if (e === 'plate') { L.look.mat = cyc([9, 8, 3], L.look.mat); name = { 9: 'Plate and sand', 8: 'Scientific', 3: 'Glowing sand' }[L.look.mat]; }
+    else if (e === 'volume') { L.volume.vis = cyc(['particles', 'iso', 'fog', 'wire'], L.volume.vis); name = VIS_NAMES[L.volume.vis]; }
+    else if (e === 'rd') { L.rd.pattern = cyc(Object.keys(CymVis.RD_PATTERNS), L.rd.pattern); name = L.rd.pattern[0].toUpperCase() + L.rd.pattern.slice(1); visObjs.rd?.dispose(); delete visObjs.rd; }
+    else if (e === 'swarm') { L.swarm.mode = L.swarm.mode === 'flock' ? 'field' : 'flock'; name = L.swarm.mode === 'flock' ? 'Swarm' : 'Magnetic Universe'; }
+    else if (e === 'attr') { L.attr.system = cyc(Object.keys(CymVis.ATTR), L.attr.system); name = { lorenz: 'Lorenz', rossler: 'Rössler', aizawa: 'Aizawa', thomas: 'Thomas', halvorsen: 'Halvorsen' }[L.attr.system]; }
+    else if (VARS[e]) { const list = VARS[e]; live.vi = live.vi || {}; const i = ((live.vi[e] ?? 0) + 1) % list.length; live.vi[e] = i; Object.assign(L[e], list[i][1]); name = list[i][0]; }
+    changed(e + '.variation'); return name || '';
   }
   function scaleM(sx, sy) { const m = M.ident(); m[0] = sx; m[5] = sy; return m; }
   // Zoom about the point you're looking at on the experiment (where the gaze meets its surface plane).
@@ -7350,13 +7870,14 @@ const CymLab = (() => {
       `${ENV_NAMES[L.env]}${L.env === 'vector' ? ' · travel ' + (L.vector.travel ? L.vector.travel.toFixed(2) : 'off') : ''} · ${L.audio.source === 'gen' ? 'tone ' + f(L.audio.pitch) + ' Hz' : L.audio.source === 'mic' ? 'microphone' : 'audio file'}`,
       comps.length ? `drive ${comps.slice(0, 3).map(c => f(c.f)).join(', ')} Hz${live.slowmo > 1.05 ? ' · slow ×' + live.slowmo.toFixed(1) : ''}` : 'no drive (quiet)',
       `${live.paused ? 'PAUSED · ' : ''}speed ×${L.view.speed} · ${L.flick.on ? 'flicker ' + (live.flickHz || L.flick.hz).toFixed(1) + ' Hz' : 'no flicker'}`,
-      L.perf.diag ? `${live.fps.toFixed(0)} fps · q${qi} · ${live.steps} steps` : 'grip: move · both grips: scale · L-trigger: preset'
+      L.chroma.on ? 'colors: ' + CymChroma.S.palName : 'colors: the visual\'s own',
+      L.perf.diag ? `${live.fps.toFixed(0)} fps · q${qi} · ${live.steps} steps` : 'triggers: L preset · R variation · hold for colors'
     ];
-    lines.forEach((s, i) => c.fillText(s, 24, 92 + i * 36));
+    lines.forEach((s, i) => c.fillText(s, 24, 86 + i * 34));
     if (vrToast && performance.now() - vrToastAt < 2000) { c.fillStyle = '#ffcf6b'; c.font = '600 26px system-ui'; c.fillText(vrToast, 300, 50); }
     gl.bindTexture(gl.TEXTURE_2D, vr.hudTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, vr.hudCv);
   }
-  const MAT_NAMES = ['Clear water', 'Mercury', 'Iridescent', 'Bioluminescent', 'Liquid gold', 'Emissive geometry', 'Translucent crystal', 'Luminous particles', 'Scientific'];
+  const MAT_NAMES = ['Clear water', 'Mercury', 'Iridescent', 'Bioluminescent', 'Liquid gold', 'Emissive geometry', 'Translucent crystal', 'Luminous particles', 'Scientific', 'Plate', 'Chromatic paint'];
   const VIS_NAMES = { particles: 'Luminous particles', iso: 'Translucent isosurfaces', fog: 'Volumetric glow', wire: 'Wireframe slices' };
 
   // ---------- meditation ----------
@@ -7401,6 +7922,7 @@ const CymLab = (() => {
       else if (L.audio.source === 'gen') { live.sweepPitch = 0; syncAudio(); CymAudio.retuneGen(); }
     }
     if (path === 'flick.on' && L.flick.on) live.flickStopped = false;
+    if (path === 'chroma.gen.evolve' && L.chroma.gen.evolve > 0 && L.chroma.pal !== 'custom') { CymChroma.fork(L.chroma); CymChroma.ui.renderLibrary(); CymChroma.ui.refreshEditor(true); }
     if (path === 'audio.bridgeVol' || path === 'audio.bridgeVisOnly') CymAudio.setExtVolume(L.audio.bridgeVol, L.audio.bridgeVisOnly);
     if ((path === 'audio.bridgeRoute' || path === 'audio.bridgeTransport') && L.audio.source === 'bridge' && L.audio.bridgeAddr) bridgeConnect();
     if (path === 'audio.bridgeLatency' && CymBridge.S.node) CymBridge.S.node.port.postMessage({ target: Math.round(48000 * L.audio.bridgeLatency / 1000) });
@@ -7413,9 +7935,10 @@ const CymLab = (() => {
   const set = (p, v) => { const ks = p.split('.'), last = ks.pop(); ks.reduce((o, k) => o[k], L)[last] = v; };
   const FMT = {
     hz: v => (v >= 100 ? v.toFixed(0) : v.toFixed(1)) + ' Hz', mm: v => v + ' mm', g: v => v.toFixed(2) + ' g', pct: v => Math.round(v * 100) + '%',
-    x: v => '×' + v, ms: v => v + ' ms', db: v => v + ' dB', deg: v => v + '°', s: v => v + ' s', m: v => v + ' m', ms2: v => v.toFixed(2) + ' m/s²', cst: v => v + ' mm²/s', mnm: v => v + ' mN/m', n: v => String(v), min: v => v + ' min', dps: v => v + '°/s'
+    x: v => '×' + v, cpm: v => v + '/min', hz2: v => v.toFixed(v < 0.1 ? 3 : 2) + ' Hz', ms: v => v + ' ms', db: v => v + ' dB', deg: v => v + '°', s: v => v + ' s', m: v => v + ' m', ms2: v => v.toFixed(2) + ' m/s²', cst: v => v + ' mm²/s', mnm: v => v + ' mN/m', n: v => String(v), min: v => v + ' min', dps: v => v + '°/s'
   };
   // [section, [rows]] rows: {s: slider path, l, min, max, step, f, note, when} | {c: chips path, l, o: [[value,label]], when} | {t: toggle path, l, when}
+  const CHON = () => L.chroma.on;
   const SPEC = [
     ['Simulation', [
       { c: 'env', l: 'Cymatics', o: [['liquid', 'Liquid'], ['volume', 'Volumetric'], ['plate', 'Chladni plate']] },
@@ -7474,7 +7997,7 @@ const CymLab = (() => {
     ], () => L.env === 'rd' || (L.env === 'kal' && L.kal.src === 'rd')],
     ['Liquid Light', [
       { html: '<p class="note">After the 1960s liquid light shows: each band pours its own colored ink from its own side (bass from below, highs from above), and the currents swirl it together. Beats drop new ink.</p>' },
-      { c: 'fluid.palette', l: 'Inks', o: Object.keys(CymVis.PALETTES).map(k => [k, k[0].toUpperCase() + k.slice(1)]) },
+      { c: 'fluid.palette', l: 'Inks', o: Object.keys(CymVis.PALETTES).map(k => [k, k[0].toUpperCase() + k.slice(1)]), when: () => !L.chroma.on },
       { s: 'fluid.force', l: 'Current strength', min: 0.1, max: 3, step: 0.05, f: 'x' },
       { s: 'fluid.ink', l: 'Ink amount', min: 0.1, max: 3, step: 0.05, f: 'x' },
       { s: 'fluid.swirl', l: 'Swirl', min: 0, max: 3, step: 0.05, f: 'x' },
@@ -7513,7 +8036,7 @@ const CymLab = (() => {
       { s: 'attr.mod', l: 'How much the music changes it', min: 0, max: 1, step: 0.05, f: 'pct' }
     ], () => L.env === 'attr'],
     ['Vector Dreamscape', [
-      { c: 'vector.palette', l: 'Colors', o: Object.keys(CymVis.PALETTES).map(k => [k, k[0].toUpperCase() + k.slice(1)]) },
+      { c: 'vector.palette', l: 'Colors', o: Object.keys(CymVis.PALETTES).map(k => [k, k[0].toUpperCase() + k.slice(1)]), when: () => !L.chroma.on },
       { s: 'vector.travel', l: 'Travel into the tunnel (off at 0)', min: 0, max: 3, step: 0.01, f: 'n', note: 'Moving through space. In VR the left stick sets this speed; pull it all the way back to stop.' },
       { t: 'vector.musicTravel', l: 'Music sets the travel speed (loud = faster)', when: () => L.vector.travel > 0 },
       { t: 'vector.grid', l: 'Floor grid' }, { t: 'vector.wall', l: 'Spectrum wall' }, { t: 'vector.ribbons', l: 'Ribbons' }, { t: 'vector.shapes', l: 'Wire shapes' }, { t: 'vector.tunnel', l: 'Tunnel' },
@@ -7567,12 +8090,13 @@ const CymLab = (() => {
       { html: '<p class="note">Drag to turn, scroll or pinch to magnify, right-drag or two fingers to move around. In VR: grip to grab, both grips to scale, right stick to zoom where you look, A pause, B reset view, X speed, Y panel, triggers change look and preset. Click a thumbstick to stop any flicker.</p>' }
     ]],
     ['Material and light', [
-      { c: 'look.mat', l: 'Material', o: MAT_NAMES.map((n, i) => [i, n]), when: () => L.env === 'liquid' },
+      { c: 'look.mat', l: 'Material', o: LIQ_MATS.map(i => [i, MAT_NAMES[i]]), when: () => L.env === 'liquid' },
       { c: 'look.mat', l: 'Look', o: [[9, 'Plate and sand'], [8, 'Scientific'], [3, 'Glowing sand']], when: () => L.env === 'plate' },
       { c: 'look.qty', l: 'Scientific view shows', o: [[0, 'Wave height'], [1, 'Velocity (pressure)'], [2, 'Displacement amplitude']], when: () => L.look.mat === 8 && L.env !== 'volume' },
       { t: 'look.contours', l: 'Contour lines', when: () => L.look.mat === 8 },
-      { color: 'look.tint', l: 'Color' }, { color: 'look.tint2', l: 'Second color', when: () => L.env !== 'liquid' && L.env !== 'plate' },
-      { color: 'look.sand', l: 'Sand color', when: () => L.env === 'plate' },
+      { color: 'look.tint', l: 'Color', when: () => !L.chroma.on }, { color: 'look.tint2', l: 'Second color', when: () => L.env !== 'liquid' && L.env !== 'plate' && !L.chroma.on },
+      { color: 'look.sand', l: 'Sand color', when: () => L.env === 'plate' && !L.chroma.on },
+      { html: '<p class="note">Colors come from the Chromatic Engine below.</p>', when: () => L.chroma.on },
       { s: 'look.alpha', l: 'Opacity', min: 0.1, max: 1, step: 0.01, f: 'pct', when: () => !isVis() },
       { s: 'look.refl', l: 'Reflectivity', min: 0, max: 1.5, step: 0.01, f: 'pct', when: () => !isVis() },
       { s: 'look.emis', l: 'Emissivity', min: 0, max: 3, step: 0.05, f: 'x', when: () => !isVis() },
@@ -7584,6 +8108,47 @@ const CymLab = (() => {
       { s: 'look.lightEl', l: 'Light height', min: 5, max: 90, step: 1, f: 'deg' },
       { c: 'look.bg', l: 'Background', o: [['night', 'Night'], ['void', 'Void'], ['deep', 'Deep water'], ['dawn', 'Dawn'], ['lab', 'Laboratory']] }
     ]],
+    ['Chromatic Engine', [
+      { html: '<p class="note">One color system for every visual: curated or invented palettes that the music plays like an instrument. Color changes never touch brightness unless you allow it, the flicker stays separate, and every change is speed-limited.</p>' },
+      { t: 'chroma.on', l: 'Chromatic Engine on' },
+      { html: '<div></div>', init: el => CymChroma.ui.mountLibrary(el.firstChild, () => L.chroma, changed) },
+      { html: '<div></div>', init: el => CymChroma.ui.mountEditor(el.firstChild, () => L.chroma, changed), when: CHON },
+      { c: 'chroma.interp', l: 'Blending between stops', o: [['oklab', 'Perceptual'], ['smooth', 'Smooth'], ['rgb', 'RGB'], ['steps', 'Hard steps']], when: CHON },
+      { c: 'chroma.map', l: 'Color mapping', o: CymChroma.MAPS, when: CHON },
+      { html: '<p class="note" id="cyMapNote"></p>', when: CHON },
+      { s: 'chroma.spread', l: 'Gradient spread', min: 0.25, max: 8, step: 0.05, f: 'x', log: true, when: CHON },
+      { s: 'chroma.bands', l: 'Contour bands', min: 2, max: 24, step: 1, f: 'n', when: () => L.chroma.on && L.chroma.map === 'contour' },
+      { s: 'chroma.dir', l: 'Gradient direction', min: 0, max: 359, step: 1, f: 'deg', when: () => L.chroma.on && L.chroma.map === 'directional' },
+      { s: 'chroma.iri', l: 'Iridescence', min: 0, max: 2, step: 0.05, f: 'x', when: CHON },
+      { s: 'chroma.shift', l: 'Gradient position', min: 0, max: 1, step: 0.01, f: 'pct', when: CHON },
+      { s: 'chroma.hue', l: 'Hue rotation', min: -180, max: 180, step: 1, f: 'deg', when: CHON },
+      { s: 'chroma.sat', l: 'Saturation', min: 0, max: 2, step: 0.01, f: 'pct', when: CHON },
+      { s: 'chroma.cycle', l: 'Color cycling (off at 0)', min: -6, max: 6, step: 0.1, f: 'cpm', when: CHON },
+      { c: 'chroma.morph', l: 'Palette morphing', o: [['off', 'Manual'], ['drift', 'Slow drift'], ['energy', 'With the music'], ['journey', 'Journey through every palette']], when: CHON },
+      { s: 'chroma.blend', l: 'Blend toward the second palette', min: 0, max: 1, step: 0.01, f: 'pct', when: () => L.chroma.on && L.chroma.morph === 'off' },
+      { s: 'chroma.morphMins', l: 'Morph cycle', min: 0.5, max: 20, step: 0.5, f: 'min', when: () => L.chroma.on && (L.chroma.morph === 'drift' || L.chroma.morph === 'journey') },
+      { t: 'chroma.lumaLock', l: 'Accent flashes keep brightness steady', when: CHON },
+      { t: 'chroma.evenL', l: 'Even brightness (every color equally bright)', when: CHON },
+      { s: 'chroma.level', l: 'Brightness', min: 0.3, max: 0.95, step: 0.01, f: 'pct', when: () => L.chroma.on && L.chroma.evenL },
+      { s: 'chroma.rate', l: 'Fastest color change', min: 0.2, max: 2.4, step: 0.05, f: 'n', note: 'How quickly any color may move. Even the top of the range keeps color swings under about three a second.', when: CHON },
+      { html: '<p class="note">In VR: hold the right trigger for the next palette, hold the left trigger to invent a new one.</p>' }
+    ]],
+    ['Color modulation', [
+      { html: '<p class="note">Any feature of the sound can move any color setting, each with its own depth (negative turns it around), attack, release and smoothing. The bar beside each slot shows it moving.</p>' },
+      { html: '<div></div>', init: el => CymChroma.ui.mountMods(el.firstChild, () => L.chroma, changed) },
+      { s: 'chroma.lfo', l: 'LFO rate', min: 0.01, max: 2, step: 0.01, f: 'hz2', log: true },
+      { s: 'chroma.rnd', l: 'Slow random rate', min: 0.005, max: 0.5, step: 0.005, f: 'hz2', log: true }
+    ], CHON],
+    ['Palette generator', [
+      { c: 'chroma.gen.harmony', l: 'Harmony', o: [['analogous', 'Analogous'], ['complementary', 'Complementary'], ['triadic', 'Triadic'], ['split', 'Split-complementary'], ['tetradic', 'Tetradic'], ['mono', 'Monochrome']] },
+      { c: 'chroma.gen.bias', l: 'Temperature', o: [['any', 'Any'], ['warm', 'Warm'], ['cool', 'Cool']] },
+      { c: 'chroma.gen.style', l: 'Character', o: [['neon', 'Neon'], ['pastel', 'Pastel'], ['earthy', 'Earthy'], ['jewel', 'Jewel tones'], ['deep', 'Dark to light'], ['any', 'Surprise me']] },
+      { c: 'chroma.gen.order', l: 'Order', o: [['ramp', 'Dark to light'], ['free', 'Free']] },
+      { s: 'chroma.gen.n', l: 'Colors (complexity)', min: 2, max: 8, step: 1, f: 'n' },
+      { btn: 'Randomize (locked colors stay)', cls: 'go', act: () => { CymChroma.randomize(L.chroma); L.chroma.on = true; changed('chroma.custom'); CymChroma.ui.renderLibrary(); CymChroma.ui.refreshEditor(true); } },
+      { s: 'chroma.gen.evolve', l: 'Evolve (changes per minute, off at 0)', min: 0, max: 12, step: 0.5, f: 'n', note: 'Slowly turns one unlocked color of your working palette into a new one, over and over. Lock a stop in the editor to keep it.' },
+      { html: '<div></div>', init: el => CymChroma.ui.mountLibTools(el.firstChild, () => L.chroma, changed) }
+    ], CHON],
     ['Illumination and flicker', [
       { c: 'illum.mode', l: 'Illumination', o: [['continuous', 'Continuous'], ['local', 'Lit crests'], ['strobe', 'Strobe (phase-locked)'], ['drift', 'Drifting phase'], ['pattern', 'Light patterns']] },
       { html: '<p class="note" id="cyIllumNote"></p>' },
@@ -7638,6 +8203,7 @@ const CymLab = (() => {
         else if (r.btn) el.innerHTML = `<button class="${r.cls || 'chip'}" type="button" id="${id}">${r.btn}</button>`;
         else el.innerHTML = r.html;
         el._r = r; box.append(el);
+        if (r.init) r.init(el);
         const inp = el.querySelector('input[type=range]');
         if (inp) inp.addEventListener('input', () => { set(r.s, fromSlider(r, +inp.value)); changed(r.s); });
         el.querySelectorAll('[data-cyv]').forEach(b => b.addEventListener('click', () => {
@@ -7740,6 +8306,13 @@ const CymLab = (() => {
       if (r.color) el.querySelector('input').value = get(r.color);
     });
     renderVals();
+    CymChroma.ui.refresh();
+    const mn = $('#cyMapNote'); if (mn) mn.textContent = {
+      natural: 'Each visual\'s own quantity picks the color: wave height, chemical concentration, trail age, particle speed.',
+      height: 'Peaks and valleys get different colors.', energy: 'Color follows motion and intensity: still parts at one end of the palette, the busiest at the other.',
+      contour: 'Bands of color with bright lines along the boundaries.', radial: 'Rings of color outward from the center.', spherical: 'Shells of color by distance from the center, in all three dimensions.',
+      directional: 'A gradient across the scene in the direction you choose.', iridescent: 'Color shifts with the viewing angle, like oil on water. Move your head in VR.',
+      diffraction: 'A holographic foil: narrow bright bands that sweep as the angle changes.' }[L.chroma.map] || '';
     const cn = $('#cyCoupleNote'); if (cn) cn.textContent = {
       direct: 'Physically modeled: the medium is shaken by the whole sound (its strongest 8 partials), every frequency scaled by the same factor so the waveform\'s shape is kept.',
       dominant: 'Physically modeled: the strongest frequency alone shakes the medium (scaled).', polyphonic: 'Physically modeled: several detected frequencies shake the medium at once and interfere.',
@@ -7792,7 +8365,7 @@ const CymLab = (() => {
     $('#cyPause')?.addEventListener('click', () => { live.paused = !live.paused; render(); });
     $('#cyMeditate')?.addEventListener('click', startMeditation);
   }
-  return { setup, L, PRESETS, applyPreset, live, open, close, get gl() { return gl; }, enterVR, startMeditation, endMeditation, _test: { vr, xrFrame, mockXR(sess, ref) { xr = sess; xrRef = ref; xrMode = true; cancelAnimationFrame(raf); vr.placed = false; vr.hudCv = document.createElement('canvas'); vr.hudCv.width = 512; vr.hudCv.height = 256; vr.hudTex = CymGL.tex(gl, 512, 256, 'rgba8', null, gl.LINEAR); }, simFrame, frameDesc, get R() { return R; }, get grid() { return grid; }, ensureSim, measure, QUAL, setQ: v => qi = v } };
+  return { setup, L, PRESETS, applyPreset, live, open, close, get gl() { return gl; }, enterVR, startMeditation, endMeditation, _test: { vr, xrFrame, nextVariation, mockXR(sess, ref) { xr = sess; xrRef = ref; xrMode = true; cancelAnimationFrame(raf); vr.placed = false; vr.hudCv = document.createElement('canvas'); vr.hudCv.width = 512; vr.hudCv.height = 256; vr.hudTex = CymGL.tex(gl, 512, 256, 'rgba8', null, gl.LINEAR); }, simFrame, frameDesc, get R() { return R; }, get grid() { return grid; }, ensureSim, measure, QUAL, setQ: v => qi = v } };
 })();
 
 CymLab.setup();
