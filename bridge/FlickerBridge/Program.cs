@@ -12,8 +12,8 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
+using Concentus;
 using Concentus.Enums;
-using Concentus.Structs;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
 using SIPSorcery.Net;
@@ -167,7 +167,7 @@ class Hub
 {
     readonly ConcurrentDictionary<Channel<byte[]>, byte> pcm = new();
     readonly ConcurrentDictionary<RTCPeerConnection, byte> rtc = new();
-    OpusEncoder? enc;
+    IOpusEncoder? enc;
     readonly short[] opusIn = new short[960 * 2];
     readonly byte[] opusOut = new byte[1500];
     int opusFill;
@@ -197,7 +197,7 @@ class Hub
         {
             if (enc == null)
             {
-                enc = OpusEncoder.Create(48000, 2, OpusApplication.OPUS_APPLICATION_AUDIO);   // music, not speech
+                enc = OpusCodecFactory.CreateEncoder(48000, 2, OpusApplication.OPUS_APPLICATION_AUDIO);   // music, not speech
                 enc.Bitrate = 160000; enc.SignalType = OpusSignal.OPUS_SIGNAL_MUSIC; enc.Complexity = 8;
             }
             foreach (var v in f)
@@ -205,7 +205,7 @@ class Hub
                 opusIn[opusFill++] = (short)Math.Clamp(v * 32767f, -32768f, 32767f);
                 if (opusFill == opusIn.Length)
                 {
-                    int n = enc.Encode(opusIn, 0, 960, opusOut, 0, opusOut.Length);
+                    int n = enc.Encode(opusIn, 960, opusOut, opusOut.Length);
                     var pkt = opusOut.AsSpan(0, n).ToArray();
                     foreach (var pc in rtc.Keys) { try { pc.SendAudio(960, pkt); } catch { } }
                     opusFill = 0;
