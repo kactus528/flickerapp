@@ -525,17 +525,21 @@ const CymLab = (() => {
       const fw = Q.rot(q, [0, 0, -1]); vr.rays.push([pos, pos.map((v, i) => v + fw[i] * 0.06)]);
       const g = src.gamepad, side = src.handedness, b = g.buttons, ax = g.axes;
       const press = i => { const k = side + i, on = !!b[i]?.pressed, was = vr.btn[k]; vr.btn[k] = on; return on && !was; };
-      // triggers: a tap does one thing, holding (0.6 s) another
-      const trig = () => { const st = vr.tr[side] || (vr.tr[side] = { down: 0, fired: false }), on = !!b[0]?.pressed, now = performance.now();
+      // a tap does one thing, holding (0.6 s) another
+      const hold = i => { const k = side + i, st = vr.tr[k] || (vr.tr[k] = { down: 0, fired: false }), on = !!b[i]?.pressed, now = performance.now();
         if (on && !st.down) { st.down = now; st.fired = false; }
         if (on && !st.fired && now - st.down > 600) { st.fired = true; return 'hold'; }
         if (!on && st.down) { const r = st.fired ? null : 'tap'; st.down = 0; return r; }
         return null; };
-      const tg = trig();
+      const tg = hold(0);
       if (side === 'left') vr.hudM = M.mul(M.trs(pos, q, 1), M.mul(M.trs([0, 0.045, 0.02], Q.axis([1, 0, 0], -1.0), 1), scaleM(0.085, 0.0425)));
       if (b[1]?.pressed) hands.push({ side, pos, q }); else vr.grabs.delete(side);
       // thumbstick click on either hand: stop any flashing at once
       if (press(3)) { live.flickStopped = true; L.flick.on = false; changed('flick.on'); toastVR('Flicker off'); }
+      if (side === 'left') { const y = hold(5);   // Y: tap shows or hides the panel, hold enters or leaves color mode
+        if (y === 'hold' || (y === 'tap' && vr.color)) { vr.color = !vr.color; vr.hudOn = true; if (vr.color && !L.chroma.on) { L.chroma.on = true; } changed('chroma.on'); toastVR(vr.color ? 'Color mode' : 'Color mode off'); }
+        else if (y === 'tap') vr.hudOn = !vr.hudOn; }
+      if (vr.color) { colorInput(side, ax, tg, press, dt); continue; }
       if (side === 'right') {
         const zy = -(ax[3] || 0), zx = ax[2] || 0;
         if (Math.abs(zy) > 0.15) zoomAt(pose, Math.exp(zy * dt * 1.6));
@@ -550,7 +554,6 @@ const CymLab = (() => {
         else if (Math.abs(fy) > 0.15 && L.audio.source === 'gen') { L.audio.pitch = Math.max(30, Math.min(2000, L.audio.pitch * Math.exp(fy * dt * 0.5))); live.sweepPitch = 0; syncAudio(); CymAudio.retuneGen(); vr.hudDirty = true; }
         if (Math.abs(fx) > 0.3) { const k = L.env === 'liquid' ? 'liquid' : null; if (k) { L.liquid.accel = Math.max(0, Math.min(4, L.liquid.accel + fx * dt * 0.6)); } else CymCouple.P.strength = L.couple.strength = Math.max(0, Math.min(3, L.couple.strength + fx * dt * 0.6)); }
         if (press(4)) { const sp = [1, 0.5, 0.25, 0.1], i = sp.indexOf(L.view.speed); L.view.speed = sp[(i + 1) % sp.length]; toastVR('Speed ×' + L.view.speed); }
-        if (press(5)) { vr.hudOn = !vr.hudOn; }
         if (tg === 'tap') { const cur = PRESETS.find(p => p.name === L.preset), grp = PRESETS.filter(p => p.group === (cur?.group || (L.audio.source === 'gen' ? 'explore' : 'music'))), i = grp.indexOf(cur), nx = grp[(i + 1) % grp.length]; applyPreset(nx); toastVR(nx.name); }
         else if (tg === 'hold') { CymChroma.randomize(L.chroma); L.chroma.on = true; changed('chroma.custom'); toastVR('New palette'); }
       }
@@ -574,6 +577,27 @@ const CymLab = (() => {
         vr.anchor = mid.map((v, i) => v + rel[i]); vr.size = g.size * k; vr.rot = Q.norm(Q.mul(qy, g.rot));
       }
     }
+  }
+  // VR color mode: the sticks and buttons play the Chromatic Engine. Moving and scaling with the grips still work.
+  function colorInput(side, ax, tg, press, dt) {
+    const C = L.chroma, sx = ax[2] || 0, sy = -(ax[3] || 0), dz = v => Math.abs(v) > 0.15 ? (v - Math.sign(v) * 0.15) / 0.85 : 0;
+    const step = (list, cur, d) => list[(list.indexOf(cur) + d + list.length) % list.length];
+    if (side === 'right') {
+      if (dz(sx)) { C.hue = ((C.hue + dz(sx) * dt * 90 + 540) % 360) - 180; vr.hudDirty = true; }
+      if (dz(sy)) { C.sat = Math.max(0, Math.min(2, C.sat + dz(sy) * dt * 0.6)); vr.hudDirty = true; }
+      if (tg) { const ids = CymChroma.allIds(); if (C.pal === 'custom') ids.push('custom'); C.pal = step(ids, C.pal, tg === 'tap' ? 1 : -1); if (C.morph === 'journey') C.morph = 'off'; toastVR(CymChroma.nameOf(C.pal, C)); }
+      if (press(4)) { C.morph = step(['off', 'drift', 'energy', 'journey'], C.morph, 1); toastVR({ off: 'Morph: manual', drift: 'Morph: slow drift', energy: 'Morph: with the music', journey: 'Morph: journey' }[C.morph]); }
+      if (press(5)) { C.hue = 0; C.sat = 1; C.shift = 0; C.spread = 1; C.iri = 0; toastVR('Colors reset'); }
+    } else {
+      // left stick: flick sideways for the next mapping, up and down to slide the colors along the gradient
+      const fl = vr.flk || (vr.flk = { armed: true });
+      if (Math.abs(sx) < 0.3) fl.armed = true;
+      else if (fl.armed && Math.abs(sx) > 0.7) { fl.armed = false; C.map = step(CymChroma.MAPS.map(m => m[0]), C.map, sx > 0 ? 1 : -1); toastVR(CymChroma.MAPS.find(m => m[0] === C.map)[1]); }
+      if (dz(sy)) { C.shift = ((C.shift + dz(sy) * dt * 0.25) % 1 + 1) % 1; vr.hudDirty = true; }
+      if (tg) { CymChroma.randomize(C); toastVR('New palette'); }
+      if (press(4)) { C.modsOn = C.modsOn === false; toastVR(C.modsOn ? 'Music moves the colors' : 'Colors hold still'); }
+    }
+    clearTimeout(colorInput.t); colorInput.t = setTimeout(() => changed('chroma.vr'), 600);   // save once you stop
   }
   // Right trigger: the next variation of whatever is showing (its own species, styles or systems).
   const LIQ_MATS = [0, 1, 2, 3, 4, 5, 6, 7, 10, 8];
@@ -610,7 +634,8 @@ const CymLab = (() => {
   function drawHud() {
     const c = vr.hudCv.getContext('2d'), W = 512, H = 256;
     c.clearRect(0, 0, W, H); c.fillStyle = 'rgba(8,10,16,0.82)'; c.beginPath(); c.roundRect(4, 4, W - 8, H - 8, 22); c.fill();
-    c.strokeStyle = 'rgba(160,190,255,0.35)'; c.lineWidth = 2; c.stroke();
+    c.strokeStyle = vr.color ? 'rgba(255,207,107,0.6)' : 'rgba(160,190,255,0.35)'; c.lineWidth = 2; c.stroke();
+    if (vr.color) { drawColorHud(c, W); gl.bindTexture(gl.TEXTURE_2D, vr.hudTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, vr.hudCv); return; }
     c.fillStyle = '#e9e4f2'; c.font = '600 30px system-ui'; c.fillText(L.preset || 'Cymatic Laboratory', 24, 50);
     c.font = '22px system-ui'; c.fillStyle = '#b9b3c9';
     const comps = live.comps, f = n => n >= 100 ? n.toFixed(0) : n.toFixed(1);
@@ -619,11 +644,28 @@ const CymLab = (() => {
       comps.length ? `drive ${comps.slice(0, 3).map(c => f(c.f)).join(', ')} Hz${live.slowmo > 1.05 ? ' · slow ×' + live.slowmo.toFixed(1) : ''}` : 'no drive (quiet)',
       `${live.paused ? 'PAUSED · ' : ''}speed ×${L.view.speed} · ${L.flick.on ? 'flicker ' + (live.flickHz || L.flick.hz).toFixed(1) + ' Hz' : 'no flicker'}`,
       L.chroma.on ? 'colors: ' + CymChroma.S.palName : 'colors: the visual\'s own',
-      L.perf.diag ? `${live.fps.toFixed(0)} fps · q${qi} · ${live.steps} steps` : 'triggers: L preset · R variation · hold for colors'
+      L.perf.diag ? `${live.fps.toFixed(0)} fps · q${qi} · ${live.steps} steps` : 'triggers: L preset · R variation · hold Y: color mode'
     ];
     lines.forEach((s, i) => c.fillText(s, 24, 86 + i * 34));
     if (vrToast && performance.now() - vrToastAt < 2000) { c.fillStyle = '#ffcf6b'; c.font = '600 26px system-ui'; c.fillText(vrToast, 300, 50); }
     gl.bindTexture(gl.TEXTURE_2D, vr.hudTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, vr.hudCv);
+  }
+  function drawColorHud(c, W) {
+    const C = L.chroma, S = CymChroma.S;
+    c.fillStyle = '#ffcf6b'; c.font = '600 28px system-ui'; c.fillText('Colors', 24, 46);
+    const tst = vrToast && performance.now() - vrToastAt < 2000;   // a fresh change shows where the palette name is
+    c.fillStyle = tst ? '#ffcf6b' : '#e9e4f2'; c.font = '600 24px system-ui'; c.fillText(tst ? vrToast : (S.palName || CymChroma.nameOf(C.pal, C)), 130, 46);
+    // the live gradient, exactly as the visuals are using it
+    const img = c.createImageData(128, 1); img.data.set(S.bytes.subarray(0, 512));
+    const tmp = vr.gradCv || (vr.gradCv = document.createElement('canvas')); tmp.width = 128; tmp.height = 1; tmp.getContext('2d').putImageData(img, 0, 0);
+    c.imageSmoothingEnabled = true; c.drawImage(tmp, 24, 60, W - 48, 26);
+    c.font = '21px system-ui'; c.fillStyle = '#d8d2e6';
+    const mapN = CymChroma.MAPS.find(m => m[0] === C.map)?.[1] || C.map, mor = { off: 'manual', drift: 'slow drift', energy: 'with the music', journey: 'journey' }[C.morph];
+    c.fillText(`${mapN} · hue ${Math.round(C.hue)}° · saturation ${Math.round(C.sat * 100)}%`, 24, 116);
+    c.fillText(`position ${Math.round(C.shift * 100)}% · morph ${mor} · music ${C.modsOn === false ? 'off' : 'on'}`, 24, 146);
+    c.font = '17px system-ui'; c.fillStyle = '#a49db8';
+    ['R stick: ↔ hue   ↕ saturation', 'L stick: flick ↔ mapping   ↕ slide the colors', 'R trigger: palette (hold: back) · L trigger: new palette', 'A: morph · X: music on/off · B: reset · Y: leave']
+      .forEach((t, i) => c.fillText(t, 24, 176 + i * 22));
   }
   const MAT_NAMES = ['Clear water', 'Mercury', 'Iridescent', 'Bioluminescent', 'Liquid gold', 'Emissive geometry', 'Translucent crystal', 'Luminous particles', 'Scientific', 'Plate', 'Chromatic paint'];
   const VIS_NAMES = { particles: 'Luminous particles', iso: 'Translucent isosurfaces', fog: 'Volumetric glow', wire: 'Wireframe slices' };
@@ -835,7 +877,7 @@ const CymLab = (() => {
       { s: 'view.speed', l: 'Speed', min: 0.02, max: 1, step: 0.01, f: 'x', log: true },
       { btn: 'Pause / resume', act: () => { live.paused = !live.paused; render(); } },
       { btn: 'Reset view', act: () => { L.view.mag = 1; L.view.yaw = 0.7; L.view.pitch = 0.62; cam.tx = cam.ty = cam.tz = 0; render(); } },
-      { html: '<p class="note">Drag to turn, scroll or pinch to magnify, right-drag or two fingers to move around. In VR: grip to grab, both grips to scale, right stick to zoom where you look, A pause, B reset view, X speed, Y panel, triggers change look and preset. Click a thumbstick to stop any flicker.</p>' }
+      { html: '<p class="note">Drag to turn, scroll or pinch to magnify, right-drag or two fingers to move around. In VR: grip to grab, both grips to scale, right stick to zoom where you look, A pause, B reset view, X speed, Y panel (hold Y for color mode), left trigger preset, right trigger variation. Click a thumbstick to stop any flicker.</p>' }
     ]],
     ['Material and light', [
       { c: 'look.mat', l: 'Material', o: LIQ_MATS.map(i => [i, MAT_NAMES[i]]), when: () => L.env === 'liquid' },
@@ -879,10 +921,11 @@ const CymLab = (() => {
       { t: 'chroma.evenL', l: 'Even brightness (every color equally bright)', when: CHON },
       { s: 'chroma.level', l: 'Brightness', min: 0.3, max: 0.95, step: 0.01, f: 'pct', when: () => L.chroma.on && L.chroma.evenL },
       { s: 'chroma.rate', l: 'Fastest color change', min: 0.2, max: 2.4, step: 0.05, f: 'n', note: 'How quickly any color may move. Even the top of the range keeps color swings under about three a second.', when: CHON },
-      { html: '<p class="note">In VR: hold the right trigger for the next palette, hold the left trigger to invent a new one.</p>' }
+      { html: '<p class="note">In VR: hold Y for color mode. The right stick turns hue (sideways) and saturation (up and down); flick the left stick sideways for the next mapping, up and down to slide the colors; right trigger next palette, left trigger a new one, A morphing, X music on or off, B reset. Outside color mode, holding the right trigger also changes palette and holding the left invents one.</p>' }
     ]],
     ['Color modulation', [
       { html: '<p class="note">Any feature of the sound can move any color setting, each with its own depth (negative turns it around), attack, release and smoothing. The bar beside each slot shows it moving.</p>' },
+      { t: 'chroma.modsOn', l: 'Music moves the colors' },
       { html: '<div></div>', init: el => CymChroma.ui.mountMods(el.firstChild, () => L.chroma, changed) },
       { s: 'chroma.lfo', l: 'LFO rate', min: 0.01, max: 2, step: 0.01, f: 'hz2', log: true },
       { s: 'chroma.rnd', l: 'Slow random rate', min: 0.005, max: 0.5, step: 0.005, f: 'hz2', log: true }
@@ -1113,5 +1156,5 @@ const CymLab = (() => {
     $('#cyPause')?.addEventListener('click', () => { live.paused = !live.paused; render(); });
     $('#cyMeditate')?.addEventListener('click', startMeditation);
   }
-  return { setup, L, PRESETS, applyPreset, live, open, close, get gl() { return gl; }, enterVR, startMeditation, endMeditation, _test: { vr, xrFrame, nextVariation, mockXR(sess, ref) { xr = sess; xrRef = ref; xrMode = true; cancelAnimationFrame(raf); vr.placed = false; vr.hudCv = document.createElement('canvas'); vr.hudCv.width = 512; vr.hudCv.height = 256; vr.hudTex = CymGL.tex(gl, 512, 256, 'rgba8', null, gl.LINEAR); }, simFrame, frameDesc, get R() { return R; }, get grid() { return grid; }, ensureSim, measure, QUAL, setQ: v => qi = v } };
+  return { setup, L, PRESETS, applyPreset, live, open, close, get gl() { return gl; }, enterVR, startMeditation, endMeditation, _test: { vr, xrFrame, nextVariation, colorInput, drawHud, mockXR(sess, ref) { xr = sess; xrRef = ref; xrMode = true; cancelAnimationFrame(raf); vr.placed = false; vr.hudCv = document.createElement('canvas'); vr.hudCv.width = 512; vr.hudCv.height = 256; vr.hudTex = CymGL.tex(gl, 512, 256, 'rgba8', null, gl.LINEAR); }, simFrame, frameDesc, get R() { return R; }, get grid() { return grid; }, ensureSim, measure, QUAL, setQ: v => qi = v } };
 })();

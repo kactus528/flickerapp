@@ -96,7 +96,7 @@ const CymChroma = (() => {
   const DEF = () => ({
     on: false, pal: 'alien', palB: 'sunset2', blend: 0, morph: 'off', morphMins: 3, interp: 'oklab',
     map: 'natural', spread: 1, dir: 0, bands: 6, iri: 0, hue: 0, sat: 1, shift: 0, cycle: 0,
-    lumaLock: true, evenL: false, level: 0.7, rate: 1.2, lfo: 0.1, rnd: 0.05,
+    modsOn: true, lumaLock: true, evenL: false, level: 0.7, rate: 1.2, lfo: 0.1, rnd: 0.05,
     mods: DEFAULT_MODS(), custom: null,
     gen: { harmony: 'analogous', bias: 'any', style: 'neon', order: 'ramp', n: 5, evolve: 0 }
   });
@@ -136,7 +136,7 @@ const CymChroma = (() => {
     src.random = R.a + (R.b - R.a) * (0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, R.t)));
     // --- matrix: each slot follows its source with its own attack, release and smoothing ---
     const acc = { shift: 0, pos: 0, hue: 0, sat: 0, iri: 0, accent: 0, morph: 0, spread: 0 };
-    (C.mods || []).forEach((m, k) => {
+    (C.modsOn === false ? [] : C.mods || []).forEach((m, k) => {
       const st = S.env[k] || (S.env[k] = { y: 0, z: 0, cx: 1, cy: 0 });
       if (!m.on) { S.vals[k] = 0; return; }
       const raw = src[m.src] ?? 0; let y;
@@ -151,6 +151,7 @@ const CymChroma = (() => {
       }
       S.vals[k] = y; if (acc[m.dst] !== undefined) acc[m.dst] += y * m.depth;
     });
+    if (C.modsOn === false) S.vals.fill(0);
     S.dst = acc;
     // --- palette blending ---
     let idA = C.pal, idB = C.palB, mb = C.blend || 0;
