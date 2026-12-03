@@ -457,7 +457,7 @@ const CymRender = (() => {
       if (V.hud) {
         gl.useProgram(P.hud.p); gl.uniformMatrix4fv(P.hud.u.uVP, false, VP); gl.uniformMatrix4fv(P.hud.u.uM, false, V.hud.m);
         CymGL.bindTex(gl, 0, V.hud.tex); gl.uniform1i(P.hud.u.uT, 0);
-        gl.bindVertexArray(this.hudQuad.vao); gl.drawArrays(gl.TRIANGLES, 0, 6);
+        gl.disable(gl.DEPTH_TEST); gl.bindVertexArray(this.hudQuad.vao); gl.drawArrays(gl.TRIANGLES, 0, 6); gl.enable(gl.DEPTH_TEST);   // the panel is never hidden inside a visual
       }
       gl.disable(gl.BLEND); gl.bindVertexArray(null);
     }

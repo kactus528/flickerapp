@@ -509,8 +509,8 @@ const CymLab = (() => {
     xr.updateRenderState({ baseLayer: new XRWebGLLayer(xr, gl, { antialias: true }) });
     try { xrRef = await xr.requestReferenceSpace('local-floor'); } catch { xrRef = await xr.requestReferenceSpace('local'); }
     try { const rates = [...(xr.supportedFrameRates || [])]; if (rates.length) xr.updateTargetFrameRate(Math.max(...rates)).catch(() => {}); } catch {}
-    vr.placed = false; vr.hudCv = document.createElement('canvas'); vr.hudCv.width = 512; vr.hudCv.height = 256;
-    vr.hudTex = CymGL.tex(gl, 512, 256, 'rgba8', null, gl.LINEAR);
+    vr.placed = false; vr.hudCv = document.createElement('canvas'); vr.hudCv.width = PW; vr.hudCv.height = PH;
+    vr.hudTex = CymGL.tex(gl, PW, PH, 'rgba8', null, gl.LINEAR);
     xr.addEventListener('end', () => { xrMode = false; xr = null; lastNow = 0; if (running) raf = requestAnimationFrame(flatFrame); });
     xr.requestAnimationFrame(xrFrame);
   }
@@ -553,11 +553,21 @@ const CymLab = (() => {
     vr.rays = []; let hands = []; const invM = M.inv(M.trs(vr.anchor, vr.rot, vr.size)); vr.touch = [];
     { const hp = pose.transform.position, ho = pose.transform.orientation, fw = Q.rot([ho.x, ho.y, ho.z, ho.w], [0, 0, -1]);   // head: a modulation source, never a camera control
       vr.head0 = vr.head0 || [hp.x, hp.y, hp.z]; live.head = { yaw: Math.atan2(-fw[0], -fw[2]), pitch: Math.asin(Math.max(-1, Math.min(1, fw[1]))), x: hp.x - vr.head0[0], y: hp.y - vr.head0[1] }; }
+    // The left hand carries the panel; the right hand points at it (placed first so this frame's aim uses it).
+    vr.hudM = null; vr.aim = null;
+    for (const src of xr.inputSources) if (src.handedness === 'left' && src.gripSpace) { const gp = frame.getPose(src.gripSpace, xrRef); if (gp) { const t = gp.transform; vr.hudM = panelM([t.position.x, t.position.y, t.position.z], [t.orientation.x, t.orientation.y, t.orientation.z, t.orientation.w]); } }
+    if (vr.hudOn && !vr.color && !live.medHide && vr.hudM) for (const src of xr.inputSources) if (src.handedness === 'right' && src.targetRaySpace) {
+      const rp = frame.getPose(src.targetRaySpace, xrRef); if (rp) vr.aim = aimPanel(rp.transform);
+    }
+    const hb = vr.aim ? panelHit(vr.aim.px, vr.aim.py) : -1;
+    if (hb !== vr.hover) { vr.hover = hb; drawHud(); }
     for (const src of xr.inputSources) {
       if (!src.gripSpace || !src.gamepad) continue;
       const gp = frame.getPose(src.gripSpace, xrRef); if (!gp) continue;
       const t = gp.transform, pos = [t.position.x, t.position.y, t.position.z], q = [t.orientation.x, t.orientation.y, t.orientation.z, t.orientation.w];
-      const fw = Q.rot(q, [0, 0, -1]); vr.rays.push([pos, pos.map((v, i) => v + fw[i] * 0.06)]);
+      const fw = Q.rot(q, [0, 0, -1]);
+      if (src.handedness === 'right' && vr.aim) vr.rays.push([vr.aim.o, vr.aim.hit]);   // the laser, out to where it meets the panel
+      else vr.rays.push([pos, pos.map((v, i) => v + fw[i] * 0.06)]);
       vr.touch.push(M.xf(invM, pos.map((v, i) => v + fw[i] * 0.05)));   // the controller's tip, in the visual's own space
       const g = src.gamepad, side = src.handedness, b = g.buttons, ax = g.axes;
       const press = i => { const k = side + i, on = !!b[i]?.pressed, was = vr.btn[k]; vr.btn[k] = on; return on && !was; };
@@ -567,9 +577,13 @@ const CymLab = (() => {
         if (on && !st.fired && now - st.down > 600) { st.fired = true; return 'hold'; }
         if (!on && st.down) { const r = st.fired ? null : 'tap'; st.down = 0; return r; }
         return null; };
-      const tg = hold(0);
+      let tg = hold(0);
+      if (side === 'right') {   // pointing at the panel: the trigger clicks what you point at, and does nothing else
+        const on = !!b[0]?.pressed;
+        if (vr.aim) { if (on && !vr.aimDown) panelClick(vr.hover); if (vr.tr.right0?.down) vr.tr.right0.fired = true; tg = null; }
+        vr.aimDown = on;
+      }
       if (side === 'right' && b.length) live.stick = [ax[2] || 0, -(ax[3] || 0)];
-      if (side === 'left') vr.hudM = M.mul(M.trs(pos, q, 1), M.mul(M.trs([0, 0.045, 0.02], Q.axis([1, 0, 0], -1.0), 1), scaleM(0.085, 0.0425)));
       if (b[1]?.pressed) hands.push({ side, pos, q }); else vr.grabs.delete(side);
       // thumbstick click on either hand: stop any flashing at once
       if (press(3)) { live.flickStopped = true; L.flick.on = false; changed('flick.on'); toastVR('Flicker off'); }
@@ -579,11 +593,11 @@ const CymLab = (() => {
       if (vr.color) { vr.bHold = hold; colorInput(side, ax, tg, press, dt); continue; }
       if (side === 'right') {
         const zy = -(ax[3] || 0), zx = ax[2] || 0;
-        if (Math.abs(zy) > 0.15) zoomAt(pose, Math.exp(zy * dt * 1.6));
-        if (Math.abs(zx) > 0.3) vr.rot = Q.mul(Q.axis([0, 1, 0], -zx * dt * 1.2), vr.rot);
+        if (Math.abs(zy) > 0.15 && !vr.aim) zoomAt(pose, Math.exp(zy * dt * 1.6));
+        if (Math.abs(zx) > 0.3 && !vr.aim) vr.rot = Q.mul(Q.axis([0, 1, 0], -zx * dt * 1.2), vr.rot);
         if (press(4)) { live.paused = !live.paused; toastVR(live.paused ? 'Paused' : 'Running'); }
         if (press(5)) { resetVR(pose); toastVR('View reset'); }
-        if (tg === 'tap') toastVR(nextVariation());
+        if (tg === 'tap') { live.varName = nextVariation(); toastVR(live.varName); vr.hudDirty = true; }
         else if (tg === 'hold' && L.env === 'optic') toastVR(opticMutate(0.35));
         else if (tg === 'hold') { const C = L.chroma, ids = CymChroma.allIds(), i = ids.indexOf(C.pal); C.pal = ids[(i + 1) % ids.length]; if (C.morph === 'journey') C.morph = 'off'; C.on = true; changed('chroma.pal'); toastVR(CymChroma.nameOf(C.pal, C)); }
       } else if (side === 'left') {
@@ -592,7 +606,7 @@ const CymLab = (() => {
         else if (Math.abs(fy) > 0.15 && L.audio.source === 'gen') { L.audio.pitch = Math.max(30, Math.min(2000, L.audio.pitch * Math.exp(fy * dt * 0.5))); live.sweepPitch = 0; syncAudio(); CymAudio.retuneGen(); vr.hudDirty = true; }
         if (Math.abs(fx) > 0.3) { const k = L.env === 'liquid' ? 'liquid' : null; if (k) { L.liquid.accel = Math.max(0, Math.min(4, L.liquid.accel + fx * dt * 0.6)); } else CymCouple.P.strength = L.couple.strength = Math.max(0, Math.min(3, L.couple.strength + fx * dt * 0.6)); }
         if (press(4)) { const sp = [1, 0.5, 0.25, 0.1], i = sp.indexOf(L.view.speed); L.view.speed = sp[(i + 1) % sp.length]; toastVR('Speed ×' + L.view.speed); }
-        if (tg === 'tap') { const cur = PRESETS.find(p => p.name === L.preset), grp = PRESETS.filter(p => p.group === (cur?.group || (L.audio.source === 'gen' ? 'explore' : 'music'))), i = grp.indexOf(cur), nx = grp[(i + 1) % grp.length]; applyPreset(nx); toastVR(nx.name); }
+        if (tg === 'tap') { const cur = PRESETS.find(p => p.name === L.preset), ci = CATS.findIndex(c => cur && c.has(cur)), grp = ci >= 0 ? catItems(ci) : PRESETS.filter(p => p.group === (L.audio.source === 'gen' ? 'explore' : 'music')), i = grp.indexOf(cur), nx = grp[(i + 1) % grp.length]; applyPreset(nx); live.varName = ''; if (vr.menu && ci >= 0) { vr.menu.cat = ci; vr.menu.page = Math.floor(grp.indexOf(nx) / PER_PAGE); } toastVR(nx.name); }   // the next visual in the same category
         else if (tg === 'hold' && L.env === 'optic') toastVR(opticDiscover());
         else if (tg === 'hold') { CymChroma.randomize(L.chroma); L.chroma.on = true; changed('chroma.custom'); toastVR('New palette'); }
       }
@@ -729,24 +743,98 @@ const CymLab = (() => {
   }
   let vrToast = '', vrToastAt = 0;
   function toastVR(s) { vrToast = s; vrToastAt = performance.now(); vr.hudDirty = true; }
+  // ---------- VR menu panel (left hand) ----------
+  // Every visual sorts into a category; the panel shows one category at a time as a paged grid, so the list can
+  // grow to hundreds without getting harder to move through. Point with the right hand, pull the trigger to choose.
+  const PW = 1024, PH = 640;
+  const CATS = [
+    { name: 'Cymatics', has: p => p.group === 'music' && ['liquid', 'plate', 'volume'].includes(p.cfg.env) },
+    { name: 'Liquid light', has: p => ['rd', 'fluid', 'kal'].includes(p.cfg.env) },
+    { name: 'Particles', has: p => ['swarm', 'attr', 'plasma', 'scope'].includes(p.cfg.env) },
+    { name: 'Worlds', has: p => ['vector', 'odyssey'].includes(p.cfg.env) },
+    { name: 'Op-art', has: p => p.cfg.env === 'opart' },
+    { name: 'Optical art', has: p => p.cfg.env === 'optic' },
+    { name: 'Tone lab', has: p => p.group === 'explore' },
+  ];
+  const catItems = i => PRESETS.filter(CATS[i].has);
+  const PER_PAGE = 12;
+  const VSHAPES = [['sphere', 'Sphere'], ['cube', 'Cube'], ['cylinder', 'Cylinder'], ['cone', 'Cone'], ['torus', 'Torus'], ['tetra', 'Tetrahedron'], ['octa', 'Octahedron'], ['dodeca', 'Dodecahedron'], ['icosa', 'Icosahedron'], ['free', 'Open space']];
+  const TRAVEL = [0, 0.3, 0.8, 1.6];
+  // the panel floats just above the left controller, tilted toward you
+  function panelM(pos, q) { return M.mul(M.trs(pos, q, 1), M.mul(M.trs([0, 0.065, -0.035], Q.axis([1, 0, 0], -0.95), 1), scaleM(0.12, 0.075))); }
+  function aimPanel(t) {
+    const o = [t.position.x, t.position.y, t.position.z], q = [t.orientation.x, t.orientation.y, t.orientation.z, t.orientation.w], d = Q.rot(q, [0, 0, -1]);
+    const inv = M.inv(vr.hudM), lo = M.xf(inv, o), l1 = M.xf(inv, o.map((v, i) => v + d[i])), ld = l1.map((v, i) => v - lo[i]);
+    if (Math.abs(ld[2]) < 1e-6) return null;
+    const k = -lo[2] / ld[2]; if (k <= 0 || k > 1.5) return null;   // up to 1.5 m away
+    const x = lo[0] + ld[0] * k, y = lo[1] + ld[1] * k; if (Math.abs(x) > 1.02 || Math.abs(y) > 1.02) return null;
+    return { o, hit: o.map((v, i) => v + d[i] * k), px: (x + 1) / 2 * PW, py: (1 - y) / 2 * PH };
+  }
+  function panelHit(x, y) { return (vr.btns || []).findIndex(b => !b.off && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h); }
+  function panelClick(i) { const b = vr.btns?.[i]; if (!b || b.off) return; b.act(); drawHud(); }
+  function menuState() {
+    if (!vr.menu) { const cur = PRESETS.find(p => p.name === L.preset), ci = Math.max(0, CATS.findIndex(c => cur && c.has(cur))), it = catItems(ci);
+      vr.menu = { cat: ci, page: Math.max(0, Math.floor(it.indexOf(cur) / PER_PAGE)) }; }
+    return vr.menu;
+  }
+  function panelOptions() {   // one or two extra controls that suit what is showing
+    const o = [], step = (list, cur) => list[(list.indexOf(cur) + 1) % list.length];
+    if (L.env === 'volume') o.push({ label: 'Shape: ' + VSHAPES.find(s => s[0] === L.volume.shape)?.[1], act: () => { const i = VSHAPES.findIndex(s => s[0] === L.volume.shape); L.volume.shape = VSHAPES[(i + 1) % VSHAPES.length][0]; changed('volume.shape'); } });
+    if (L.env === 'vector' || L.env === 'odyssey') { const t = L[L.env].travel || 0; o.push({ label: 'Travel: ' + (t ? ['', 'slow', 'medium', 'fast'][Math.max(1, TRAVEL.findIndex(v => v >= t - 0.01))] : 'off'), act: () => { const i = TRAVEL.findIndex(v => v >= t - 0.01); L[L.env].travel = TRAVEL[(Math.max(0, i) + 1) % TRAVEL.length]; changed(L.env + '.travel'); } }); }
+    if (L.env === 'optic') o.push({ label: 'Discover new', act: () => toastVR(opticDiscover()) });
+    if (sparkOK()) o.push({ label: 'Frequency lights: ' + (L.spark.on ? 'on' : 'off'), act: () => { L.spark.on = !L.spark.on; changed('spark.on'); } });
+    if (L.env === 'liquid' || L.env === 'plate') o.push({ label: 'Speed ×' + L.view.speed, act: () => { L.view.speed = step([1, 0.5, 0.25, 0.1], L.view.speed); } });
+    return o.slice(0, 2);
+  }
+  function fitText(c, s, w, size, weight) { let f = size; c.font = `${weight || ''} ${f}px system-ui`; while (f > 16 && c.measureText(s).width > w) { f -= 2; c.font = `${weight || ''} ${f}px system-ui`; } return s; }
   function drawHud() {
-    const c = vr.hudCv.getContext('2d'), W = 512, H = 256;
-    c.clearRect(0, 0, W, H); c.fillStyle = 'rgba(8,10,16,0.82)'; c.beginPath(); c.roundRect(4, 4, W - 8, H - 8, 22); c.fill();
-    c.strokeStyle = vr.color ? 'rgba(255,207,107,0.6)' : 'rgba(160,190,255,0.35)'; c.lineWidth = 2; c.stroke();
-    if (vr.color) { drawColorHud(c, W); gl.bindTexture(gl.TEXTURE_2D, vr.hudTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, vr.hudCv); return; }
-    c.fillStyle = '#e9e4f2'; c.font = '600 30px system-ui'; c.fillText(L.preset || 'Cymatic Laboratory', 24, 50);
-    c.font = '22px system-ui'; c.fillStyle = '#b9b3c9';
-    const comps = live.comps, f = n => n >= 100 ? n.toFixed(0) : n.toFixed(1);
-    const lines = [
-      `${L.env === 'optic' ? CymOptDefs.ENGINES[L.optic.engine].name + ': ' + CymOptDefs.ENGINES[L.optic.engine].variants[L.optic.v[L.optic.engine] | 0] : L.env === 'odyssey' ? (visObjs.odyssey?.name || ENV_NAMES.odyssey) : ENV_NAMES[L.env]}${L.env === 'vector' || L.env === 'odyssey' ? ' · travel ' + (L[L.env].travel ? L[L.env].travel.toFixed(2) : 'off') : ''} · ${L.audio.source === 'gen' ? 'tone ' + f(L.audio.pitch) + ' Hz' : L.audio.source === 'mic' ? 'microphone' : 'audio file'}`,
-      comps.length ? `drive ${comps.slice(0, 3).map(c => f(c.f)).join(', ')} Hz${live.slowmo > 1.05 ? ' · slow ×' + live.slowmo.toFixed(1) : ''}` : 'no drive (quiet)',
-      `${live.paused ? 'PAUSED · ' : ''}speed ×${L.view.speed} · ${L.flick.on ? 'flicker ' + (live.flickHz || L.flick.hz).toFixed(1) + ' Hz' : 'no flicker'}`,
-      L.chroma.on ? 'colors: ' + CymChroma.S.palName : 'colors: the visual\'s own',
-      L.perf.diag ? `${live.fps.toFixed(0)} fps · q${qi} · ${live.steps} steps` : (L.env === 'optic' ? 'hold L: discover · hold R: mutate · Y: colors' : 'triggers: L preset · R variation · hold Y: color mode')
-    ];
-    lines.forEach((s, i) => c.fillText(s, 24, 86 + i * 34));
-    if (vrToast && performance.now() - vrToastAt < 2000) { c.fillStyle = '#ffcf6b'; c.font = '600 26px system-ui'; c.fillText(vrToast, 300, 50); }
-    gl.bindTexture(gl.TEXTURE_2D, vr.hudTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, vr.hudCv);
+    if (!vr.hudCv) return;
+    const c = vr.hudCv.getContext('2d'), W = PW, H = PH;
+    c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, W, H);
+    c.fillStyle = 'rgba(8,10,16,0.86)'; c.beginPath(); c.roundRect(4, 4, W - 8, H - 8, 34); c.fill();
+    c.strokeStyle = vr.color ? 'rgba(255,207,107,0.6)' : 'rgba(160,190,255,0.35)'; c.lineWidth = 3; c.stroke();
+    if (vr.color) { vr.btns = []; c.setTransform(2, 0, 0, 2, 0, 24); drawColorHud(c, 512); c.setTransform(1, 0, 0, 1, 0, 0); upload(); return; }
+    const m = menuState(), B = vr.btns = [], toastOn = vrToast && performance.now() - vrToastAt < 2000;
+    const btn = (x, y, w, h, label, act, o = {}) => {
+      const i = B.length, hov = vr.hover === i && !o.off; B.push({ x, y, w, h, act, off: o.off });
+      c.fillStyle = o.off ? 'rgba(255,255,255,0.03)' : o.sel ? 'rgba(255,207,107,0.26)' : hov ? 'rgba(160,190,255,0.30)' : 'rgba(255,255,255,0.08)';
+      c.beginPath(); c.roundRect(x, y, w, h, 14); c.fill();
+      if (hov || o.sel) { c.strokeStyle = o.sel ? 'rgba(255,207,107,0.85)' : 'rgba(190,210,255,0.9)'; c.lineWidth = 3; c.stroke(); }
+      c.fillStyle = o.off ? '#6d6880' : o.sel ? '#ffe2a8' : '#e9e4f2'; fitText(c, label, w - 24, o.size || 26, o.sel || hov ? 600 : 500);
+      c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(label, x + w / 2, y + h / 2 + 1); c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+    };
+    // header: what is showing, or the latest change
+    c.fillStyle = toastOn ? '#ffcf6b' : '#e9e4f2'; fitText(c, toastOn ? vrToast : (L.preset || ENV_NAMES[L.env]), 700, 34, 600); c.fillText(toastOn ? vrToast : (L.preset || ENV_NAMES[L.env]), 28, 58);
+    btn(W - 168, 18, 140, 54, 'Hide', () => { vr.hudOn = false; }, { size: 24 });
+    // categories
+    const tw = (W - 32 - 8 * (CATS.length - 1)) / CATS.length;
+    CATS.forEach((ct, i) => btn(16 + i * (tw + 8), 86, tw, 58, ct.name, () => { m.cat = i; m.page = 0; }, { sel: m.cat === i, size: 25 }));
+    // the visuals in this category, a page at a time
+    const items = catItems(m.cat), pages = Math.max(1, Math.ceil(items.length / PER_PAGE)); m.page = Math.min(m.page, pages - 1);
+    const gx = 76, gw = W - 152, cw = (gw - 16) / 3, ch = 62;
+    items.slice(m.page * PER_PAGE, (m.page + 1) * PER_PAGE).forEach((p, k) => btn(gx + (k % 3) * (cw + 8), 158 + Math.floor(k / 3) * (ch + 8), cw, ch, p.name, () => { applyPreset(p); live.varName = ''; toastVR(p.name); }, { sel: p.name === L.preset }));
+    btn(16, 158, 50, 4 * ch + 24, '‹', () => { m.page = (m.page - 1 + pages) % pages; }, { off: pages < 2, size: 40 });
+    btn(W - 66, 158, 50, 4 * ch + 24, '›', () => { m.page = (m.page + 1) % pages; }, { off: pages < 2, size: 40 });
+    if (pages > 1) { c.fillStyle = '#8f89a3'; c.font = '20px system-ui'; c.textAlign = 'center'; c.fillText(`page ${m.page + 1} of ${pages}`, W / 2, 452); c.textAlign = 'left'; }
+    // the style of what is showing, plus a control or two that suit it
+    const opts = panelOptions(), sw = opts.length ? 420 : W - 32;
+    btn(16, 466, sw, 62, 'Style: ' + (live.varName || 'next ›'), () => { live.varName = nextVariation(); toastVR(live.varName); });
+    const ow = opts.length ? (W - 32 - sw - 8 * opts.length) / opts.length : 0;
+    opts.forEach((op, k) => btn(16 + sw + 8 + k * (ow + 8), 466, ow, 62, op.label, op.act));
+    // quick controls
+    const C = L.chroma, q = [
+      [live.paused ? 'Resume' : 'Pause', () => { live.paused = !live.paused; }],
+      ['Palette ›', () => { const ids = CymChroma.allIds(), i = ids.indexOf(C.pal); C.pal = ids[(i + 1) % ids.length]; if (C.morph === 'journey') C.morph = 'off'; C.on = true; changed('chroma.pal'); toastVR(CymChroma.nameOf(C.pal, C)); }],
+      ['New palette', () => { CymChroma.randomize(C); C.on = true; changed('chroma.custom'); toastVR('New palette'); }],
+      ['Color mode', () => { vr.color = true; if (!C.on) C.on = true; changed('chroma.on'); toastVR('Color mode'); }],
+      [L.flick.on ? 'Flicker off' : 'No flicker', () => { live.flickStopped = true; L.flick.on = false; changed('flick.on'); toastVR('Flicker off'); }, !L.flick.on],
+    ], qw = (W - 32 - 8 * (q.length - 1)) / q.length;
+    q.forEach(([l, a, off], k) => btn(16 + k * (qw + 8), 538, qw, 58, l, a, { off, size: 24 }));
+    c.fillStyle = '#8f89a3'; c.font = '19px system-ui';
+    c.fillText(`${C.on ? CymChroma.S.palName || '' : 'own colors'} · ${L.audio.source === 'gen' ? 'tone ' + Math.round(L.audio.pitch) + ' Hz' : L.audio.source === 'mic' ? 'microphone' : 'your music'}${L.perf.diag ? ` · ${live.fps.toFixed(0)} fps q${qi}` : ''}`, 28, 622);
+    c.textAlign = 'right'; c.fillText('point + trigger to choose · Y: show/hide', W - 28, 622); c.textAlign = 'left';
+    upload();
+    function upload() { gl.bindTexture(gl.TEXTURE_2D, vr.hudTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, vr.hudCv); }
   }
   function drawColorHud(c, W) {
     const C = L.chroma, S = CymChroma.S;
@@ -1431,5 +1519,5 @@ const CymLab = (() => {
     $('#cyPause')?.addEventListener('click', () => { live.paused = !live.paused; render(); });
     $('#cyMeditate')?.addEventListener('click', startMeditation);
   }
-  return { setup, L, PRESETS, applyPreset, live, open, close, get gl() { return gl; }, enterVR, startMeditation, endMeditation, _test: { vr, xrFrame, nextVariation, colorInput, drawHud, visObjs, mockXR(sess, ref) { xr = sess; xrRef = ref; xrMode = true; cancelAnimationFrame(raf); vr.placed = false; vr.hudCv = document.createElement('canvas'); vr.hudCv.width = 512; vr.hudCv.height = 256; vr.hudTex = CymGL.tex(gl, 512, 256, 'rgba8', null, gl.LINEAR); }, simFrame, frameDesc, get R() { return R; }, get grid() { return grid; }, ensureSim, measure, QUAL, setQ: v => qi = v } };
+  return { setup, L, PRESETS, applyPreset, live, open, close, get gl() { return gl; }, enterVR, startMeditation, endMeditation, _test: { vr, xrFrame, nextVariation, colorInput, drawHud, visObjs, mockXR(sess, ref) { xr = sess; xrRef = ref; xrMode = true; cancelAnimationFrame(raf); vr.placed = false; vr.hudCv = document.createElement('canvas'); vr.hudCv.width = PW; vr.hudCv.height = PH; vr.hudTex = CymGL.tex(gl, PW, PH, 'rgba8', null, gl.LINEAR); }, simFrame, frameDesc, get R() { return R; }, get grid() { return grid; }, ensureSim, measure, QUAL, setQ: v => qi = v } };
 })();
