@@ -188,6 +188,13 @@ const CymAudio = (() => {
     for (const c of cand) { if (peaks.length >= 12) break; if (peaks.every(q => Math.abs(q.f - c.f) > Math.max(3 * binHz(), 0.06 * Math.min(q.f, c.f)))) peaks.push(c); }
     A.bandDb = BANDS.map(([f1, f2]) => { let e = 0, n = 0; for (let i = Math.max(1, Math.floor(f1 / binHz())); i < Math.min(FFT / 2 - 1, Math.ceil(f2 / binHz())); i++) { e += Math.pow(10, mag[i] / 10); n++; } return 10 * Math.log10(e / Math.max(1, n) + 1e-20); });
     if (anL) { anL.getFloatTimeDomainData(A.tdL); anR.getFloatTimeDomainData(A.tdR); }
+    // 256 log-spaced bands from 30 Hz to 16 kHz, in dB (the strongest FFT bin in each): one per group of particles
+    if (!A.fine) A.fine = new Float32Array(256);
+    for (let b = 0; b < 256; b++) {
+      const f1 = 30 * Math.pow(16000 / 30, b / 256), f2 = 30 * Math.pow(16000 / 30, (b + 1) / 256);
+      const i1 = Math.max(1, Math.round(f1 / binHz())), i2 = Math.max(i1, Math.min(FFT / 2 - 1, Math.round(f2 / binHz())));
+      let m = -200; for (let i = i1; i <= i2; i++) m = Math.max(m, mag[i]); A.fine[b] = m;
+    }
     // 64 log-spaced bins from 40 Hz to 8 kHz, 0..1 (for spectrum displays)
     if (!A.spec) A.spec = new Float32Array(64);
     for (let b = 0; b < 64; b++) {

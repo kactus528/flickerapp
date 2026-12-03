@@ -380,6 +380,7 @@ const CymVis = (() => {
     // flow: attractors around their loops (and up their height), particle clouds around and outward
     cF = uVis > 0.5 ? atan(-p.z, p.x) / 6.2832 + 0.5 + p.y * 0.15 : atan(p.z, p.x) / 6.2832 + 0.5 + length(p) * 0.3;
     if (uChroma == 1) { vec3 vel = texelFetch(uV, t, 0).xyz; if (uVis > 0.5) vel = vec3(vel.x, vel.z, -vel.y); vC = chroma(k, k, p, mat3(uM) * vel, uEyeW - (uM * vec4(p, 1.0)).xyz); }
+    if (uSpark == 1) { float sl = spark(sparkF(p.y * 0.5 + 0.5, gl_VertexID)); vC *= sl * 1.5; vA *= smoothstep(0.0, 0.08, sl); }   // ordered: low at the bottom
     gl_PointSize = clamp(uSize * uView / max(c.w, 0.02), 1.0, 24.0);
   }`;
   const PT_FS = `#version 300 es
@@ -607,6 +608,7 @@ const CymVis = (() => {
     vC = uChroma == 1 ? chroma(q, e, P.xyz * 0.25, mat3(uM) * Vv.xyz, uEyeW - w.xyz) : pal4(q * 0.75 + uPalOff);
     vC *= 0.75 + 0.6 * e;
     if (dust) vC = mix(vec3(0.75, 0.82, 1.0), vC, 0.45);
+    if (uSpark == 1) { float sl = spark(sparkF(q, gl_VertexID)); vC *= sl * 1.5; vA *= smoothstep(0.0, 0.08, sl); }   // ordered: low at a structure's base, high at its top
     vA = (dust ? 0.3 : 0.5 + 0.5 * e) * smoothstep(0.15, 0.7, c.w) * (1.0 - smoothstep(24.0, 34.0, c.w));
     gl_PointSize = clamp(uSize * (dust ? 0.6 : 1.0) * uView / max(c.w, 0.05), 1.0, 14.0);
   }`;

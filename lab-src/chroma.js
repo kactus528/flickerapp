@@ -239,7 +239,11 @@ const CymChroma = (() => {
   // n a normal or direction (zero if none), v the direction toward the eye.
   function glsl(frag) {
     return `
-  uniform sampler2D uLut; uniform int uChroma, uCMap, uCFlow, uCFRad, uCFBi; uniform float uCSpread, uCIri, uCBands, uCFPh, uCFReps, uCFShape; uniform vec3 uCDir;
+  uniform sampler2D uLut, uSpec; uniform int uSpark, uSparkOrd; uniform float uSparkGain;
+  // frequency lights: f 0..1 picks a band from 30 Hz to 16 kHz; the result is how strongly that band sounds right now (0 = absent)
+  float spark(float f) { return clamp(texture(uSpec, vec2(clamp(f, 0.0, 1.0) * (255.0 / 256.0) + 0.5 / 256.0, 0.5)).r * uSparkGain, 0.0, 1.6); }
+  float sparkF(float ordered, int id) { return uSparkOrd == 1 ? ordered : fract(sin(float(id) * 12.9898 + 78.233) * 43758.5453); }
+  uniform int uChroma, uCMap, uCFlow, uCFRad, uCFBi; uniform float uCSpread, uCIri, uCBands, uCFPh, uCFReps, uCFShape; uniform vec3 uCDir;
   float cF = -1.0;   // a visual sets its natural flow coordinate here before calling chroma()
   vec3 cLut(float t) { return texture(uLut, vec2(t * 0.5 * uCSpread, 0.5)).rgb; }
   vec3 chroma(float q, float e, vec3 p, vec3 n, vec3 v) {
@@ -277,9 +281,37 @@ const CymChroma = (() => {
     gl.uniform1i(L(u.uLut), 7); gl.uniform1i(L(u.uChroma), S.on ? 1 : 0); gl.uniform1i(L(u.uCMap), S.mapI);
     gl.uniform1f(L(u.uCSpread), S.spread); gl.uniform1f(L(u.uCIri), S.iri); gl.uniform1f(L(u.uCBands), S.bands); gl.uniform3fv(L(u.uCDir), S.dir);
     if (u.uEyeW) gl.uniform3fv(u.uEyeW, S.eye);
+    if (u.uSpec !== undefined || u.uSpark !== undefined) { ensureSpec(gl); gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, SP.tex); gl.activeTexture(gl.TEXTURE0);
+      gl.uniform1i(L(u.uSpec), 8); gl.uniform1i(L(u.uSpark), SP.on ? 1 : 0); gl.uniform1i(L(u.uSparkOrd), SP.ord ? 1 : 0); gl.uniform1f(L(u.uSparkGain), SP.gain); }
     if (u.uCFlow !== undefined) { const f = (S.C && S.C.flow) || {};
       gl.uniform1i(u.uCFlow, S.on && S.flow ? 1 : 0); gl.uniform1i(L(u.uCFRad), f.mode === 'radial' ? 1 : 0); gl.uniform1i(L(u.uCFBi), f.dir === 'bi' ? 1 : 0);
       gl.uniform1f(L(u.uCFPh), S.fph + (f.phase || 0)); gl.uniform1f(L(u.uCFReps), Math.max(1, Math.round(f.reps || 1))); gl.uniform1f(L(u.uCFShape), f.shape || 1); }
+  }
+
+  // ---------- frequency lights: the live spectrum as a 256-entry texture (unit 8) ----------
+  // Each band is lit by how far it stands above the loudest band minus 'range' dB, so a frequency that isn't in the
+  // music is black. Bands light instantly and fade over about a tenth of a second.
+  const SP = { tex: null, gl: null, on: false, ord: false, gain: 1, v: new Float32Array(256), b: new Uint8Array(256), top: -60 };
+  function ensureSpec(gl) {
+    if (SP.tex && SP.gl === gl) return;
+    SP.gl = gl; SP.tex = gl.createTexture(); gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, SP.tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 256, 1, 0, gl.RED, gl.UNSIGNED_BYTE, SP.b);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+  function spark(gl, dt, A, P) {
+    ensureSpec(gl); SP.on = !!(P && P.on); if (!SP.on) return;
+    SP.ord = P.assign === 'ordered'; SP.gain = P.gain ?? 1;
+    const f = A && A.fine, range = Math.max(6, P.range ?? 30), rel = Math.exp(-dt / 0.11);
+    let mx = -200; if (f) for (let i = 0; i < 256; i++) mx = Math.max(mx, f[i]);
+    SP.top = Math.max(mx, SP.top - 8 * dt);   // the loudest band lately, falling 8 dB a second
+    const silent = !f || !A.active;
+    for (let i = 0; i < 256; i++) {
+      const x = silent ? 0 : Math.pow(Math.max(0, Math.min(1, (f[i] - (SP.top - range)) / range)), 1.6);
+      SP.v[i] = Math.max(x, SP.v[i] * rel); SP.b[i] = Math.min(255, SP.v[i] * 255);
+    }
+    gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, SP.tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 1, gl.RED, gl.UNSIGNED_BYTE, SP.b); gl.activeTexture(gl.TEXTURE0);
   }
 
   // ---------- intelligent randomization ----------
@@ -467,6 +499,6 @@ const CymChroma = (() => {
   }
   function refresh() { if (UI.els.lib) { const C = UI.getC(); const key = C.pal + '|' + lib().length + '|' + !!C.custom + '|' + C.palB; if (key !== UI.libKey) { UI.libKey = key; renderLibrary(); } } if (!UI.drag) refreshEditor(); }
 
-  return { PALS, CURATED, CLASSIC, MAPS, SOURCES, DESTS, DEF, DEFAULT_MODS, S, update, bind, glsl, sample, pal4, resolve, nameOf, allIds, randomize, parse, toLab, fromLab, hexRgb, rgbHex, fork,
+  return { spark, SP, PALS, CURATED, CLASSIC, MAPS, SOURCES, DESTS, DEF, DEFAULT_MODS, S, update, bind, glsl, sample, pal4, resolve, nameOf, allIds, randomize, parse, toLab, fromLab, hexRgb, rgbHex, fork,
     ui: { mountLibrary, mountEditor, mountMods, mountLibTools, refresh, renderLibrary, refreshEditor }, set eye(v) { S.eye = v; } };
 })();

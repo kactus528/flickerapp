@@ -150,6 +150,10 @@ const CymRender = (() => {
     }
     vec4 w = uM * vec4(p, 1.0); gl_Position = uVP * w;
     if (uChroma == 1) vC = chroma(cq, ce, p, cn, uEyeW - w.xyz);
+    if (uSpark == 1) {   // frequency lights: liquid and sand by distance from the center (low in the middle), volume by radius
+      float fo = uKind == 2 ? length(p) / 1.5 : length(p.xz) / 1.35;
+      float sl = spark(sparkF(fo, gl_VertexID)); vC *= sl * 1.5; vA *= smoothstep(0.0, 0.08, sl);
+    }
     gl_PointSize = clamp(uSize * uView / max(gl_Position.w, 0.02), 1.0, 48.0);
   }`;
   const PTS_FS = `#version 300 es

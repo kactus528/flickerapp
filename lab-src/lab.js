@@ -24,7 +24,8 @@ const CymLab = (() => {
       kinds: { temple: true, garden: true, leviathan: true, arch: true, well: true, forest: true } },
     vector: { palette: 'psychedelic', travel: 0, musicTravel: false, spin: 0, grid: true, wall: true, ribbons: true, shapes: true, tunnel: true },
     perf: { res: 256, quality: 'auto', diag: false },
-    chroma: CymChroma.DEF()
+    chroma: CymChroma.DEF(),
+    spark: { on: false, assign: 'random', range: 30, gain: 1 }
   };
   const clone = o => JSON.parse(JSON.stringify(o));
   const VIS_ENVS = ['rd', 'fluid', 'kal', 'scope', 'swarm', 'attr', 'vector', 'odyssey'], WIN_ENVS = ['rd', 'fluid', 'kal'];
@@ -261,6 +262,7 @@ const CymLab = (() => {
     live.hue = (live.hue ?? 0.5) + (0.45 + hc * 0.55 - (live.hue ?? 0.5)) * Math.min(1, dt * 1.5);
     const F = features(A, src, dt);
     CymChroma.update(gl, dt, F, A, L.chroma);
+    CymChroma.spark(gl, dt, A, sparkOK() ? L.spark : null);
     const cpal = L.chroma.on ? CymChroma.pal4() : null;
     let comps = CymCouple.components(A, src);
     comps.forEach(c => c.a *= breath);
@@ -617,16 +619,24 @@ const CymLab = (() => {
     scope: [['Classic', { delay: 2.5, trail: 36 }], ['Tight knots', { delay: 0.8, trail: 24 }], ['Wide sculpture', { delay: 5, trail: 40 }], ['Ribbons', { delay: 9, trail: 60 }]],
     vector: [['Everything', { grid: true, wall: true, ribbons: true, shapes: true, tunnel: true }], ['Tunnel', { grid: true, wall: false, ribbons: false, shapes: false, tunnel: true }], ['Spectrum wall', { grid: true, wall: true, ribbons: false, shapes: false, tunnel: false }], ['Ribbons and shapes', { grid: true, wall: false, ribbons: true, shapes: true, tunnel: false }]]
   };
+  // Frequency lights: every particle answers to one frequency and goes dark when it isn't in the music.
+  const sparkOK = () => ['swarm', 'attr', 'odyssey'].includes(L.env) || (L.env === 'liquid' && L.look.mat === 7) || (L.env === 'volume' && L.volume.vis === 'particles') || (L.env === 'plate' && L.look.mat !== 8);
+  const FL = ' · frequency lights';
   function nextVariation() {
     const e = L.env, cyc = (list, cur) => list[(list.indexOf(cur) + 1) % list.length];
+    // walk a list of [value, frequency lights on] pairs
+    const walk = (list, cur, set) => { const i = list.findIndex(([v, f]) => v === cur && f === !!L.spark.on), n = list[(i + 1) % list.length]; set(n[0]); L.spark.on = n[1]; return n; };
     let name;
-    if (e === 'liquid') { L.look.mat = cyc(LIQ_MATS, L.look.mat); name = MAT_NAMES[L.look.mat]; }
-    else if (e === 'plate') { L.look.mat = cyc([9, 8, 3], L.look.mat); name = { 9: 'Plate and sand', 8: 'Scientific', 3: 'Glowing sand' }[L.look.mat]; }
-    else if (e === 'volume') { L.volume.vis = cyc(['particles', 'iso', 'fog', 'wire'], L.volume.vis); name = VIS_NAMES[L.volume.vis]; }
+    if (e === 'liquid') { const n = walk(LIQ_MATS.flatMap(m => m === 7 ? [[7, false], [7, true]] : [[m, false]]), L.look.mat, v => L.look.mat = v); name = MAT_NAMES[n[0]] + (n[1] ? FL : ''); }
+    else if (e === 'plate') { const n = walk([[9, false], [9, true], [8, false], [3, false]], L.look.mat, v => L.look.mat = v); name = { 9: 'Plate and sand', 8: 'Scientific', 3: 'Glowing sand' }[n[0]] + (n[1] ? FL : ''); }
+    else if (e === 'volume') { const n = walk([['particles', false], ['particles', true], ['iso', false], ['fog', false], ['wire', false]], L.volume.vis, v => L.volume.vis = v); name = VIS_NAMES[n[0]] + (n[1] ? FL : ''); }
+    else if (['swarm', 'attr', 'odyssey'].includes(e) && !L.spark.on) {   // each particle variation first gets its frequency-lights twin
+      L.spark.on = true; name = (e === 'swarm' ? (L.swarm.mode === 'flock' ? 'Swarm' : 'Magnetic Universe') : e === 'attr' ? { lorenz: 'Lorenz', rossler: 'Rössler', aizawa: 'Aizawa', thomas: 'Thomas', halvorsen: 'Halvorsen' }[L.attr.system] : visObjs.odyssey?.name || 'Odyssey') + FL;
+    }
     else if (e === 'rd') { L.rd.pattern = cyc(Object.keys(CymVis.RD_PATTERNS), L.rd.pattern); name = L.rd.pattern[0].toUpperCase() + L.rd.pattern.slice(1); visObjs.rd?.dispose(); delete visObjs.rd; }
-    else if (e === 'swarm') { L.swarm.mode = L.swarm.mode === 'flock' ? 'field' : 'flock'; name = L.swarm.mode === 'flock' ? 'Swarm' : 'Magnetic Universe'; }
-    else if (e === 'attr') { L.attr.system = cyc(Object.keys(CymVis.ATTR), L.attr.system); name = { lorenz: 'Lorenz', rossler: 'Rössler', aizawa: 'Aizawa', thomas: 'Thomas', halvorsen: 'Halvorsen' }[L.attr.system]; }
-    else if (e === 'odyssey') { const o = visObjs.odyssey; name = o ? o.next(L.odyssey, L.odyssey.travel > 0.01 && o.anchor[2] > -4) : ''; }
+    else if (e === 'swarm') { L.spark.on = false; L.swarm.mode = L.swarm.mode === 'flock' ? 'field' : 'flock'; name = L.swarm.mode === 'flock' ? 'Swarm' : 'Magnetic Universe'; }
+    else if (e === 'attr') { L.spark.on = false; L.attr.system = cyc(Object.keys(CymVis.ATTR), L.attr.system); name = { lorenz: 'Lorenz', rossler: 'Rössler', aizawa: 'Aizawa', thomas: 'Thomas', halvorsen: 'Halvorsen' }[L.attr.system]; }
+    else if (e === 'odyssey') { L.spark.on = false; const o = visObjs.odyssey; name = o ? o.next(L.odyssey, L.odyssey.travel > 0.01 && o.anchor[2] > -4) : ''; }
     else if (VARS[e]) { const list = VARS[e]; live.vi = live.vi || {}; const i = ((live.vi[e] ?? 0) + 1) % list.length; live.vi[e] = i; Object.assign(L[e], list[i][1]); name = list[i][0]; }
     changed(e + '.variation'); return name || '';
   }
@@ -930,6 +940,13 @@ const CymLab = (() => {
       { s: 'look.lightEl', l: 'Light height', min: 5, max: 90, step: 1, f: 'deg' },
       { c: 'look.bg', l: 'Background', o: [['night', 'Night'], ['void', 'Void'], ['deep', 'Deep water'], ['dawn', 'Dawn'], ['lab', 'Laboratory']] }
     ]],
+    ['Frequency lights', [
+      { html: '<p class="note">Every particle answers to one frequency between 30 Hz and 16 kHz. It glows while that frequency sounds in the music and goes black when it doesn\'t. In VR the right trigger reaches this as a variation.</p>' },
+      { t: 'spark.on', l: 'Frequency lights on' },
+      { c: 'spark.assign', l: 'Which particle gets which frequency', o: [['random', 'Scattered'], ['ordered', 'Ordered']], when: () => L.spark.on, note: 'Ordered lays the spectrum across the shape: bass in the middle of the dish and the volume, at the bottom of the swarm and attractors, at the base of each odyssey structure; treble outward and upward.' },
+      { s: 'spark.range', l: 'Range', min: 10, max: 60, step: 1, f: 'db', when: () => L.spark.on, note: 'How far below the loudest frequency a particle still glows. Smaller: only the strongest frequencies light up.' },
+      { s: 'spark.gain', l: 'Brightness', min: 0.3, max: 3, step: 0.01, f: 'x', when: () => L.spark.on }
+    ], sparkOK],
     ['Chromatic Engine', [
       { html: '<p class="note">One color system for every visual: curated or invented palettes that the music plays like an instrument. Color changes never touch brightness unless you allow it, the flicker stays separate, and every change is speed-limited.</p>' },
       { t: 'chroma.on', l: 'Chromatic Engine on' },
