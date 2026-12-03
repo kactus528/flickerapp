@@ -8688,7 +8688,7 @@ const CymOptLab = (() => {
   const fl = (speed, reps, dir, o) => ({ flow: Object.assign({ on: true, speed, reps: reps || 1, dir: dir || 'fwd', mode: 'cont', sync: 0, shape: 1, audio: 0, phase: 0, pause: false }, o || {}) });
   const PRESETS = [
     pp('Oceanic Riley', 'Slow monochrome waves rolling through dense parallel lines.', 'liquid', 0, { lines: 72, thick: 0.5, amp: 0.25, freq: 1.6, waves: 2, speed: 0.12, organic: 0.1 }, { pal: 'bw', modsOn: false, flow: { on: false } }, { spread: 0 }),
-    pp('Acid Silk', 'Three wave fields crossing in acid colors, the colors drifting along the lines.', 'liquid', 7, { lines: 40, amp: 0.5, freq: 2.5, waves: 3, organic: 0.4, speed: 0.25 }, Object.assign({ pal: 'violet' }, fl(0.05, 2))),
+    pp('Acid Silk', 'Two wave fields interlocking in acid colors, the colors drifting along the lines.', 'liquid', 4, { lines: 30, amp: 0.5, freq: 2.5, waves: 3, organic: 0.4, speed: 0.25, thick: 0.5 }, Object.assign({ pal: 'violet' }, fl(0.04, 1)), { spread: 0.5 }),
     pp('Liquid Cathedral', 'Concentric ripples folded into sixfold symmetry, layered and slow.', 'liquid', 3, { lines: 60, amp: 0.4, sym: 6, curve: 0.2, speed: 0.15 }, Object.assign({ pal: 'gold' }, fl(0.03, 1))),
     pp('Breathing Geometry', 'A checkerboard membrane that swells and settles with the music.', 'inflate', 0, { density: 18, centers: 1, strength: 0.7, radius: 0.8, move: 0.05, depth: 0.8 }, { pal: 'bw', modsOn: false, flow: { on: false } }, { spread: 0, mods: { inflate: [CymMod.mk('bass', 'radius', 0.18, { att: 60, rel: 700 }), CymMod.mk('beat', 'strength', 0.12, { div: 8 })] } }),
     pp('Cellular Universe', 'Several fields of inflation drifting under a dot grid, merging and parting like cells.', 'inflate', 1, { density: 24, centers: 4, strength: 1, radius: 0.5, move: 0.4, interact: 0.9 }, Object.assign({ pal: 'aurora' }, fl(0.04, 2))),
@@ -8704,13 +8704,13 @@ const CymOptLab = (() => {
     pp('Endless Corridor', 'Doorways within doorways, forever.', 'impossible', 3, { recursion: 5, trans: 0.2 }, { pal: 'silver', modsOn: false, flow: { on: false } }, { spread: 0.1 }),
     pp('Chromatic Mirage', 'Stripes of near-equal brightness: the colors seem to shimmer and move on their own.', 'chromatic', 0, { colors: 4, spacing: 18, sharp: 0.6, hueSep: 0.6 }, Object.assign({ pal: 'aurora', evenL: true, level: 0.65 }, fl(0.02, 1))),
     pp('Electric Bauhaus', 'Nested rectangles in primary colors.', 'chromatic', 2, { colors: 5, nest: 8, sharp: 0.95 }, { pal: 'bauhaus', flow: { on: false } }),
-    pp('Opaline Dream', 'Soft concentric fields of pastel color, slowly drifting.', 'chromatic', 3, { colors: 6, sharp: 0.3, gradW: 0.6, nest: 7 }, Object.assign({ pal: 'pastel' }, fl(0.02, 1))),
+    pp('Opaline Dream', 'Soft concentric fields of pastel color, slowly drifting.', 'chromatic', 3, { colors: 6, sharp: 0.55, gradW: 0.4, nest: 7, hueSep: 0.9 }, Object.assign({ pal: 'opal', sat: 1.4 }, fl(0.02, 1))),
     pp('Crystal Rain', 'Planes of suspended luminous rods. Move your head: the layers slide across each other.', 'forest', 0, { arrange: 0, count: 1500, layers: 6, thick: 0.006, length: 2 }, Object.assign({ pal: 'aurora' }, fl(0.05, 2))),
     pp('Interference Temple', 'A corridor of rods with fixed bands of light: walk your gaze through it and patterns bloom.', 'forest', 0, { arrange: 6, layers: 8, interf: 0.9, thick: 0.01 }, { pal: 'gold', flow: { on: false } }),
     pp('Neural Canopy', 'A suspended sculpture of curved filaments with color currents flowing outward through it.', 'forest', 5, { arrange: 7, count: 1800, flowAlong: 2, length: 1.2 }, Object.assign({ pal: 'alien' }, fl(0.06, 2))),
-    pp('Infinite Lotus', 'An eightfold mandala nested within itself.', 'recursive', 5, { sym: 8, depth: 7, ratio: 0.72, rotPer: 22 }, Object.assign({ pal: 'opal' }, fl(0.03, 1))),
-    pp('Fractal Machinery', 'Nested squares turning against each other like gears, breathing with the beat.', 'recursive', 0, { depth: 8, ratio: 0.78, rotPer: 9, breathe: 0.5 }, Object.assign({ pal: 'tangerine' }, fl(0.04, 1))),
-    pp('Cathedral of Echoes', 'A folding fractal whose every scale answers its own part of the spectrum.', 'recursive', 6, { depth: 7, react: 1.2, sym: 6 }, Object.assign({ pal: 'jewel' }, fl(0.03, 2)))
+    pp('Infinite Lotus', 'An eightfold mandala nested within itself.', 'recursive', 5, { sym: 8, depth: 9, ratio: 0.8, rotPer: 22, thick: 0.022, reveal: 0.15 }, { pal: 'sunset2', flow: { on: false } }, { spread: 0.7 }),
+    pp('Fractal Machinery', 'Nested squares turning against each other like gears, breathing with the beat.', 'recursive', 0, { depth: 10, ratio: 0.84, rotPer: 9, breathe: 0.5, thick: 0.02, reveal: 0.15 }, { pal: 'tangerine', flow: { on: false } }, { spread: 0.6 }),
+    pp('Cathedral of Echoes', 'A folding fractal whose every scale answers its own part of the spectrum.', 'recursive', 6, { depth: 8, react: 1.2, sym: 6, reveal: 0.2, thick: 0.02 }, { pal: 'jewel', flow: { on: false } }, { spread: 0.7 })
   ];
   return { Optic, Forest, discover, mutate, PRESETS, QCAP, MOIRE_VARIANT_TYPES, rng };
 })();
