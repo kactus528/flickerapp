@@ -9182,7 +9182,7 @@ const CymLab = (() => {
         if (L.env === 'kal') o.update(vdt, F, L.kal, L, { rd: L.rd, fluid: L.fluid, scope: L.scope, tint: hexC(L.look.tint), tint2: hexC(L.look.tint2), pal: cpal });
         else if (L.env === 'vector') o.update(vdt, F, L.vector, cpal || (CymVis.PALETTES[L.vector.palette] || CymVis.PALETTES.psychedelic).map(CymVis.hex3).map(c => L.look.react ? reactTint(c) : c));
         else o.update(vdt, F, L[L.env], cpal, xrMode ? vr.touch : null);
-      }
+      } else if (L.env === 'optic') o.update(0, F, L.optic, cpal, null);   // paused: time stands still, but a new preset or variation still shows
       live.slowmo = 1; live.steps = 0; live.F = F;
     }
   }
