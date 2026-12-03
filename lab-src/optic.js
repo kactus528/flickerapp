@@ -166,7 +166,7 @@ const CymOptDefs = (() => {
         p('distort', 'Distortion strength', 0, 2, 1, 'Distortion', { b: 1, n: [0.6, 1.4] }), p('sym', 'Symmetry (mirror folds, 0 off)', 0, 8, 0, 'Geometry', { i: 1, n: [0, 4] }),
         p('curve', 'Curvature', -1, 1, 0, 'Geometry', { n: [-0.4, 0.4] }), p('speed', 'Animation speed', 0, 1.5, 0.25, 'Motion', { b: 1, n: [0.05, 0.4] }), p('organic', 'Organic variation', 0, 1, 0.2, 'Distortion', { b: 1, n: [0, 0.6] }),
         p('fine', 'Fine distortion', 0, 1, 0.1, 'Distortion', { n: [0, 0.3] }), p('ripple', 'Travelling deformation waves', 0, 1.5, 0.6, 'Music', { n: [0.2, 1] }), p('complex', 'Complexity', 0, 1, 0.4, 'Music', { n: [0.1, 0.7] }),
-        p('displace', 'Actual displacement', 0, 0.5, 0, 'Geometry')],
+        p('displace', 'Actual displacement', 0, 0.5, 0, 'Geometry'), p('circles', 'New circles on pulses', 0, 1, 0.7, 'Music', { b: 1, n: [0.4, 1] })],
       mods: () => [CymMod.mk('sub', 'curve', 0.12, { att: 120, rel: 900, smooth: 0.4 }), CymMod.mk('mid', 'amp', 0.12, { att: 80, rel: 600 }), CymMod.mk('treble', 'fine', 0.25, { att: 10, rel: 150 }),
         CymMod.mk('eShort', 'complex', 0.35, { att: 400, rel: 2000 }), CymMod.mk('beat', 'phase', 0.25, { div: 16 })] },
     inflate: { name: 'Dimensional Inflation', disp: true,
@@ -260,8 +260,8 @@ const CymOptic = (() => {
   // pattern coordinates from the surface coordinates: flat art keeps its aspect; wrap-around surfaces mirror at the
   // seams so the pattern stays continuous all the way round
   vec2 patCoord(vec2 uv) {
-    if (uPres == 0) return (uv * 2.0 - 1.0) * vec2(uAsp, 1.0);
-    float x = 1.0 - abs(fract(uv.x * uRepX) * 2.0 - 1.0);
+    if (uPres <= 1) return (uv * 2.0 - 1.0) * vec2(uAsp, 1.0);
+    float x = 1.0 - abs(fract(uv.x * uRepX + 0.25) * 2.0 - 1.0);   // joins at your left and right; the pattern's center is in front
     return vec2((x * 2.0 - 1.0) * uAsp, uv.y * 2.0 - 1.0);
   }
   // Liquid Interference: the displacement field
@@ -308,6 +308,7 @@ const CymOptic = (() => {
   ${CymChroma.glsl(true)}
   uniform vec4 uLy[18]; uniform int uLyN, uBlend, uSolo, uOnly; uniform float uLev[10];
   uniform float uContrast, uBright, uGOff, uSpread, uDensMax, uLightMul, uEn, uFrame; uniform sampler2D uOwn; uniform int uUseOwn;
+  uniform vec4 uSrc[4];   // circles planted by pulses: center, how far it has grown in (0 = fully), strength
   float gShade = 1.0, gT1 = 0.0, gT2 = 0.0, gT3 = 0.0, gM = 0.0; int gMode = 0;
   // a line of relative width 'duty' around every whole number of x; finer than a pixel, it fades to its average
   float stripeW(float x, float duty, float w) { w += 1e-5; float f = abs(fract(x + 0.5) - 0.5), c = 1.0 - smoothstep(duty * 0.5 - w, duty * 0.5 + w, f); return mix(duty, c, clamp(1.6 - w * 2.2, 0.0, 1.0)); }
@@ -323,6 +324,13 @@ const CymOptic = (() => {
     else if (uV == 5) { x = q.x + d + amp * sin(q.y * fr) * cos(q.x * fr * 0.5); fc = q.y; }
     else if (uV == 6) { x = q.x + amp * 0.3 * sin(q.x * fr * 2.0 - t * 2.0) + d * 0.5; fc = q.y; }
     else { x = q.x + d; fc = q.y; }
+    // pulses plant new circles: concentric rings grow around each and meet the others along a smooth seam; lines bend around them
+    for (int k = 0; k < 4; k++) {
+      vec4 S = uSrc[k]; if (S.w <= 0.0) continue;
+      float dc = length(q - S.xy);
+      if (uV == 3) { float xc = dc + S.z + d * 0.5, kk = 9.0; x = -log(exp(-kk * x) + exp(-kk * xc)) / kk; }
+      else { float g = (1.0 - S.z / 1.2) * S.w; x += (q.x - S.x) / max(dc, 1e-3) * exp(-pow(dc / 0.35, 2.0)) * 0.35 * g; }
+    }
     float v = stripe(x * n, duty);
     if (uV == 4) { float v2 = stripe((q.y + d * 0.7) * n, duty); v = v + v2 - 2.0 * v * v2; }
     if (uV == 7) { float v2 = stripe(dot(q, vec2(0.5, 0.866)) * n + d * n * 0.5, duty), v3 = stripe(dot(q, vec2(-0.5, 0.866)) * n - d * n * 0.5, duty); v = max(v, max(v2, v3)); }
@@ -654,6 +662,14 @@ const CymOptLab = (() => {
       if (sig.bassOnset && evAmp > 0 && (e === 'liquid' || e === 'vortex' || e === 'impossible')) {
         this.rip.push({ x: e === 'liquid' ? (Math.random() - 0.5) * 1.2 : 0, y: e === 'liquid' ? (Math.random() - 0.5) * 1.2 : 0, r: 0, a: evAmp }); if (this.rip.length > 4) this.rip.shift(); }
       for (const q of this.rip) { q.r += dt * 0.9; q.a *= Math.exp(-dt / 1.1); } this.rip = this.rip.filter(q => q.a > 0.02 && q.r < 3);
+      if (e === 'liquid') {   // a strong bass pulse (at most one every couple of seconds) plants a new circle
+        this.src = this.src || []; this.srcT = (this.srcT || 0) - dt;
+        if (sig.bassOnset && evAmp > 0 && vals.circles > 0 && this.srcT <= 0 && Math.random() < 0.35 + vals.circles * 0.65) {
+          this.srcT = 2.2 - vals.circles; this.src.push({ x: (Math.random() - 0.5) * 1.6, y: (Math.random() - 0.5) * 1.4, z: 1.2, age: 0, hold: 2 + Math.random() * 3, s: evAmp }); if (this.src.length > 4) this.src.shift(); }
+        for (const c of this.src) { c.age += dt; const inT = 0.9, outT = 3.5;   // swell in, hold, fade back out
+          c.z = c.age < inT ? 1.2 * (1 - Math.sin(c.age / inT * Math.PI / 2)) : c.age < inT + c.hold ? 0 : 1.2 * Math.min(1, (c.age - inT - c.hold) / outT); }
+        this.src = this.src.filter(c => c.age < 0.9 + c.hold + 3.5);
+      }
       if (e === 'inflate') {
         this.mv += tdt * vals.move;
         if (sig.onset && evAmp > 0 && vals.kick > 0) { this.bul.push({ x: (Math.random() - 0.5) * 1.6, y: (Math.random() - 0.5) * 1.6, r: 0.25, s: vals.kick * 0.8 * evAmp, big: 1 }); }
@@ -688,6 +704,7 @@ const CymOptLab = (() => {
         this.bul.forEach((b, i) => cen.set([b.x, b.y, b.r, b.s], (5 + i) * 4));
       }
       gl.uniform4fv(u.uCen, cen);
+      const src = new Float32Array(16); if (e === 'liquid') (this.src || []).forEach((c, i) => src.set([c.x, c.y, c.z, c.s], i * 4)); gl.uniform4fv(u.uSrc, src);
       gl.uniform4fv(u.uAcc, e === 'recursive' ? [this.acc[0], this.recD || 4, this.breath || 0, 0] : this.acc);
       // moire layers
       if (e === 'moire') {
