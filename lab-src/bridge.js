@@ -65,6 +65,52 @@ const CymBridge = (() => {
     return out;
   }
 
+
+  // ---------- finding the PC on the network ----------
+  // A web page can't listen for announcements, so it asks: every address on the likely home subnets gets a quick
+  // /ping on both ports, many at once, and the first Flicker Bridge to answer wins. The last known subnet goes first,
+  // then the headset's own subnet if the browser reveals it, then the usual router defaults.
+  const COMMON = ['192.168.1', '192.168.0', '10.0.0', '192.168.86', '192.168.68', '192.168.50', '192.168.4', '192.168.2', '10.0.1', '192.168.100', '192.168.10', '192.168.31', '192.168.178', '10.1.10', '172.16.0'];
+  const isIp = h => /^\d{1,3}(\.\d{1,3}){3}$/.test(h);
+  async function ownSubnets() {   // the headset's own address, if WebRTC shares it (it often hides it behind a .local name)
+    try {
+      const pc = new RTCPeerConnection({ iceServers: [] }), out = new Set(); pc.createDataChannel('x');
+      pc.onicecandidate = e => { const m = /(\d{1,3}(?:\.\d{1,3}){3})/.exec(e.candidate?.candidate || ''); if (m && /^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(m[1])) out.add(m[1].split('.').slice(0, 3).join('.')); };
+      await pc.setLocalDescription(await pc.createOffer()); await new Promise(r => setTimeout(r, 600)); pc.close(); return [...out];
+    } catch { return []; }
+  }
+  async function probe(h, ctl) {   // ctl: the whole search; each probe also gives up on its own after a moment
+    const mine = new AbortController(), stop = () => mine.abort(); ctl.signal.addEventListener('abort', stop);
+    const one = (u, opt) => fetch(u, { cache: 'no-store', signal: mine.signal, ...opt }).then(r => r.json()).then(j => { if (j.app !== 'flicker-bridge') throw 0; return j; });
+    const t = setTimeout(stop, 1400);
+    try {
+      return await Promise.any([
+        one(url(h, true, '/ping')).then(j => ({ host: h, secure: true, info: j })),
+        one(url(h, false, '/ping'), { targetAddressSpace: 'local' }).catch(() => one(url(h, false, '/ping'))).then(j => ({ host: h, secure: false, info: j }))]);
+    } catch { return null; } finally { clearTimeout(t); ctl.signal.removeEventListener('abort', stop); }
+  }
+  let finding = null;
+  function find(hint, onProgress) {
+    if (finding) return finding;
+    finding = (async () => {
+      const ctl = new AbortController(), h0 = host(hint), seen = new Set(), nets = [];
+      const add = n => { if (n && !seen.has(n)) { seen.add(n); nets.push(n); } };
+      if (isIp(h0)) { const r = await probe(h0, ctl); if (r) return r; add(h0.split('.').slice(0, 3).join('.')); }
+      (await ownSubnets()).forEach(add); COMMON.forEach(add);
+      let found = null;
+      for (let k = 0; k < nets.length && !found; k++) {
+        onProgress?.(`Looking on ${nets[k]}.x (${k + 1} of ${nets.length})…`);
+        const list = []; for (let i = 1; i < 255; i++) list.push(nets[k] + '.' + i);
+        if (isIp(h0)) { const last = +h0.split('.')[3]; list.sort((a, b) => Math.abs(+a.split('.')[3] - last) - Math.abs(+b.split('.')[3] - last)); }   // near the old address first
+        let next = 0;
+        await Promise.all(Array.from({ length: 96 }, async () => {
+          while (!found && next < list.length) { const r = await probe(list[next++], ctl); if (r && !found) found = r; }
+        }));
+      }
+      ctl.abort(); return found;
+    })().finally(() => { finding = null; });
+    return finding;
+  }
   // ---------- receiving ----------
   async function ensureNode(ctx, srcRate, targetMs) {
     if (!S.node) {
@@ -101,7 +147,7 @@ const CymBridge = (() => {
         return true;
       } catch (e) {
         if (my !== attempt) return false; S.msg = 'Could not connect: ' + (e.message || e);
-        if (/pairing code/.test(e.message || '')) { S.state = 'error'; S.msg = 'Wrong pairing code: check the code in the PC window (it changes each time the app starts).'; emit(); return false; }   // no point retrying
+        if (/pairing code/.test(e.message || '')) { S.state = 'error'; S.msg = 'Wrong pairing code: type the code shown in the PC window (the new PC app keeps the same code every time).'; emit(); return false; }   // no point retrying
       }
     }
     if (my !== attempt) return false;
@@ -165,5 +211,5 @@ const CymBridge = (() => {
   }
   function update(o) { if (S.want) Object.assign(S.want, o); }
   function disconnect() { S.want = null; attempt++; clearTimeout(S.rt); closeAll(); CymAudio.attachExternal(null); S.state = 'idle'; S.msg = ''; emit(); }
-  return { test, connect, disconnect, update, S, on: f => listeners.add(f), PLAIN, SECURE, url };
+  return { test, connect, disconnect, update, find, S, on: f => listeners.add(f), PLAIN, SECURE, url };
 })();

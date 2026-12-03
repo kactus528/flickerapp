@@ -5144,6 +5144,52 @@ const CymBridge = (() => {
     return out;
   }
 
+
+  // ---------- finding the PC on the network ----------
+  // A web page can't listen for announcements, so it asks: every address on the likely home subnets gets a quick
+  // /ping on both ports, many at once, and the first Flicker Bridge to answer wins. The last known subnet goes first,
+  // then the headset's own subnet if the browser reveals it, then the usual router defaults.
+  const COMMON = ['192.168.1', '192.168.0', '10.0.0', '192.168.86', '192.168.68', '192.168.50', '192.168.4', '192.168.2', '10.0.1', '192.168.100', '192.168.10', '192.168.31', '192.168.178', '10.1.10', '172.16.0'];
+  const isIp = h => /^\d{1,3}(\.\d{1,3}){3}$/.test(h);
+  async function ownSubnets() {   // the headset's own address, if WebRTC shares it (it often hides it behind a .local name)
+    try {
+      const pc = new RTCPeerConnection({ iceServers: [] }), out = new Set(); pc.createDataChannel('x');
+      pc.onicecandidate = e => { const m = /(\d{1,3}(?:\.\d{1,3}){3})/.exec(e.candidate?.candidate || ''); if (m && /^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(m[1])) out.add(m[1].split('.').slice(0, 3).join('.')); };
+      await pc.setLocalDescription(await pc.createOffer()); await new Promise(r => setTimeout(r, 600)); pc.close(); return [...out];
+    } catch { return []; }
+  }
+  async function probe(h, ctl) {   // ctl: the whole search; each probe also gives up on its own after a moment
+    const mine = new AbortController(), stop = () => mine.abort(); ctl.signal.addEventListener('abort', stop);
+    const one = (u, opt) => fetch(u, { cache: 'no-store', signal: mine.signal, ...opt }).then(r => r.json()).then(j => { if (j.app !== 'flicker-bridge') throw 0; return j; });
+    const t = setTimeout(stop, 1400);
+    try {
+      return await Promise.any([
+        one(url(h, true, '/ping')).then(j => ({ host: h, secure: true, info: j })),
+        one(url(h, false, '/ping'), { targetAddressSpace: 'local' }).catch(() => one(url(h, false, '/ping'))).then(j => ({ host: h, secure: false, info: j }))]);
+    } catch { return null; } finally { clearTimeout(t); ctl.signal.removeEventListener('abort', stop); }
+  }
+  let finding = null;
+  function find(hint, onProgress) {
+    if (finding) return finding;
+    finding = (async () => {
+      const ctl = new AbortController(), h0 = host(hint), seen = new Set(), nets = [];
+      const add = n => { if (n && !seen.has(n)) { seen.add(n); nets.push(n); } };
+      if (isIp(h0)) { const r = await probe(h0, ctl); if (r) return r; add(h0.split('.').slice(0, 3).join('.')); }
+      (await ownSubnets()).forEach(add); COMMON.forEach(add);
+      let found = null;
+      for (let k = 0; k < nets.length && !found; k++) {
+        onProgress?.(`Looking on ${nets[k]}.x (${k + 1} of ${nets.length})…`);
+        const list = []; for (let i = 1; i < 255; i++) list.push(nets[k] + '.' + i);
+        if (isIp(h0)) { const last = +h0.split('.')[3]; list.sort((a, b) => Math.abs(+a.split('.')[3] - last) - Math.abs(+b.split('.')[3] - last)); }   // near the old address first
+        let next = 0;
+        await Promise.all(Array.from({ length: 96 }, async () => {
+          while (!found && next < list.length) { const r = await probe(list[next++], ctl); if (r && !found) found = r; }
+        }));
+      }
+      ctl.abort(); return found;
+    })().finally(() => { finding = null; });
+    return finding;
+  }
   // ---------- receiving ----------
   async function ensureNode(ctx, srcRate, targetMs) {
     if (!S.node) {
@@ -5180,7 +5226,7 @@ const CymBridge = (() => {
         return true;
       } catch (e) {
         if (my !== attempt) return false; S.msg = 'Could not connect: ' + (e.message || e);
-        if (/pairing code/.test(e.message || '')) { S.state = 'error'; S.msg = 'Wrong pairing code: check the code in the PC window (it changes each time the app starts).'; emit(); return false; }   // no point retrying
+        if (/pairing code/.test(e.message || '')) { S.state = 'error'; S.msg = 'Wrong pairing code: type the code shown in the PC window (the new PC app keeps the same code every time).'; emit(); return false; }   // no point retrying
       }
     }
     if (my !== attempt) return false;
@@ -5244,7 +5290,7 @@ const CymBridge = (() => {
   }
   function update(o) { if (S.want) Object.assign(S.want, o); }
   function disconnect() { S.want = null; attempt++; clearTimeout(S.rt); closeAll(); CymAudio.attachExternal(null); S.state = 'idle'; S.msg = ''; emit(); }
-  return { test, connect, disconnect, update, S, on: f => listeners.add(f), PLAIN, SECURE, url };
+  return { test, connect, disconnect, update, find, S, on: f => listeners.add(f), PLAIN, SECURE, url };
 })();
 
 // ================= Cymatic Laboratory: WebGL2 helpers and small matrix math =================
@@ -8957,6 +9003,10 @@ const CymLab = (() => {
   const isVis = () => VIS_ENVS.includes(L.env);
   const merge = (a, b) => { for (const k in b) { if (b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && a[k] && typeof a[k] === 'object') merge(a[k], b[k]); else a[k] = b[k]; } return a; };
   const L = merge(clone(DEF), store.get('gf-cym-last') || {});
+  // the PC connection is kept on its own, so presets and resets never forget it
+  const BR_KEYS = ['bridgeAddr', 'bridgeCode', 'bridgeRoute', 'bridgeTransport', 'bridgeLatency', 'bridgeVisOnly', 'bridgeVol'];
+  const brKeep = () => Object.fromEntries(BR_KEYS.map(k => [k, L.audio[k]]));
+  Object.assign(L.audio, Object.fromEntries(Object.entries(store.get('gf-bridge') || {}).filter(([k, v]) => BR_KEYS.includes(k) && v !== undefined && v !== '')));
   if (!store.get('gf-cym-last')) { L.audio.pitch = state.pitch || 200; L.audio.vol = state.toneVol ?? 35; L.audio.gmode = state.bin ? 'bin' : state.mono ? 'mono' : state.iso ? 'iso' : 'single'; if (L.audio.gmode !== 'single' && L.audio.gmode !== 'iso') L.audio.beat = Math.min(40, state.hz || 10); }
 
   // ---------- presets: parameters only, never canned pictures ----------
@@ -9072,7 +9122,9 @@ const CymLab = (() => {
     // Your own sound wins: while a song (or the microphone) is playing, presets change the scene and keep the audio.
     const keepAudio = L.audio.source !== 'gen' ? clone(L.audio) : null;
     const keepChroma = p.cfg.chroma ? null : clone(L.chroma);   // your colors stay unless the preset brings its own
+    const keepBr = brKeep();
     Object.assign(L, merge(clone(DEF), clone(p.cfg)));
+    Object.assign(L.audio, keepBr);
     L.perf = keepPerf; L.flick.on = keepFlick.on; if (keepChroma) L.chroma = keepChroma;
     if (keepAudio) for (const k of ['source', 'sens', 'gateDb', 'lo', 'hi', 'smooth', 'taps']) L.audio[k] = keepAudio[k];
     if (p.cfg.liquid?.fluid) setFluid(p.cfg.liquid.fluid, true);
@@ -9153,13 +9205,32 @@ const CymLab = (() => {
     try {
       if (L.audio.source !== 'bridge') CymBridge.disconnect();
       await CymAudio.setSource(L.audio.source);
-      if (L.audio.source === 'bridge') { CymAudio.setExtVolume(L.audio.bridgeVol, L.audio.bridgeVisOnly); if (L.audio.bridgeAddr) bridgeConnect(); }
+      if (L.audio.source === 'bridge') { CymAudio.setExtVolume(L.audio.bridgeVol, L.audio.bridgeVisOnly); if (L.audio.bridgeAddr) bridgeConnect(); else bridgeFind(); }
       $('#cyMicNote').textContent = L.audio.source === 'mic' ? 'Listening. The microphone is analyzed on this device only: nothing is recorded, sent or played back.' : L.audio.source === 'file' && !CymAudio.file ? 'Choose a song below to start.' : '';
     } catch (e) {
       $('#cyMicNote').textContent = 'The microphone isn\'t available: ' + (e.message || e.name) + (xrMode ? '. Allow it outside VR first.' : '');
     }
   }
 
+  // Find the PC on the network: on request, when there's no address yet, or when the saved one stops answering.
+  async function bridgeFind(why) {
+    const res = $('#cyBrRes'), say = m => { if (res) res.textContent = m; if (xrMode) toastVR(m); };
+    say(why || 'Looking for your PC…');
+    const r = await CymBridge.find(L.audio.bridgeAddr, say);
+    if (!r) { say('No PC found. Is the Flicker Audio Bridge app running on the same Wi-Fi? You can still type its address.'); return false; }
+    const moved = r.host !== L.audio.bridgeAddr;
+    L.audio.bridgeAddr = r.host; if (L.audio.bridgeRoute !== 'auto') L.audio.bridgeRoute = r.secure ? 'secure' : 'plain';
+    const ai = $('#cyBrAddr'); if (ai) ai.value = r.host; changed('audio.bridgeAddr');
+    say(`Found your PC at ${r.host}${r.info?.device ? ' (' + r.info.device + ')' : ''}`);
+    if (!L.audio.bridgeCode) { const ci = $('#cyBrCode'); if (ci) ci.focus(); if (res) res.textContent += ' · now type the pairing code from the PC window (only once).'; return true; }
+    if (L.audio.source === 'bridge' && (moved || CymBridge.S.state !== 'live')) bridgeConnect();
+    return true;
+  }
+  // when the saved address stops answering, look for the PC again (once per failure streak)
+  CymBridge.on(S => {
+    if (S.state === 'live') live.brSearched = false;
+    else if (S.state === 'error' && S.retry >= 2 && !live.brSearched && L.audio.source === 'bridge' && !/pairing code/.test(S.msg)) { live.brSearched = true; bridgeFind('Your PC isn\'t answering at ' + L.audio.bridgeAddr + '. Looking for it…'); }
+  });
   function bridgeConnect() {
     const a = L.audio; CymBridge.connect({ addr: a.bridgeAddr, code: a.bridgeCode, route: a.bridgeRoute, transport: a.bridgeTransport, latency: a.bridgeLatency });
   }
@@ -9744,6 +9815,7 @@ const CymLab = (() => {
       ['Palette ›', () => { const ids = CymChroma.allIds(), i = ids.indexOf(C.pal); C.pal = ids[(i + 1) % ids.length]; if (C.morph === 'journey') C.morph = 'off'; C.on = true; changed('chroma.pal'); toastVR(CymChroma.nameOf(C.pal, C)); }],
       ['New palette', () => { CymChroma.randomize(C); C.on = true; changed('chroma.custom'); toastVR('New palette'); }],
       ['Color mode', () => { vr.color = true; if (!C.on) C.on = true; changed('chroma.on'); toastVR('Color mode'); }],
+      ...(L.audio.source === 'bridge' && CymBridge.S.state !== 'live' ? [['Find my PC', () => bridgeFind()]] : []),
       [L.flick.on ? 'Flicker off' : 'No flicker', () => { live.flickStopped = true; L.flick.on = false; changed('flick.on'); toastVR('Flicker off'); }, !L.flick.on],
     ], qw = (W - 32 - 8 * (q.length - 1)) / q.length;
     q.forEach(([l, a, off], k) => btn(16 + k * (qw + 8), 538, qw, 58, l, a, { off, size: 24 }));
@@ -9821,7 +9893,7 @@ const CymLab = (() => {
     if (path === 'audio.bridgeVol' || path === 'audio.bridgeVisOnly') CymAudio.setExtVolume(L.audio.bridgeVol, L.audio.bridgeVisOnly);
     if ((path === 'audio.bridgeRoute' || path === 'audio.bridgeTransport') && L.audio.source === 'bridge' && L.audio.bridgeAddr) bridgeConnect();
     if (path === 'audio.bridgeLatency' && CymBridge.S.node) CymBridge.S.node.port.postMessage({ target: Math.round(48000 * L.audio.bridgeLatency / 1000) });
-    clearTimeout(changed._t); changed._t = setTimeout(() => store.set('gf-cym-last', L), 400);
+    clearTimeout(changed._t); changed._t = setTimeout(() => { store.set('gf-cym-last', L); store.set('gf-bridge', brKeep()); }, 400);
     render();
   }
 
@@ -10024,9 +10096,9 @@ const CymLab = (() => {
     ['Sound source', [
       { c: 'audio.source', l: 'Source', o: [['gen', 'Tone generator'], ['mic', 'Microphone'], ['file', 'Audio file'], ['bridge', 'PC audio (Bridge)']] },
       { html: `<div class="cybridge">
-        <p class="note">Plays and visualizes whatever your Windows PC is playing, through the Flicker Audio Bridge app on the same Wi-Fi. <a href="https://github.com/kactus528/flickerapp/releases/tag/bridge-test" target="_blank" rel="noopener">Get the PC app</a>.</p>
-        <div class="cysave"><input id="cyBrAddr" placeholder="PC address, e.g. 192.168.1.105" inputmode="decimal" autocomplete="off"><input id="cyBrCode" placeholder="Code" maxlength="6" inputmode="numeric" autocomplete="off" style="max-width:6.5em"></div>
-        <div class="presets" style="margin-top:8px"><button class="chip" type="button" id="cyBrTest">Test connection</button><button class="chip" type="button" id="cyBrGo">Connect</button><button class="chip" type="button" id="cyBrStop">Disconnect</button></div>
+        <p class="note">Plays and visualizes whatever your Windows PC is playing, through the Flicker Audio Bridge app on the same Wi-Fi. The address and code are remembered, and if the PC's address changes it is found again on its own. <a href="https://github.com/kactus528/flickerapp/releases/tag/bridge-test" target="_blank" rel="noopener">Get the PC app</a>.</p>
+        <div class="cysave"><input id="cyBrAddr" placeholder="PC address (or press Find my PC)" inputmode="decimal" autocomplete="off"><input id="cyBrCode" placeholder="Code" maxlength="6" inputmode="numeric" autocomplete="off" style="max-width:6.5em"></div>
+        <div class="presets" style="margin-top:8px"><button class="chip" type="button" id="cyBrFind">Find my PC</button><button class="chip" type="button" id="cyBrTest">Test connection</button><button class="chip" type="button" id="cyBrGo">Connect</button><button class="chip" type="button" id="cyBrStop">Disconnect</button></div>
         <div id="cyBrRes" class="cybrres"></div><p class="note" id="cyBrState"></p>
         <p class="note">If the secure address is blocked, open <a id="cyBrCert" target="_blank" rel="noopener">the PC's secure page</a> once, accept the warning, and test again.</p></div>`, when: () => L.audio.source === 'bridge' },
       { c: 'audio.bridgeRoute', l: 'Reach the PC by', o: [['auto', 'Best available'], ['secure', 'Secure address'], ['plain', 'Plain address']], when: () => L.audio.source === 'bridge' },
@@ -10314,6 +10386,7 @@ const CymLab = (() => {
     });
     $('#cyBrGo').addEventListener('click', async () => { await CymAudio.resume(); if (L.audio.source !== 'bridge') { L.audio.source = 'bridge'; changed('audio.source'); } else bridgeConnect(); });
     $('#cyBrStop').addEventListener('click', () => CymBridge.disconnect());
+    $('#cyBrFind').addEventListener('click', async () => { await CymAudio.resume(); if (L.audio.source !== 'bridge') { L.audio.source = 'bridge'; changed('audio.source'); } bridgeFind(); });
     CymBridge.on(bridgeUI);
     $('#cyStart').addEventListener('click', async () => { await CymAudio.resume(); await applySource(); $('#cyStart').hidden = true; });
     // orbit / zoom / pan on the canvas

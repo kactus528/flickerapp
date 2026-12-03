@@ -21,7 +21,7 @@ using SIPSorceryMedia.Abstractions;
 
 const int PLAIN = 8765, SECURE = 8766;
 Console.OutputEncoding = Encoding.UTF8;
-var code = Random.Shared.Next(1000, 10000).ToString();
+var code = Pairing.LoadOrCreate();   // kept between runs, so the headset remembers it
 var ips = Net.LocalIPv4s();
 var cert = Cert.LoadOrCreate(ips);
 var hub = new Hub();
@@ -50,7 +50,7 @@ app.Use(async (ctx, next) =>
     await next();
 });
 app.MapGet("/", () => Results.Content("<!doctype html><meta name=viewport content='width=device-width'><body style='font:18px system-ui;background:#0b0a0f;color:#e9e4f2;padding:24px'><h2>Flicker Audio Bridge</h2><p>This secure address is approved. Go back to the visualizer and test the connection again.</p>", "text/html"));
-app.MapGet("/ping", () => Results.Json(new { app = "flicker-bridge", version = 1, rate = 48000, channels = 2, device = capture.DeviceName }));
+app.MapGet("/ping", () => Results.Json(new { app = "flicker-bridge", version = 2, rate = 48000, channels = 2, device = capture.DeviceName, ips = ips.Select(i => i.ToString()).ToArray() }));
 
 // Raw stream: one text message with the format, then 10 ms binary frames of interleaved 16-bit stereo.
 app.Map("/audio", async ctx =>
@@ -121,8 +121,8 @@ Console.WriteLine();
 Console.WriteLine("  FLICKER AUDIO BRIDGE  (test build)");
 Console.WriteLine("  ----------------------------------");
 Console.WriteLine($"  Capturing:     {capture.DeviceName}");
-Console.WriteLine($"  Pairing code:  {code}");
-Console.WriteLine("  PC address (type one of these in the visualizer):");
+Console.WriteLine($"  Pairing code:  {code}   (stays the same every time; press N for a new one)");
+Console.WriteLine("  PC address (the visualizer can find this itself: press Find my PC):");
 foreach (var ip in ips) Console.WriteLine($"                 {ip}");
 if (ips.Count > 0) Console.WriteLine($"  Secure page:   https://{ips[0]}:{SECURE}/   (open once on the Quest and accept the warning)");
 Console.WriteLine("  If Windows asks about network access, allow it on private networks.");
@@ -135,6 +135,7 @@ _ = Task.Run(() =>
     {
         var k = Console.ReadKey(true);
         if (k.Key == ConsoleKey.D) { Devices.Print(capture.DeviceId); continue; }
+        if (k.Key == ConsoleKey.N) { code = Pairing.New(); Log.Line($"New pairing code: {code}  (type it in the visualizer once)"); continue; }
         if (k.KeyChar >= '1' && k.KeyChar <= '9')
         {
             var list = Devices.List(); int i = k.KeyChar - '1';
@@ -310,6 +311,22 @@ class LoopbackCapture
         3 => ((b[o] | (b[o + 1] << 8) | ((sbyte)b[o + 2] << 16))) / 8388608f,
         _ => 0f
     };
+}
+
+static class Pairing
+{
+    static string Store => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FlickerBridge", "code.txt");
+    public static string LoadOrCreate()
+    {
+        try { if (File.Exists(Store)) { var c = File.ReadAllText(Store).Trim(); if (c.Length >= 4 && c.All(char.IsDigit)) return c; } } catch { }
+        return New();
+    }
+    public static string New()
+    {
+        var c = Random.Shared.Next(1000, 10000).ToString();
+        try { Directory.CreateDirectory(Path.GetDirectoryName(Store)!); File.WriteAllText(Store, c); } catch { }
+        return c;
+    }
 }
 
 static class Devices
