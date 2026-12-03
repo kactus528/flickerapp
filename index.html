@@ -7475,6 +7475,71 @@ const CymVis = (() => {
     }
   }
 
+  // ---------- Op-Art Pulse: a starburst of thin rays with split-color fringes ----------
+  // Pure shader, nothing simulated. Each ray is drawn three times, a hair apart, as red, green and blue; subtracted from
+  // a pale ground that gives cyan, blue, black, red and yellow fringes, added on black it glows like separated light.
+  // Lobes and pulses travelling outward bend the rays; the pattern itself never turns. Stripes finer than a pixel fade
+  // to their average instead of shimmering.
+  const OP_FS = `#version 300 es
+  precision highp float; in vec2 vP; out vec4 o;
+  uniform float uN, uSplit, uThin, uContrast, uRing, uBass, uTwist, uWarp, uWarpPh, uLightMul, uPulse; uniform int uDay; uniform vec3 uRim, uC0, uC1, uC2;
+  ${CymChroma.glsl(true)}
+  float ln(float ph, float fw, float k) {
+    float v = pow(0.5 + 0.5 * cos(ph), k), avg = 0.56 / sqrt(k);
+    return mix(avg, v, clamp(1.4 - fw * sqrt(k) / 5.0, 0.0, 1.0));
+  }
+  void main() {
+    float r = length(vP);
+    if (r > 1.06) discard;
+    if (r > 1.0) { o = vec4(uRim * (0.6 + 0.4 * smoothstep(1.06, 1.0, r)) * uLightMul, 1.0); return; }
+    float rr = max(r * (1.0 - 0.07 * uBass), 1e-3), th = atan(vP.y, vP.x);
+    float B = uWarp * (2.2 * sin(3.0 * th + uWarpPh) * rr + 0.9 * sin(5.0 * th - uWarpPh * 0.7 + rr * 3.0) * rr)
+            + uTwist * uN * 0.12 * log(rr)
+            + uPulse * (0.6 + uBass * 3.5) * sin(rr * 9.0 - uRing) * rr;
+    float ph = uN * th + B;
+    // how fast the stripes change per pixel, measured twice with the angle's wrap-around in different places so the seam never shows
+    float ph2 = uN * (atan(-vP.y, -vP.x) + 3.14159265) + B, fw = min(fwidth(ph), fwidth(ph2));
+    float k = mix(1.5, 14.0, uThin), d = uSplit;
+    float m1 = ln(ph + d, fw, k), m0 = ln(ph, fw, k), m2 = ln(ph - d, fw, k);
+    vec3 cA = uC0, c0 = uC1, cB = uC2;
+    if (uChroma == 1) { float q = clamp(r, 0.0, 1.0);   // flowing color travels outward along the rays
+      cF = r; cA = chroma(q, uBass, vec3(vP.x, 0.0, vP.y), vec3(0.0), vec3(0.0));
+      cF = r + 0.12; c0 = chroma(fract(q + 0.12), uBass, vec3(vP.x, 0.0, vP.y), vec3(0.0), vec3(0.0));
+      cF = r + 0.24; cB = chroma(fract(q + 0.24), uBass, vec3(vP.x, 0.0, vP.y), vec3(0.0), vec3(0.0)); }
+    vec3 lit = cA * m1 + c0 * m0 + cB * m2, mean = (cA + c0 + cB) * 0.56 / sqrt(k), col;
+    if (uDay == 1) { vec3 bg = vec3(0.86, 0.9, 0.97); col = bg * clamp(1.0 - mix(mean, lit, uContrast), 0.0, 1.0); }
+    else col = mix(mean, lit, uContrast) * 1.15;
+    col *= smoothstep(1.0, 0.985, r);
+    o = vec4(col * uLightMul, 1.0);
+  }`;
+  let opProg = null, opVao = null;
+  class OpArt {
+    constructor(gl) { this.gl = gl; this.ring = 0; this.wph = 0; this.bass = 0; this.flare = 0; this.twist = 0; this.thin = 0.5; }
+    update(dt, F, P, pal) {
+      dt = Math.min(0.05, dt); const e = F.e, lvl = F.level || 0, re = P.react ?? 1, k = 1 - Math.exp(-dt / 0.15);
+      this.bass += (e[0] * re - this.bass) * k;
+      if (F.beat) this.flare = Math.max(this.flare, Math.min(1, (F.punch || 3) / 4) * re);
+      this.flare *= Math.exp(-dt * 3);                        // eases off over about a third of a second, never snaps
+      this.ring += dt * (P.speed ?? 0.4) * (0.4 + lvl * 1.6) * 4;   // pulses travel outward faster when it's loud
+      this.wph += dt * (0.05 + e[2] * 0.25 * re);
+      this.twist += ((P.twist ?? 0) + (e[2] - 0.5) * 0.25 * re - this.twist) * (1 - Math.exp(-dt / 0.8));
+      this.thin += (Math.min(1, (P.thin ?? 0.5) + e[3] * 0.25 * re) - this.thin) * (1 - Math.exp(-dt / 0.3));
+      this.pal = pal; this.P = P;
+    }
+    draw(R, view, VP, V) {
+      const gl = this.gl, P = this.P || {};
+      if (!opProg) { opProg = program(gl, WIN_VS, OP_FS); opVao = gl.createVertexArray(); const b = gl.createBuffer(); gl.bindVertexArray(opVao); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, -1, 0, 1, 1, 0, -1, 1, 0]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0); gl.bindVertexArray(null); }
+      const u = opProg.u; gl.useProgram(opProg.p); gl.disable(gl.BLEND); CymChroma.bind(gl, u);
+      gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, V.model);
+      gl.uniform1f(u.uN, Math.round(P.spokes ?? 96)); gl.uniform1f(u.uSplit, (P.split ?? 1) * (0.55 + this.flare * 0.9)); gl.uniform1f(u.uThin, this.thin); gl.uniform1f(u.uContrast, P.contrast ?? 0.85);
+      gl.uniform1f(u.uRing, this.ring); gl.uniform1f(u.uBass, this.bass); gl.uniform1f(u.uTwist, this.twist); gl.uniform1f(u.uWarp, P.warp ?? 1); gl.uniform1f(u.uWarpPh, this.wph); gl.uniform1f(u.uPulse, P.pulse ?? 1);
+      gl.uniform1i(u.uDay, P.mode === 'night' ? 0 : 1); gl.uniform1f(u.uLightMul, V.lightMul); gl.uniform3fv(u.uRim, [0.09, 0.1, 0.13]);
+      gl.uniform3fv(u.uC0, [1, 0, 0]); gl.uniform3fv(u.uC1, [0, 1, 0]); gl.uniform3fv(u.uC2, [0, 0, 1]);
+      gl.bindVertexArray(opVao); gl.drawArrays(gl.TRIANGLES, 0, 6); gl.bindVertexArray(null);
+    }
+  }
+
   // ---------- Plasma Ball ----------
   // A glass sphere with a glowing electrode at its heart. Jagged filaments crawl from the core to the glass, their
   // ends wandering, drifting upward and pushing each other apart like the real thing. Each filament listens to its own
@@ -7669,7 +7734,7 @@ const CymVis = (() => {
     }
   }
 
-  return { RD, Fluid, Scope, Swarm, Attractor, Vector, Plasma, PLASMA_PALS, Odyssey, ODY_KINDS, ODY_NAMES, Kaleido, PALETTES, RD_PATTERNS, ATTR, hex3 };
+  return { RD, Fluid, Scope, Swarm, Attractor, Vector, Plasma, OpArt, PLASMA_PALS, Odyssey, ODY_KINDS, ODY_NAMES, Kaleido, PALETTES, RD_PATTERNS, ATTR, hex3 };
 })();
 
 // ================= Cymatic Laboratory: controller =================
@@ -7694,6 +7759,7 @@ const CymLab = (() => {
     scope: { delay: 2.5, trail: 36, gain: 1, stereo: true, width: 2.5 },
     swarm: { mode: 'field', count: 16384, speed: 1, k1: 1, k2: 1, k3: 1 },
     attr: { system: 'lorenz', count: 16384, speed: 1, mod: 1 },
+    opart: { spokes: 96, mode: 'day', split: 0.8, contrast: 0.85, speed: 0.4, react: 1, twist: 0, warp: 1, pulse: 1, thin: 0.5 },
     plasma: { count: 24, palette: 'classic', wander: 1, crackle: 1, thick: 1, beat: 1, glass: 1, branches: true },
     odyssey: { count: 16384, travel: 0, musicTravel: false, change: 'music', every: 40, scale: 1, cohesion: 1, turb: 1, shock: 1, orbit: 0.35, dust: true, size: 1, palette: 'psychedelic',
       kinds: { temple: true, garden: true, leviathan: true, arch: true, well: true, forest: true } },
@@ -7703,8 +7769,8 @@ const CymLab = (() => {
     spark: { on: false, assign: 'random', range: 30, gain: 1 }
   };
   const clone = o => JSON.parse(JSON.stringify(o));
-  const VIS_ENVS = ['rd', 'fluid', 'kal', 'scope', 'swarm', 'attr', 'vector', 'odyssey', 'plasma'], WIN_ENVS = ['rd', 'fluid', 'kal'];
-  const ENV_NAMES = { liquid: 'Liquid', volume: 'Volume', plate: 'Chladni plate', rd: 'Living Geometry', fluid: 'Liquid Light', kal: 'Kaleidoscope', scope: 'Oscilloscope', swarm: 'Particles', attr: 'Strange Attractor', vector: 'Vector Dreamscape', odyssey: 'Particle Odyssey', plasma: 'Plasma Ball' };
+  const VIS_ENVS = ['rd', 'fluid', 'kal', 'scope', 'swarm', 'attr', 'vector', 'odyssey', 'plasma', 'opart'], WIN_ENVS = ['rd', 'fluid', 'kal', 'opart'];
+  const ENV_NAMES = { liquid: 'Liquid', volume: 'Volume', plate: 'Chladni plate', rd: 'Living Geometry', fluid: 'Liquid Light', kal: 'Kaleidoscope', scope: 'Oscilloscope', swarm: 'Particles', attr: 'Strange Attractor', vector: 'Vector Dreamscape', odyssey: 'Particle Odyssey', plasma: 'Plasma Ball', opart: 'Op-Art Pulse' };
   const isVis = () => VIS_ENVS.includes(L.env);
   const merge = (a, b) => { for (const k in b) { if (b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && a[k] && typeof a[k] === 'object') merge(a[k], b[k]); else a[k] = b[k]; } return a; };
   const L = merge(clone(DEF), store.get('gf-cym-last') || {});
@@ -7781,6 +7847,8 @@ const CymLab = (() => {
       cfg: { env: 'vector', vector: { palette: 'psychedelic', travel: 0 }, ...M_VIS(), look: { glow: 0.4, bg: 'void' }, view: { yaw: 0, pitch: 0 } } },
     { group: 'music', name: 'Vector Flight', note: 'The dreamscape with travel on: you drift into the tunnel, faster when the music is loud. Left stick sets the speed; pull it back to stop.',
       cfg: { env: 'vector', vector: { palette: 'sunset', travel: 0.5, musicTravel: true }, ...M_VIS(), look: { glow: 0.4, bg: 'void' }, view: { yaw: 0, pitch: 0 } } },
+    { group: 'music', name: 'Op-Art Pulse', note: 'A starburst of thin rays with split-color fringes. Bass sends pulses rippling outward through it, beats flare the colors apart, mids twist the rays, treble sharpens them. Nothing rotates.',
+      cfg: { env: 'opart', opart: { mode: 'day' }, ...M_VIS(), look: { glow: 0.2, bg: 'void' }, view: { yaw: 0, pitch: 0 } } },
     { group: 'music', name: 'Plasma Ball', note: 'A glass sphere of crawling lightning. Each filament answers to its own slice of the spectrum, the bass swells the core, beats fork new lightning. In VR, bring a controller to the glass and the filaments reach for it.',
       cfg: { env: 'plasma', plasma: { palette: 'classic' }, ...M_VIS(), look: { glow: 0.5, bg: 'void' }, view: { yaw: 0, pitch: 0.12 } } },
     { group: 'music', name: 'Particle Odyssey', note: 'Enormous structures (temples, gardens, leviathans, impossible architecture, gravity wells, crystal forests) built from particles by the music and torn down when it changes. You stay still; the structures come to you.',
@@ -7855,6 +7923,7 @@ const CymLab = (() => {
     let o = visObjs[e];
     if (e === 'swarm' || e === 'attr' || e === 'odyssey') { const want = Math.min(L[e].count, parts); if (o && Math.abs(o.count - want) > 2048) { o = null; } if (!o) o = e === 'swarm' ? new CymVis.Swarm(gl, want) : e === 'odyssey' ? new CymVis.Odyssey(gl, want) : new CymVis.Attractor(gl, want); }
     if (!o && e === 'plasma') o = new CymVis.Plasma(gl);
+    if (!o && e === 'opart') o = new CymVis.OpArt(gl);
     if (!o) o = e === 'rd' ? new CymVis.RD(gl, 256) : e === 'fluid' ? new CymVis.Fluid(gl, 128, 256) : e === 'kal' ? new CymVis.Kaleido(gl) : e === 'scope' ? new CymVis.Scope(gl) : new CymVis.Vector(gl);
     visObjs[e] = o; return o;
   }
@@ -8296,6 +8365,7 @@ const CymLab = (() => {
     fluid: [['Classic pour', { force: 1, swirl: 1, fade: 0.35, ink: 1 }], ['Long trails', { force: 0.7, swirl: 1.8, fade: 0.12, ink: 1.2 }], ['Splashes', { force: 1.7, swirl: 0.6, fade: 0.6, ink: 1.1 }], ['Whirlpools', { force: 0.6, swirl: 2.8, fade: 0.2, ink: 1 }]],
     kal: [['Liquid Light ×8', { src: 'fluid', n: 8, rec: false }], ['Living Geometry ×6, nested', { src: 'rd', n: 6, rec: true }], ['Oscilloscope ×10', { src: 'scope', n: 10, rec: false }], ['Liquid Light ×12, nested', { src: 'fluid', n: 12, rec: true }], ['Living Geometry ×5', { src: 'rd', n: 5, rec: false }]],
     scope: [['Classic', { delay: 2.5, trail: 36 }], ['Tight knots', { delay: 0.8, trail: 24 }], ['Wide sculpture', { delay: 5, trail: 40 }], ['Ribbons', { delay: 9, trail: 60 }]],
+    opart: [['Daylight', { mode: 'day', twist: 0, warp: 1, spokes: 96 }], ['Night glow', { mode: 'night', twist: 0, warp: 1, spokes: 96 }], ['Spiral', { mode: 'day', twist: 0.6, warp: 0.6, spokes: 80 }], ['Fingerprint', { mode: 'day', twist: 0, warp: 2.4, spokes: 140 }], ['Night spiral', { mode: 'night', twist: -0.6, warp: 0.8, spokes: 72 }]],
     vector: [['Everything', { grid: true, wall: true, ribbons: true, shapes: true, tunnel: true }], ['Tunnel', { grid: true, wall: false, ribbons: false, shapes: false, tunnel: true }], ['Spectrum wall', { grid: true, wall: true, ribbons: false, shapes: false, tunnel: false }], ['Ribbons and shapes', { grid: true, wall: false, ribbons: true, shapes: true, tunnel: false }]]
   };
   // Frequency lights: every particle answers to one frequency and goes dark when it isn't in the music.
@@ -8435,7 +8505,7 @@ const CymLab = (() => {
   const SPEC = [
     ['Simulation', [
       { c: 'env', l: 'Cymatics', o: [['liquid', 'Liquid'], ['volume', 'Volumetric'], ['plate', 'Chladni plate']] },
-      { c: 'env', l: 'Music visuals', o: [['rd', 'Living Geometry'], ['fluid', 'Liquid Light'], ['kal', 'Kaleidoscope'], ['scope', 'Oscilloscope'], ['swarm', 'Particles'], ['attr', 'Strange Attractors'], ['vector', 'Vector Dreamscape'], ['odyssey', 'Particle Odyssey'], ['plasma', 'Plasma Ball']] },
+      { c: 'env', l: 'Music visuals', o: [['rd', 'Living Geometry'], ['fluid', 'Liquid Light'], ['kal', 'Kaleidoscope'], ['scope', 'Oscilloscope'], ['swarm', 'Particles'], ['attr', 'Strange Attractors'], ['vector', 'Vector Dreamscape'], ['odyssey', 'Particle Odyssey'], ['plasma', 'Plasma Ball'], ['opart', 'Op-Art Pulse']] },
       { html: '<p class="note">Liquid: Faraday waves in a shaken dish. Volumetric: standing sound waves inside a space. Chladni: sand on a vibrating plate. Patterns come out of the physics; none are drawn from templates.</p>' }
     ]],
     ['Liquid', [
@@ -8528,6 +8598,19 @@ const CymLab = (() => {
       { s: 'attr.speed', l: 'Flow speed', min: 0.2, max: 3, step: 0.05, f: 'x' },
       { s: 'attr.mod', l: 'How much the music changes it', min: 0, max: 1, step: 0.05, f: 'pct' }
     ], () => L.env === 'attr'],
+    ['Op-Art Pulse', [
+      { html: '<p class="note">A starburst of thin rays, each split into colored fringes. Bass sends pulses rippling outward, beats flare the colors apart, mids twist the rays and treble sharpens them. High-contrast stripes are the patterns most likely to bother people sensitive to them; lower the contrast if it feels like too much.</p>' },
+      { c: 'opart.mode', l: 'Look', o: [['day', 'Daylight (pale ground)'], ['night', 'Night (glowing on black)']] },
+      { s: 'opart.spokes', l: 'Rays', min: 24, max: 200, step: 1, f: 'n' },
+      { s: 'opart.thin', l: 'Line thinness', min: 0, max: 1, step: 0.01, f: 'pct' },
+      { s: 'opart.split', l: 'Color split', min: 0, max: 2.5, step: 0.01, f: 'x' },
+      { s: 'opart.contrast', l: 'Contrast', min: 0.2, max: 1, step: 0.01, f: 'pct' },
+      { s: 'opart.warp', l: 'Bending', min: 0, max: 3, step: 0.01, f: 'x' },
+      { s: 'opart.twist', l: 'Spiral twist', min: -1.5, max: 1.5, step: 0.01, f: 'x' },
+      { s: 'opart.pulse', l: 'Pulse ripples', min: 0, max: 2, step: 0.01, f: 'x' },
+      { s: 'opart.speed', l: 'Ripple speed', min: 0, max: 1.5, step: 0.01, f: 'x' },
+      { s: 'opart.react', l: 'Reaction to the music', min: 0, max: 2, step: 0.01, f: 'x' }
+    ], () => L.env === 'opart'],
     ['Plasma Ball', [
       { html: '<p class="note">Lightning in glass. Each filament listens to its own slice of the spectrum, low on one side and high on the other; the bass thickens them and swells the core, beats fork fresh lightning and treble makes them crackle. In VR, bring a controller close to the glass and the nearest filaments reach for it.</p>' },
       { c: 'plasma.palette', l: 'Colors', o: [['classic', 'Classic'], ['neon', 'Neon'], ['fire', 'Fire'], ['ice', 'Ice'], ['aurora', 'Aurora']], when: () => !L.chroma.on },

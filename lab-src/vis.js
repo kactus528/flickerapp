@@ -685,6 +685,71 @@ const CymVis = (() => {
     }
   }
 
+  // ---------- Op-Art Pulse: a starburst of thin rays with split-color fringes ----------
+  // Pure shader, nothing simulated. Each ray is drawn three times, a hair apart, as red, green and blue; subtracted from
+  // a pale ground that gives cyan, blue, black, red and yellow fringes, added on black it glows like separated light.
+  // Lobes and pulses travelling outward bend the rays; the pattern itself never turns. Stripes finer than a pixel fade
+  // to their average instead of shimmering.
+  const OP_FS = `#version 300 es
+  precision highp float; in vec2 vP; out vec4 o;
+  uniform float uN, uSplit, uThin, uContrast, uRing, uBass, uTwist, uWarp, uWarpPh, uLightMul, uPulse; uniform int uDay; uniform vec3 uRim, uC0, uC1, uC2;
+  ${CymChroma.glsl(true)}
+  float ln(float ph, float fw, float k) {
+    float v = pow(0.5 + 0.5 * cos(ph), k), avg = 0.56 / sqrt(k);
+    return mix(avg, v, clamp(1.4 - fw * sqrt(k) / 5.0, 0.0, 1.0));
+  }
+  void main() {
+    float r = length(vP);
+    if (r > 1.06) discard;
+    if (r > 1.0) { o = vec4(uRim * (0.6 + 0.4 * smoothstep(1.06, 1.0, r)) * uLightMul, 1.0); return; }
+    float rr = max(r * (1.0 - 0.07 * uBass), 1e-3), th = atan(vP.y, vP.x);
+    float B = uWarp * (2.2 * sin(3.0 * th + uWarpPh) * rr + 0.9 * sin(5.0 * th - uWarpPh * 0.7 + rr * 3.0) * rr)
+            + uTwist * uN * 0.12 * log(rr)
+            + uPulse * (0.6 + uBass * 3.5) * sin(rr * 9.0 - uRing) * rr;
+    float ph = uN * th + B;
+    // how fast the stripes change per pixel, measured twice with the angle's wrap-around in different places so the seam never shows
+    float ph2 = uN * (atan(-vP.y, -vP.x) + 3.14159265) + B, fw = min(fwidth(ph), fwidth(ph2));
+    float k = mix(1.5, 14.0, uThin), d = uSplit;
+    float m1 = ln(ph + d, fw, k), m0 = ln(ph, fw, k), m2 = ln(ph - d, fw, k);
+    vec3 cA = uC0, c0 = uC1, cB = uC2;
+    if (uChroma == 1) { float q = clamp(r, 0.0, 1.0);   // flowing color travels outward along the rays
+      cF = r; cA = chroma(q, uBass, vec3(vP.x, 0.0, vP.y), vec3(0.0), vec3(0.0));
+      cF = r + 0.12; c0 = chroma(fract(q + 0.12), uBass, vec3(vP.x, 0.0, vP.y), vec3(0.0), vec3(0.0));
+      cF = r + 0.24; cB = chroma(fract(q + 0.24), uBass, vec3(vP.x, 0.0, vP.y), vec3(0.0), vec3(0.0)); }
+    vec3 lit = cA * m1 + c0 * m0 + cB * m2, mean = (cA + c0 + cB) * 0.56 / sqrt(k), col;
+    if (uDay == 1) { vec3 bg = vec3(0.86, 0.9, 0.97); col = bg * clamp(1.0 - mix(mean, lit, uContrast), 0.0, 1.0); }
+    else col = mix(mean, lit, uContrast) * 1.15;
+    col *= smoothstep(1.0, 0.985, r);
+    o = vec4(col * uLightMul, 1.0);
+  }`;
+  let opProg = null, opVao = null;
+  class OpArt {
+    constructor(gl) { this.gl = gl; this.ring = 0; this.wph = 0; this.bass = 0; this.flare = 0; this.twist = 0; this.thin = 0.5; }
+    update(dt, F, P, pal) {
+      dt = Math.min(0.05, dt); const e = F.e, lvl = F.level || 0, re = P.react ?? 1, k = 1 - Math.exp(-dt / 0.15);
+      this.bass += (e[0] * re - this.bass) * k;
+      if (F.beat) this.flare = Math.max(this.flare, Math.min(1, (F.punch || 3) / 4) * re);
+      this.flare *= Math.exp(-dt * 3);                        // eases off over about a third of a second, never snaps
+      this.ring += dt * (P.speed ?? 0.4) * (0.4 + lvl * 1.6) * 4;   // pulses travel outward faster when it's loud
+      this.wph += dt * (0.05 + e[2] * 0.25 * re);
+      this.twist += ((P.twist ?? 0) + (e[2] - 0.5) * 0.25 * re - this.twist) * (1 - Math.exp(-dt / 0.8));
+      this.thin += (Math.min(1, (P.thin ?? 0.5) + e[3] * 0.25 * re) - this.thin) * (1 - Math.exp(-dt / 0.3));
+      this.pal = pal; this.P = P;
+    }
+    draw(R, view, VP, V) {
+      const gl = this.gl, P = this.P || {};
+      if (!opProg) { opProg = program(gl, WIN_VS, OP_FS); opVao = gl.createVertexArray(); const b = gl.createBuffer(); gl.bindVertexArray(opVao); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, -1, 0, 1, 1, 0, -1, 1, 0]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0); gl.bindVertexArray(null); }
+      const u = opProg.u; gl.useProgram(opProg.p); gl.disable(gl.BLEND); CymChroma.bind(gl, u);
+      gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, V.model);
+      gl.uniform1f(u.uN, Math.round(P.spokes ?? 96)); gl.uniform1f(u.uSplit, (P.split ?? 1) * (0.55 + this.flare * 0.9)); gl.uniform1f(u.uThin, this.thin); gl.uniform1f(u.uContrast, P.contrast ?? 0.85);
+      gl.uniform1f(u.uRing, this.ring); gl.uniform1f(u.uBass, this.bass); gl.uniform1f(u.uTwist, this.twist); gl.uniform1f(u.uWarp, P.warp ?? 1); gl.uniform1f(u.uWarpPh, this.wph); gl.uniform1f(u.uPulse, P.pulse ?? 1);
+      gl.uniform1i(u.uDay, P.mode === 'night' ? 0 : 1); gl.uniform1f(u.uLightMul, V.lightMul); gl.uniform3fv(u.uRim, [0.09, 0.1, 0.13]);
+      gl.uniform3fv(u.uC0, [1, 0, 0]); gl.uniform3fv(u.uC1, [0, 1, 0]); gl.uniform3fv(u.uC2, [0, 0, 1]);
+      gl.bindVertexArray(opVao); gl.drawArrays(gl.TRIANGLES, 0, 6); gl.bindVertexArray(null);
+    }
+  }
+
   // ---------- Plasma Ball ----------
   // A glass sphere with a glowing electrode at its heart. Jagged filaments crawl from the core to the glass, their
   // ends wandering, drifting upward and pushing each other apart like the real thing. Each filament listens to its own
@@ -879,5 +944,5 @@ const CymVis = (() => {
     }
   }
 
-  return { RD, Fluid, Scope, Swarm, Attractor, Vector, Plasma, PLASMA_PALS, Odyssey, ODY_KINDS, ODY_NAMES, Kaleido, PALETTES, RD_PATTERNS, ATTR, hex3 };
+  return { RD, Fluid, Scope, Swarm, Attractor, Vector, Plasma, OpArt, PLASMA_PALS, Odyssey, ODY_KINDS, ODY_NAMES, Kaleido, PALETTES, RD_PATTERNS, ATTR, hex3 };
 })();
