@@ -7475,6 +7475,131 @@ const CymVis = (() => {
     }
   }
 
+  // ---------- Plasma Ball ----------
+  // A glass sphere with a glowing electrode at its heart. Jagged filaments crawl from the core to the glass, their
+  // ends wandering, drifting upward and pushing each other apart like the real thing. Each filament listens to its own
+  // slice of the spectrum; bass thickens them and swells the core, beats fork fresh lightning, treble makes them crackle.
+  // In VR, bring a controller to the glass and the nearest filaments reach for it. Nothing turns by itself.
+  const PLASMA_PALS = { classic: [[1, 0.88, 1], [0.95, 0.35, 1], [0.45, 0.3, 1]], neon: [[0.9, 1, 0.92], [0.3, 1, 0.5], [0.1, 0.6, 1]], fire: [[1, 0.95, 0.8], [1, 0.55, 0.15], [1, 0.15, 0.3]],
+    ice: [[1, 1, 1], [0.5, 0.85, 1], [0.3, 0.4, 1]], aurora: [[0.9, 1, 1], [0.2, 1, 0.7], [0.8, 0.3, 1]] };
+  const GLASS_VS = `#version 300 es
+  layout(location = 0) in vec3 aP; uniform mat4 uVP, uM; uniform float uR; out vec3 vN, vW;
+  void main() { vec4 w = uM * vec4(aP * uR, 1.0); vW = w.xyz; vN = mat3(uM) * aP; gl_Position = uVP * w; }`;
+  const GLASS_FS = `#version 300 es
+  precision highp float; in vec3 vN, vW; out vec4 o; uniform vec3 uEye, uTint; uniform float uLightMul, uAmt; uniform int uMode;
+  void main() {
+    vec3 n = normalize(vN), v = normalize(uEye - vW); float nv = abs(dot(n, v)), f = pow(1.0 - nv, 2.5);
+    if (uMode == 1) { o = vec4(uTint * (0.5 + 1.5 * pow(nv, 2.0)) * uAmt * uLightMul, 1.0); return; }   // the electrode
+    float sp = pow(max(dot(reflect(-v, n), normalize(vec3(-0.4, 0.8, 0.5))), 0.0), 80.0);
+    o = vec4((uTint * (0.03 + 0.45 * f) + vec3(sp * 0.6)) * uAmt * uLightMul, 1.0);
+  }`;
+  const GLOW_VS = `#version 300 es
+  layout(location = 0) in vec4 aP; layout(location = 1) in vec4 aC; uniform mat4 uVP, uM; uniform float uView, uScale; out vec4 vC;
+  void main() { vec4 c = uVP * uM * vec4(aP.xyz, 1.0); gl_Position = c; vC = aC; gl_PointSize = clamp(aP.w * uScale * uView / max(c.w, 0.02), 1.0, 256.0); }`;
+  const GLOW_FS = `#version 300 es
+  precision highp float; in vec4 vC; out vec4 o; uniform float uLightMul;
+  void main() { vec2 d = gl_PointCoord - 0.5; float r = dot(d, d) * 4.0; if (r > 1.0) discard; float g = exp(-r * 4.0) + exp(-r * 18.0) * 0.8; o = vec4(vC.rgb * g * vC.a * uLightMul, 1.0); }`;
+  let glassProg = null, glowProg = null;
+  const nrm = v => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+  const rdir = () => nrm([Math.random() * 2 - 1, Math.random() * 1.6 - 0.4, Math.random() * 2 - 1]);
+  class Plasma {
+    constructor(gl) {
+      this.gl = gl; this.W = 40; this.H = 112; this.lines = new Lines(gl, this.W, this.H, true);
+      this.R = 0.8; this.rc = 0.12; this.t = 0; this.core = 0.6; this.flash = 0; this.forks = []; this.lvl = 0;
+      this.fil = Array.from({ length: 40 }, () => this.mk());
+      if (!glassProg) { glassProg = program(gl, GLASS_VS, GLASS_FS); glowProg = program(gl, GLOW_VS, GLOW_FS); }
+      // a unit sphere mesh for the glass and the electrode
+      const la = 24, lo = 48, v = [], idx = [];
+      for (let i = 0; i <= la; i++) for (let j = 0; j <= lo; j++) { const th = i / la * Math.PI, ph = j / lo * 2 * Math.PI; v.push(Math.sin(th) * Math.cos(ph), Math.cos(th), Math.sin(th) * Math.sin(ph)); }
+      for (let i = 0; i < la; i++) for (let j = 0; j < lo; j++) { const a = i * (lo + 1) + j, b = a + lo + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
+      this.nIdx = idx.length; this.svao = gl.createVertexArray(); gl.bindVertexArray(this.svao);
+      const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+      const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
+      this.gdata = new Float32Array(96 * 8); this.gvao = gl.createVertexArray(); gl.bindVertexArray(this.gvao);
+      this.gbuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.gbuf); gl.bufferData(gl.ARRAY_BUFFER, this.gdata.byteLength, gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 32, 0); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 16);
+      gl.bindVertexArray(null); this.nGlow = 0;
+    }
+    mk() { const d = rdir(); return { d, d0: nrm(d.map(x => x + (Math.random() - 0.5) * 0.8)), v: [0, 0, 0], seed: Math.random() * 100, br: Math.random() < 0.55 ? { s0: 0.35 + Math.random() * 0.35, off: rdir() } : null, b: 0.5 }; }
+    update(dt, F, P, pal, hands) {
+      dt = Math.min(0.05, dt); this.t += dt; const t = this.t, R = this.R, rc = this.rc, e = F.e, lvl = F.level || 0, spec = F.spec;
+      this.lvl += (lvl - this.lvl) * (1 - Math.exp(-dt / 0.3));
+      const n = Math.max(4, Math.min(40, Math.round((P.count || 24) * (0.45 + 0.55 * Math.min(1, this.lvl * 1.8)))));
+      this.core += (0.45 + this.lvl * 0.7 + e[0] * 0.8 - this.core) * (1 - Math.exp(-dt / 0.12));
+      if (F.beat && (P.beat ?? 1) > 0) { this.flash = Math.max(this.flash, Math.min(1, (F.punch || 3) / 4) * (P.beat ?? 1));
+        for (let k = 0; k < 1 + Math.floor(Math.random() * 2); k++) this.forks.push({ d: rdir(), d0: rdir(), seed: Math.random() * 100, life: 0.28 }); }
+      this.flash *= Math.exp(-dt * 6); this.forks = this.forks.filter(f => (f.life -= dt) > 0);
+      // hands near the glass (local units): the closest filaments reach for them
+      const touch = (hands || []).map(h => ({ d: nrm(h), w: Math.max(0, Math.min(1, (R * 2.0 - Math.hypot(...h)) / (R * 1.0))) })).filter(h => h.w > 0);
+      const fil = this.fil, wander = P.wander ?? 1;
+      for (let i = 0; i < n; i++) {
+        const f = fil[i], d = f.d, sd = f.seed, acc = [Math.sin(t * 0.7 + sd) * 0.9 * wander, Math.sin(t * 0.53 + sd * 1.7) * 0.9 * wander + 0.3, Math.sin(t * 0.61 + sd * 2.3) * 0.9 * wander];
+        for (let j = 0; j < n; j++) { if (j === i) continue; const o = fil[j].d, df = [d[0] - o[0], d[1] - o[1], d[2] - o[2]], dd = Math.hypot(...df); if (dd < 0.55 && dd > 1e-4) for (let k = 0; k < 3; k++) acc[k] += df[k] / dd * (0.55 - dd) * 2.5; }
+        if (d[1] < -0.7) acc[1] += (-0.7 - d[1]) * 8;   // keep off the stand
+        f.touch = 0;
+        for (const h of touch) { const dot = d[0] * h.d[0] + d[1] * h.d[1] + d[2] * h.d[2], pull = h.w * (dot > 0.2 ? 9 : 1.5); for (let k = 0; k < 3; k++) acc[k] += (h.d[k] - d[k]) * pull; f.touch = Math.max(f.touch, h.w * Math.max(0, dot)); }
+        for (let k = 0; k < 3; k++) f.v[k] = f.v[k] * Math.exp(-dt * 2.5) + acc[k] * dt;
+        f.d = nrm(d.map((x, k) => x + f.v[k] * dt * 0.6));
+      }
+      // ---- the filaments as jagged lines ----
+      const W = this.W, pos = this.lines.pos, col = this.lines.col; pos.fill(-1); col.fill(0); let row = 0;
+      const C = pal && pal.length >= 3 ? pal : PLASMA_PALS[P.palette] || PLASMA_PALS.classic;
+      const cAt = (s, k) => { const a = s < 0.5 ? C[0] : C[1], b = s < 0.5 ? C[1] : C[2], u = s < 0.5 ? s * 2 : s * 2 - 2 * 0.5; return [0, 1, 2].map(j => (a[j] + (b[j] - a[j]) * u) * k); };
+      const crack = (P.crackle ?? 1) * (0.4 + e[3] * 1.4);
+      const path = (d0, d1, s0, s1, sd, amp, bright, fade) => {
+        if (row >= this.H) return; const o = row * W * 4;
+        const up = Math.abs(d1[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], p1 = nrm([d1[1] * up[2] - d1[2] * up[1], d1[2] * up[0] - d1[0] * up[2], d1[0] * up[1] - d1[1] * up[0]]),
+          p2 = [d1[1] * p1[2] - d1[2] * p1[1], d1[2] * p1[0] - d1[0] * p1[2], d1[0] * p1[1] - d1[1] * p1[0]];
+        for (let k = 0; k < W; k++) {
+          const s = k / (W - 1), ss = s0 + (s1 - s0) * s, dir = nrm(d0.map((x, j) => x + (d1[j] - x) * Math.pow(s, 0.6))), r = rc + (R - rc) * ss;
+          const env = Math.pow(Math.sin(Math.PI * s), 0.8) * amp * R;
+          const na = Math.sin(s * 7 + t * 3 + sd) + 0.5 * Math.sin(s * 17 - t * 6 + sd * 2) + 0.3 * crack * Math.sin(s * 43 + t * 31 + sd * 3);
+          const nb = Math.sin(s * 6.3 - t * 2.6 + sd * 1.3) + 0.5 * Math.sin(s * 19 + t * 7 + sd) + 0.3 * crack * Math.sin(s * 47 - t * 29 + sd * 5);
+          const fl = 0.75 + 0.25 * Math.sin(t * 23 + sd * 7 + s * 5);
+          pos.set([dir[0] * r + (p1[0] * na + p2[0] * nb) * env, dir[1] * r + (p1[1] * na + p2[1] * nb) * env, dir[2] * r + (p1[2] * na + p2[2] * nb) * env, 1], o + k * 4);
+          const c = cAt(ss, bright * fl * (fade ? 1 - 0.5 * s : 1)); col.set([c[0], c[1], c[2], 1], o + k * 4);
+        }
+        row++;
+      };
+      const ends = [];
+      for (let i = 0; i < n; i++) {
+        const f = fil[i], bin = spec ? Math.min(63, 4 + Math.floor(i / n * 52)) : 0;
+        const band = spec ? Math.pow(spec[bin], 1.5) : 0.6;
+        f.b += (band - f.b) * (1 - Math.exp(-dt / 0.06));
+        const bright = (0.3 + 0.9 * f.b) * (0.7 + 0.5 * this.lvl) + this.flash * 0.6 + f.touch * 1.2;
+        path(f.d0, f.d, 0, 1, f.seed, 0.045, bright, false);
+        if (f.br && P.branches !== false) { const d2 = nrm(f.d.map((x, k) => x + f.br.off[k] * 0.45)), s0 = f.br.s0, a = nrm(f.d0.map((x, k) => x + (f.d[k] - x) * Math.pow(s0, 0.6)));
+          path(a, d2, s0, 1, f.seed + 5, 0.03, bright * 0.55, true); ends.push([d2, bright * 0.4]); }
+        ends.push([f.d, bright]);
+        f.d0 = nrm(f.d0.map((x, k) => x + (Math.sin(t * 0.3 + f.seed * (k + 1)) * 0.2) * dt));
+      }
+      for (const fk of this.forks) { const k = fk.life / 0.28; path(fk.d0, fk.d, 0, 1, fk.seed + t * 40, 0.08, 1.6 * k, false); ends.push([fk.d, 1.4 * k]); }
+      // the stand: a few dim rings under the glass
+      for (let k = 0; k < 4 && row < this.H; k++) { const o = row * W * 4, y = -R - 0.04 - k * 0.09, rr = 0.32 + k * 0.07; for (let j = 0; j < W; j++) { const a = j / (W - 1) * 2 * Math.PI; pos.set([Math.cos(a) * rr, y, Math.sin(a) * rr, 1], o + j * 4); col.set([0.12, 0.12, 0.16, 1], o + j * 4); } row++; }
+      this.lines.upload(); this.rows = row;
+      // glows: the core, its halo, and every spot where a filament meets the glass
+      const g = this.gdata; let gi = 0; const put = (p, size, c, a) => { if (gi >= 96) return; g.set([p[0], p[1], p[2], size, c[0], c[1], c[2], a], gi * 8); gi++; };
+      put([0, 0, 0], rc * 5 * this.core, C[0], 0.8); put([0, 0, 0], R * 2.6, C[1], 0.12 + this.lvl * 0.1 + this.flash * 0.15);
+      for (const [d, b] of ends) put([d[0] * R, d[1] * R, d[2] * R], 0.16 + 0.12 * Math.min(1.5, b), C[2], Math.min(1, 0.35 * b));
+      for (const h of touch) put(h.d.map(x => x * R * 1.01), 0.3 * h.w, C[1], h.w * 0.8);
+      this.nGlow = gi; this.C = C;
+      const gl = this.gl; gl.bindBuffer(gl.ARRAY_BUFFER, this.gbuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, g.subarray(0, gi * 8));
+      this.width = (P.thick ?? 1) * (0.6 + e[0] * 0.7 + this.flash * 0.4);
+    }
+    draw(R, view, VP, V, P) {
+      const gl = this.gl, C = this.C || PLASMA_PALS.classic;
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false); gl.disable(gl.CULL_FACE);
+      let u = glassProg.u; gl.useProgram(glassProg.p); gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, V.model); gl.uniform3fv(u.uEye, view.eye); gl.uniform1f(u.uLightMul, V.lightMul);
+      gl.bindVertexArray(this.svao);
+      if ((P?.glass ?? 1) > 0) { gl.uniform1i(u.uMode, 0); gl.uniform1f(u.uR, this.R); gl.uniform3fv(u.uTint, [0.55, 0.6, 0.8]); gl.uniform1f(u.uAmt, P?.glass ?? 1); gl.drawElements(gl.TRIANGLES, this.nIdx, gl.UNSIGNED_SHORT, 0); }
+      gl.uniform1i(u.uMode, 1); gl.uniform1f(u.uR, this.rc); gl.uniform3fv(u.uTint, C[0]); gl.uniform1f(u.uAmt, 0.5 + this.core * 0.6); gl.drawElements(gl.TRIANGLES, this.nIdx, gl.UNSIGNED_SHORT, 0);
+      u = glowProg.u; gl.useProgram(glowProg.p); gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, V.model); gl.uniform1f(u.uView, view.pxScale); gl.uniform1f(u.uScale, V.scale); gl.uniform1f(u.uLightMul, V.lightMul);
+      gl.bindVertexArray(this.gvao); gl.drawArrays(gl.POINTS, 0, this.nGlow);
+      gl.bindVertexArray(null); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(true);
+      this.lines.draw(VP, V.model, viewRes(gl), V.lineW * 0.55 * (this.width || 1), { lightMul: V.lightMul, glow: V.glow }, { rows: this.rows });
+    }
+  }
+
   // ---------- Vector Dreamscape ----------
   // A fixed floor grid (your anchor), a spectrum wall, ribbons, pulsing wire shapes and a hexagon tunnel, all glowing
   // lines. Travel (flying into the tunnel) is off unless you turn it on, at the speed you choose.
@@ -7544,7 +7669,7 @@ const CymVis = (() => {
     }
   }
 
-  return { RD, Fluid, Scope, Swarm, Attractor, Vector, Odyssey, ODY_KINDS, ODY_NAMES, Kaleido, PALETTES, RD_PATTERNS, ATTR, hex3 };
+  return { RD, Fluid, Scope, Swarm, Attractor, Vector, Plasma, PLASMA_PALS, Odyssey, ODY_KINDS, ODY_NAMES, Kaleido, PALETTES, RD_PATTERNS, ATTR, hex3 };
 })();
 
 // ================= Cymatic Laboratory: controller =================
@@ -7569,6 +7694,7 @@ const CymLab = (() => {
     scope: { delay: 2.5, trail: 36, gain: 1, stereo: true, width: 2.5 },
     swarm: { mode: 'field', count: 16384, speed: 1, k1: 1, k2: 1, k3: 1 },
     attr: { system: 'lorenz', count: 16384, speed: 1, mod: 1 },
+    plasma: { count: 24, palette: 'classic', wander: 1, crackle: 1, thick: 1, beat: 1, glass: 1, branches: true },
     odyssey: { count: 16384, travel: 0, musicTravel: false, change: 'music', every: 40, scale: 1, cohesion: 1, turb: 1, shock: 1, orbit: 0.35, dust: true, size: 1, palette: 'psychedelic',
       kinds: { temple: true, garden: true, leviathan: true, arch: true, well: true, forest: true } },
     vector: { palette: 'psychedelic', travel: 0, musicTravel: false, spin: 0, grid: true, wall: true, ribbons: true, shapes: true, tunnel: true },
@@ -7577,8 +7703,8 @@ const CymLab = (() => {
     spark: { on: false, assign: 'random', range: 30, gain: 1 }
   };
   const clone = o => JSON.parse(JSON.stringify(o));
-  const VIS_ENVS = ['rd', 'fluid', 'kal', 'scope', 'swarm', 'attr', 'vector', 'odyssey'], WIN_ENVS = ['rd', 'fluid', 'kal'];
-  const ENV_NAMES = { liquid: 'Liquid', volume: 'Volume', plate: 'Chladni plate', rd: 'Living Geometry', fluid: 'Liquid Light', kal: 'Kaleidoscope', scope: 'Oscilloscope', swarm: 'Particles', attr: 'Strange Attractor', vector: 'Vector Dreamscape', odyssey: 'Particle Odyssey' };
+  const VIS_ENVS = ['rd', 'fluid', 'kal', 'scope', 'swarm', 'attr', 'vector', 'odyssey', 'plasma'], WIN_ENVS = ['rd', 'fluid', 'kal'];
+  const ENV_NAMES = { liquid: 'Liquid', volume: 'Volume', plate: 'Chladni plate', rd: 'Living Geometry', fluid: 'Liquid Light', kal: 'Kaleidoscope', scope: 'Oscilloscope', swarm: 'Particles', attr: 'Strange Attractor', vector: 'Vector Dreamscape', odyssey: 'Particle Odyssey', plasma: 'Plasma Ball' };
   const isVis = () => VIS_ENVS.includes(L.env);
   const merge = (a, b) => { for (const k in b) { if (b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && a[k] && typeof a[k] === 'object') merge(a[k], b[k]); else a[k] = b[k]; } return a; };
   const L = merge(clone(DEF), store.get('gf-cym-last') || {});
@@ -7655,6 +7781,8 @@ const CymLab = (() => {
       cfg: { env: 'vector', vector: { palette: 'psychedelic', travel: 0 }, ...M_VIS(), look: { glow: 0.4, bg: 'void' }, view: { yaw: 0, pitch: 0 } } },
     { group: 'music', name: 'Vector Flight', note: 'The dreamscape with travel on: you drift into the tunnel, faster when the music is loud. Left stick sets the speed; pull it back to stop.',
       cfg: { env: 'vector', vector: { palette: 'sunset', travel: 0.5, musicTravel: true }, ...M_VIS(), look: { glow: 0.4, bg: 'void' }, view: { yaw: 0, pitch: 0 } } },
+    { group: 'music', name: 'Plasma Ball', note: 'A glass sphere of crawling lightning. Each filament answers to its own slice of the spectrum, the bass swells the core, beats fork new lightning. In VR, bring a controller to the glass and the filaments reach for it.',
+      cfg: { env: 'plasma', plasma: { palette: 'classic' }, ...M_VIS(), look: { glow: 0.5, bg: 'void' }, view: { yaw: 0, pitch: 0.12 } } },
     { group: 'music', name: 'Particle Odyssey', note: 'Enormous structures (temples, gardens, leviathans, impossible architecture, gravity wells, crystal forests) built from particles by the music and torn down when it changes. You stay still; the structures come to you.',
       cfg: { env: 'odyssey', odyssey: { travel: 0, palette: 'psychedelic' }, ...M_VIS(), look: { glow: 0.45, bg: 'void' }, view: { yaw: 0, pitch: 0 } } },
     { group: 'music', name: 'Odyssey Flight', note: 'The odyssey as a journey: you drift forward through each structure, faster when the music is loud, and the next one gathers ahead. Left stick sets the speed; pull it back to stop.',
@@ -7726,6 +7854,7 @@ const CymLab = (() => {
     const e = L.env, parts = Math.round(QUAL[qi].parts * (xrMode ? 0.75 : 1.5));
     let o = visObjs[e];
     if (e === 'swarm' || e === 'attr' || e === 'odyssey') { const want = Math.min(L[e].count, parts); if (o && Math.abs(o.count - want) > 2048) { o = null; } if (!o) o = e === 'swarm' ? new CymVis.Swarm(gl, want) : e === 'odyssey' ? new CymVis.Odyssey(gl, want) : new CymVis.Attractor(gl, want); }
+    if (!o && e === 'plasma') o = new CymVis.Plasma(gl);
     if (!o) o = e === 'rd' ? new CymVis.RD(gl, 256) : e === 'fluid' ? new CymVis.Fluid(gl, 128, 256) : e === 'kal' ? new CymVis.Kaleido(gl) : e === 'scope' ? new CymVis.Scope(gl) : new CymVis.Vector(gl);
     visObjs[e] = o; return o;
   }
@@ -7883,7 +8012,7 @@ const CymLab = (() => {
         const vdt = dt * speed;
         if (L.env === 'kal') o.update(vdt, F, L.kal, L, { rd: L.rd, fluid: L.fluid, scope: L.scope, tint: hexC(L.look.tint), tint2: hexC(L.look.tint2), pal: cpal });
         else if (L.env === 'vector') o.update(vdt, F, L.vector, cpal || (CymVis.PALETTES[L.vector.palette] || CymVis.PALETTES.psychedelic).map(CymVis.hex3).map(c => L.look.react ? reactTint(c) : c));
-        else o.update(vdt, F, L[L.env], cpal);
+        else o.update(vdt, F, L[L.env], cpal, xrMode ? vr.touch : null);
       }
       live.slowmo = 1; live.steps = 0; live.F = F;
     }
@@ -8050,7 +8179,7 @@ const CymLab = (() => {
     else if (vr.kind === 'object') { vr.anchor = [p.x + fx * 0.75, p.y - 0.1, p.z + fz * 0.75]; vr.size = 0.3; }             // a sculpture in front of you
     else { vr.anchor = [p.x + fx * 0.5, p.y - 0.32, p.z + fz * 0.5]; vr.size = 0.18 * Math.max(1, L.view.mag) ** 0.5; }
   }
-  const vrKind = () => WIN_ENVS.includes(L.env) ? 'window' : L.env === 'vector' || L.env === 'odyssey' ? 'world' : ['scope', 'swarm', 'attr'].includes(L.env) ? 'object' : 'table';
+  const vrKind = () => WIN_ENVS.includes(L.env) ? 'window' : L.env === 'vector' || L.env === 'odyssey' ? 'world' : ['scope', 'swarm', 'attr', 'plasma'].includes(L.env) ? 'object' : 'table';
   function xrFrame(now, frame) {
     if (!xr) return;
     xr.requestAnimationFrame(xrFrame);
@@ -8075,12 +8204,13 @@ const CymLab = (() => {
     adapt(dt, refresh); diag(now);
   }
   function handleInput(frame, pose, dt) {
-    vr.rays = []; let hands = [];
+    vr.rays = []; let hands = []; const invM = M.inv(M.trs(vr.anchor, vr.rot, vr.size)); vr.touch = [];
     for (const src of xr.inputSources) {
       if (!src.gripSpace || !src.gamepad) continue;
       const gp = frame.getPose(src.gripSpace, xrRef); if (!gp) continue;
       const t = gp.transform, pos = [t.position.x, t.position.y, t.position.z], q = [t.orientation.x, t.orientation.y, t.orientation.z, t.orientation.w];
       const fw = Q.rot(q, [0, 0, -1]); vr.rays.push([pos, pos.map((v, i) => v + fw[i] * 0.06)]);
+      vr.touch.push(M.xf(invM, pos.map((v, i) => v + fw[i] * 0.05)));   // the controller's tip, in the visual's own space
       const g = src.gamepad, side = src.handedness, b = g.buttons, ax = g.axes;
       const press = i => { const k = side + i, on = !!b[i]?.pressed, was = vr.btn[k]; vr.btn[k] = on; return on && !was; };
       // a tap does one thing, holding (0.6 s) another
@@ -8185,6 +8315,7 @@ const CymLab = (() => {
     else if (e === 'rd') { L.rd.pattern = cyc(Object.keys(CymVis.RD_PATTERNS), L.rd.pattern); name = L.rd.pattern[0].toUpperCase() + L.rd.pattern.slice(1); visObjs.rd?.dispose(); delete visObjs.rd; }
     else if (e === 'swarm') { L.spark.on = false; L.swarm.mode = L.swarm.mode === 'flock' ? 'field' : 'flock'; name = L.swarm.mode === 'flock' ? 'Swarm' : 'Magnetic Universe'; }
     else if (e === 'attr') { L.spark.on = false; L.attr.system = cyc(Object.keys(CymVis.ATTR), L.attr.system); name = { lorenz: 'Lorenz', rossler: 'Rössler', aizawa: 'Aizawa', thomas: 'Thomas', halvorsen: 'Halvorsen' }[L.attr.system]; }
+    else if (e === 'plasma') { L.plasma.palette = cyc(Object.keys(CymVis.PLASMA_PALS), L.plasma.palette); name = L.plasma.palette[0].toUpperCase() + L.plasma.palette.slice(1); }
     else if (e === 'odyssey') { L.spark.on = false; const o = visObjs.odyssey; name = o ? o.next(L.odyssey, L.odyssey.travel > 0.01 && o.anchor[2] > -4) : ''; }
     else if (VARS[e]) { const list = VARS[e]; live.vi = live.vi || {}; const i = ((live.vi[e] ?? 0) + 1) % list.length; live.vi[e] = i; Object.assign(L[e], list[i][1]); name = list[i][0]; }
     changed(e + '.variation'); return name || '';
@@ -8304,7 +8435,7 @@ const CymLab = (() => {
   const SPEC = [
     ['Simulation', [
       { c: 'env', l: 'Cymatics', o: [['liquid', 'Liquid'], ['volume', 'Volumetric'], ['plate', 'Chladni plate']] },
-      { c: 'env', l: 'Music visuals', o: [['rd', 'Living Geometry'], ['fluid', 'Liquid Light'], ['kal', 'Kaleidoscope'], ['scope', 'Oscilloscope'], ['swarm', 'Particles'], ['attr', 'Strange Attractors'], ['vector', 'Vector Dreamscape'], ['odyssey', 'Particle Odyssey']] },
+      { c: 'env', l: 'Music visuals', o: [['rd', 'Living Geometry'], ['fluid', 'Liquid Light'], ['kal', 'Kaleidoscope'], ['scope', 'Oscilloscope'], ['swarm', 'Particles'], ['attr', 'Strange Attractors'], ['vector', 'Vector Dreamscape'], ['odyssey', 'Particle Odyssey'], ['plasma', 'Plasma Ball']] },
       { html: '<p class="note">Liquid: Faraday waves in a shaken dish. Volumetric: standing sound waves inside a space. Chladni: sand on a vibrating plate. Patterns come out of the physics; none are drawn from templates.</p>' }
     ]],
     ['Liquid', [
@@ -8397,6 +8528,17 @@ const CymLab = (() => {
       { s: 'attr.speed', l: 'Flow speed', min: 0.2, max: 3, step: 0.05, f: 'x' },
       { s: 'attr.mod', l: 'How much the music changes it', min: 0, max: 1, step: 0.05, f: 'pct' }
     ], () => L.env === 'attr'],
+    ['Plasma Ball', [
+      { html: '<p class="note">Lightning in glass. Each filament listens to its own slice of the spectrum, low on one side and high on the other; the bass thickens them and swells the core, beats fork fresh lightning and treble makes them crackle. In VR, bring a controller close to the glass and the nearest filaments reach for it.</p>' },
+      { c: 'plasma.palette', l: 'Colors', o: [['classic', 'Classic'], ['neon', 'Neon'], ['fire', 'Fire'], ['ice', 'Ice'], ['aurora', 'Aurora']], when: () => !L.chroma.on },
+      { s: 'plasma.count', l: 'Filaments', min: 6, max: 40, step: 1, f: 'n', note: 'The most there can be; quiet music shows fewer.' },
+      { t: 'plasma.branches', l: 'Branching filaments' },
+      { s: 'plasma.wander', l: 'Wandering', min: 0, max: 2.5, step: 0.01, f: 'x' },
+      { s: 'plasma.crackle', l: 'Crackle', min: 0, max: 3, step: 0.01, f: 'x' },
+      { s: 'plasma.thick', l: 'Thickness', min: 0.3, max: 3, step: 0.01, f: 'x' },
+      { s: 'plasma.beat', l: 'Beat lightning', min: 0, max: 2, step: 0.01, f: 'x' },
+      { s: 'plasma.glass', l: 'Glass', min: 0, max: 2, step: 0.01, f: 'x' }
+    ], () => L.env === 'plasma'],
     ['Particle Odyssey', [
       { html: '<p class="note">Structures built from particles by the music. Loudness and bass hold them together, beats send shockwaves through them, the melody bends the particles\' paths, and when the music changes the structure scatters and the next one gathers from the debris. Every structure gets new random proportions, so no two journeys are the same.</p>' },
       { btn: 'Next structure', act: () => { const n = nextVariation(); if (n) toast(n); } },

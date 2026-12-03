@@ -685,6 +685,131 @@ const CymVis = (() => {
     }
   }
 
+  // ---------- Plasma Ball ----------
+  // A glass sphere with a glowing electrode at its heart. Jagged filaments crawl from the core to the glass, their
+  // ends wandering, drifting upward and pushing each other apart like the real thing. Each filament listens to its own
+  // slice of the spectrum; bass thickens them and swells the core, beats fork fresh lightning, treble makes them crackle.
+  // In VR, bring a controller to the glass and the nearest filaments reach for it. Nothing turns by itself.
+  const PLASMA_PALS = { classic: [[1, 0.88, 1], [0.95, 0.35, 1], [0.45, 0.3, 1]], neon: [[0.9, 1, 0.92], [0.3, 1, 0.5], [0.1, 0.6, 1]], fire: [[1, 0.95, 0.8], [1, 0.55, 0.15], [1, 0.15, 0.3]],
+    ice: [[1, 1, 1], [0.5, 0.85, 1], [0.3, 0.4, 1]], aurora: [[0.9, 1, 1], [0.2, 1, 0.7], [0.8, 0.3, 1]] };
+  const GLASS_VS = `#version 300 es
+  layout(location = 0) in vec3 aP; uniform mat4 uVP, uM; uniform float uR; out vec3 vN, vW;
+  void main() { vec4 w = uM * vec4(aP * uR, 1.0); vW = w.xyz; vN = mat3(uM) * aP; gl_Position = uVP * w; }`;
+  const GLASS_FS = `#version 300 es
+  precision highp float; in vec3 vN, vW; out vec4 o; uniform vec3 uEye, uTint; uniform float uLightMul, uAmt; uniform int uMode;
+  void main() {
+    vec3 n = normalize(vN), v = normalize(uEye - vW); float nv = abs(dot(n, v)), f = pow(1.0 - nv, 2.5);
+    if (uMode == 1) { o = vec4(uTint * (0.5 + 1.5 * pow(nv, 2.0)) * uAmt * uLightMul, 1.0); return; }   // the electrode
+    float sp = pow(max(dot(reflect(-v, n), normalize(vec3(-0.4, 0.8, 0.5))), 0.0), 80.0);
+    o = vec4((uTint * (0.03 + 0.45 * f) + vec3(sp * 0.6)) * uAmt * uLightMul, 1.0);
+  }`;
+  const GLOW_VS = `#version 300 es
+  layout(location = 0) in vec4 aP; layout(location = 1) in vec4 aC; uniform mat4 uVP, uM; uniform float uView, uScale; out vec4 vC;
+  void main() { vec4 c = uVP * uM * vec4(aP.xyz, 1.0); gl_Position = c; vC = aC; gl_PointSize = clamp(aP.w * uScale * uView / max(c.w, 0.02), 1.0, 256.0); }`;
+  const GLOW_FS = `#version 300 es
+  precision highp float; in vec4 vC; out vec4 o; uniform float uLightMul;
+  void main() { vec2 d = gl_PointCoord - 0.5; float r = dot(d, d) * 4.0; if (r > 1.0) discard; float g = exp(-r * 4.0) + exp(-r * 18.0) * 0.8; o = vec4(vC.rgb * g * vC.a * uLightMul, 1.0); }`;
+  let glassProg = null, glowProg = null;
+  const nrm = v => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+  const rdir = () => nrm([Math.random() * 2 - 1, Math.random() * 1.6 - 0.4, Math.random() * 2 - 1]);
+  class Plasma {
+    constructor(gl) {
+      this.gl = gl; this.W = 40; this.H = 112; this.lines = new Lines(gl, this.W, this.H, true);
+      this.R = 0.8; this.rc = 0.12; this.t = 0; this.core = 0.6; this.flash = 0; this.forks = []; this.lvl = 0;
+      this.fil = Array.from({ length: 40 }, () => this.mk());
+      if (!glassProg) { glassProg = program(gl, GLASS_VS, GLASS_FS); glowProg = program(gl, GLOW_VS, GLOW_FS); }
+      // a unit sphere mesh for the glass and the electrode
+      const la = 24, lo = 48, v = [], idx = [];
+      for (let i = 0; i <= la; i++) for (let j = 0; j <= lo; j++) { const th = i / la * Math.PI, ph = j / lo * 2 * Math.PI; v.push(Math.sin(th) * Math.cos(ph), Math.cos(th), Math.sin(th) * Math.sin(ph)); }
+      for (let i = 0; i < la; i++) for (let j = 0; j < lo; j++) { const a = i * (lo + 1) + j, b = a + lo + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
+      this.nIdx = idx.length; this.svao = gl.createVertexArray(); gl.bindVertexArray(this.svao);
+      const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+      const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
+      this.gdata = new Float32Array(96 * 8); this.gvao = gl.createVertexArray(); gl.bindVertexArray(this.gvao);
+      this.gbuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.gbuf); gl.bufferData(gl.ARRAY_BUFFER, this.gdata.byteLength, gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 32, 0); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 16);
+      gl.bindVertexArray(null); this.nGlow = 0;
+    }
+    mk() { const d = rdir(); return { d, d0: nrm(d.map(x => x + (Math.random() - 0.5) * 0.8)), v: [0, 0, 0], seed: Math.random() * 100, br: Math.random() < 0.55 ? { s0: 0.35 + Math.random() * 0.35, off: rdir() } : null, b: 0.5 }; }
+    update(dt, F, P, pal, hands) {
+      dt = Math.min(0.05, dt); this.t += dt; const t = this.t, R = this.R, rc = this.rc, e = F.e, lvl = F.level || 0, spec = F.spec;
+      this.lvl += (lvl - this.lvl) * (1 - Math.exp(-dt / 0.3));
+      const n = Math.max(4, Math.min(40, Math.round((P.count || 24) * (0.45 + 0.55 * Math.min(1, this.lvl * 1.8)))));
+      this.core += (0.45 + this.lvl * 0.7 + e[0] * 0.8 - this.core) * (1 - Math.exp(-dt / 0.12));
+      if (F.beat && (P.beat ?? 1) > 0) { this.flash = Math.max(this.flash, Math.min(1, (F.punch || 3) / 4) * (P.beat ?? 1));
+        for (let k = 0; k < 1 + Math.floor(Math.random() * 2); k++) this.forks.push({ d: rdir(), d0: rdir(), seed: Math.random() * 100, life: 0.28 }); }
+      this.flash *= Math.exp(-dt * 6); this.forks = this.forks.filter(f => (f.life -= dt) > 0);
+      // hands near the glass (local units): the closest filaments reach for them
+      const touch = (hands || []).map(h => ({ d: nrm(h), w: Math.max(0, Math.min(1, (R * 2.0 - Math.hypot(...h)) / (R * 1.0))) })).filter(h => h.w > 0);
+      const fil = this.fil, wander = P.wander ?? 1;
+      for (let i = 0; i < n; i++) {
+        const f = fil[i], d = f.d, sd = f.seed, acc = [Math.sin(t * 0.7 + sd) * 0.9 * wander, Math.sin(t * 0.53 + sd * 1.7) * 0.9 * wander + 0.3, Math.sin(t * 0.61 + sd * 2.3) * 0.9 * wander];
+        for (let j = 0; j < n; j++) { if (j === i) continue; const o = fil[j].d, df = [d[0] - o[0], d[1] - o[1], d[2] - o[2]], dd = Math.hypot(...df); if (dd < 0.55 && dd > 1e-4) for (let k = 0; k < 3; k++) acc[k] += df[k] / dd * (0.55 - dd) * 2.5; }
+        if (d[1] < -0.7) acc[1] += (-0.7 - d[1]) * 8;   // keep off the stand
+        f.touch = 0;
+        for (const h of touch) { const dot = d[0] * h.d[0] + d[1] * h.d[1] + d[2] * h.d[2], pull = h.w * (dot > 0.2 ? 9 : 1.5); for (let k = 0; k < 3; k++) acc[k] += (h.d[k] - d[k]) * pull; f.touch = Math.max(f.touch, h.w * Math.max(0, dot)); }
+        for (let k = 0; k < 3; k++) f.v[k] = f.v[k] * Math.exp(-dt * 2.5) + acc[k] * dt;
+        f.d = nrm(d.map((x, k) => x + f.v[k] * dt * 0.6));
+      }
+      // ---- the filaments as jagged lines ----
+      const W = this.W, pos = this.lines.pos, col = this.lines.col; pos.fill(-1); col.fill(0); let row = 0;
+      const C = pal && pal.length >= 3 ? pal : PLASMA_PALS[P.palette] || PLASMA_PALS.classic;
+      const cAt = (s, k) => { const a = s < 0.5 ? C[0] : C[1], b = s < 0.5 ? C[1] : C[2], u = s < 0.5 ? s * 2 : s * 2 - 2 * 0.5; return [0, 1, 2].map(j => (a[j] + (b[j] - a[j]) * u) * k); };
+      const crack = (P.crackle ?? 1) * (0.4 + e[3] * 1.4);
+      const path = (d0, d1, s0, s1, sd, amp, bright, fade) => {
+        if (row >= this.H) return; const o = row * W * 4;
+        const up = Math.abs(d1[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], p1 = nrm([d1[1] * up[2] - d1[2] * up[1], d1[2] * up[0] - d1[0] * up[2], d1[0] * up[1] - d1[1] * up[0]]),
+          p2 = [d1[1] * p1[2] - d1[2] * p1[1], d1[2] * p1[0] - d1[0] * p1[2], d1[0] * p1[1] - d1[1] * p1[0]];
+        for (let k = 0; k < W; k++) {
+          const s = k / (W - 1), ss = s0 + (s1 - s0) * s, dir = nrm(d0.map((x, j) => x + (d1[j] - x) * Math.pow(s, 0.6))), r = rc + (R - rc) * ss;
+          const env = Math.pow(Math.sin(Math.PI * s), 0.8) * amp * R;
+          const na = Math.sin(s * 7 + t * 3 + sd) + 0.5 * Math.sin(s * 17 - t * 6 + sd * 2) + 0.3 * crack * Math.sin(s * 43 + t * 31 + sd * 3);
+          const nb = Math.sin(s * 6.3 - t * 2.6 + sd * 1.3) + 0.5 * Math.sin(s * 19 + t * 7 + sd) + 0.3 * crack * Math.sin(s * 47 - t * 29 + sd * 5);
+          const fl = 0.75 + 0.25 * Math.sin(t * 23 + sd * 7 + s * 5);
+          pos.set([dir[0] * r + (p1[0] * na + p2[0] * nb) * env, dir[1] * r + (p1[1] * na + p2[1] * nb) * env, dir[2] * r + (p1[2] * na + p2[2] * nb) * env, 1], o + k * 4);
+          const c = cAt(ss, bright * fl * (fade ? 1 - 0.5 * s : 1)); col.set([c[0], c[1], c[2], 1], o + k * 4);
+        }
+        row++;
+      };
+      const ends = [];
+      for (let i = 0; i < n; i++) {
+        const f = fil[i], bin = spec ? Math.min(63, 4 + Math.floor(i / n * 52)) : 0;
+        const band = spec ? Math.pow(spec[bin], 1.5) : 0.6;
+        f.b += (band - f.b) * (1 - Math.exp(-dt / 0.06));
+        const bright = (0.3 + 0.9 * f.b) * (0.7 + 0.5 * this.lvl) + this.flash * 0.6 + f.touch * 1.2;
+        path(f.d0, f.d, 0, 1, f.seed, 0.045, bright, false);
+        if (f.br && P.branches !== false) { const d2 = nrm(f.d.map((x, k) => x + f.br.off[k] * 0.45)), s0 = f.br.s0, a = nrm(f.d0.map((x, k) => x + (f.d[k] - x) * Math.pow(s0, 0.6)));
+          path(a, d2, s0, 1, f.seed + 5, 0.03, bright * 0.55, true); ends.push([d2, bright * 0.4]); }
+        ends.push([f.d, bright]);
+        f.d0 = nrm(f.d0.map((x, k) => x + (Math.sin(t * 0.3 + f.seed * (k + 1)) * 0.2) * dt));
+      }
+      for (const fk of this.forks) { const k = fk.life / 0.28; path(fk.d0, fk.d, 0, 1, fk.seed + t * 40, 0.08, 1.6 * k, false); ends.push([fk.d, 1.4 * k]); }
+      // the stand: a few dim rings under the glass
+      for (let k = 0; k < 4 && row < this.H; k++) { const o = row * W * 4, y = -R - 0.04 - k * 0.09, rr = 0.32 + k * 0.07; for (let j = 0; j < W; j++) { const a = j / (W - 1) * 2 * Math.PI; pos.set([Math.cos(a) * rr, y, Math.sin(a) * rr, 1], o + j * 4); col.set([0.12, 0.12, 0.16, 1], o + j * 4); } row++; }
+      this.lines.upload(); this.rows = row;
+      // glows: the core, its halo, and every spot where a filament meets the glass
+      const g = this.gdata; let gi = 0; const put = (p, size, c, a) => { if (gi >= 96) return; g.set([p[0], p[1], p[2], size, c[0], c[1], c[2], a], gi * 8); gi++; };
+      put([0, 0, 0], rc * 5 * this.core, C[0], 0.8); put([0, 0, 0], R * 2.6, C[1], 0.12 + this.lvl * 0.1 + this.flash * 0.15);
+      for (const [d, b] of ends) put([d[0] * R, d[1] * R, d[2] * R], 0.16 + 0.12 * Math.min(1.5, b), C[2], Math.min(1, 0.35 * b));
+      for (const h of touch) put(h.d.map(x => x * R * 1.01), 0.3 * h.w, C[1], h.w * 0.8);
+      this.nGlow = gi; this.C = C;
+      const gl = this.gl; gl.bindBuffer(gl.ARRAY_BUFFER, this.gbuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, g.subarray(0, gi * 8));
+      this.width = (P.thick ?? 1) * (0.6 + e[0] * 0.7 + this.flash * 0.4);
+    }
+    draw(R, view, VP, V, P) {
+      const gl = this.gl, C = this.C || PLASMA_PALS.classic;
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false); gl.disable(gl.CULL_FACE);
+      let u = glassProg.u; gl.useProgram(glassProg.p); gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, V.model); gl.uniform3fv(u.uEye, view.eye); gl.uniform1f(u.uLightMul, V.lightMul);
+      gl.bindVertexArray(this.svao);
+      if ((P?.glass ?? 1) > 0) { gl.uniform1i(u.uMode, 0); gl.uniform1f(u.uR, this.R); gl.uniform3fv(u.uTint, [0.55, 0.6, 0.8]); gl.uniform1f(u.uAmt, P?.glass ?? 1); gl.drawElements(gl.TRIANGLES, this.nIdx, gl.UNSIGNED_SHORT, 0); }
+      gl.uniform1i(u.uMode, 1); gl.uniform1f(u.uR, this.rc); gl.uniform3fv(u.uTint, C[0]); gl.uniform1f(u.uAmt, 0.5 + this.core * 0.6); gl.drawElements(gl.TRIANGLES, this.nIdx, gl.UNSIGNED_SHORT, 0);
+      u = glowProg.u; gl.useProgram(glowProg.p); gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, V.model); gl.uniform1f(u.uView, view.pxScale); gl.uniform1f(u.uScale, V.scale); gl.uniform1f(u.uLightMul, V.lightMul);
+      gl.bindVertexArray(this.gvao); gl.drawArrays(gl.POINTS, 0, this.nGlow);
+      gl.bindVertexArray(null); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(true);
+      this.lines.draw(VP, V.model, viewRes(gl), V.lineW * 0.55 * (this.width || 1), { lightMul: V.lightMul, glow: V.glow }, { rows: this.rows });
+    }
+  }
+
   // ---------- Vector Dreamscape ----------
   // A fixed floor grid (your anchor), a spectrum wall, ribbons, pulsing wire shapes and a hexagon tunnel, all glowing
   // lines. Travel (flying into the tunnel) is off unless you turn it on, at the speed you choose.
@@ -754,5 +879,5 @@ const CymVis = (() => {
     }
   }
 
-  return { RD, Fluid, Scope, Swarm, Attractor, Vector, Odyssey, ODY_KINDS, ODY_NAMES, Kaleido, PALETTES, RD_PATTERNS, ATTR, hex3 };
+  return { RD, Fluid, Scope, Swarm, Attractor, Vector, Plasma, PLASMA_PALS, Odyssey, ODY_KINDS, ODY_NAMES, Kaleido, PALETTES, RD_PATTERNS, ATTR, hex3 };
 })();
