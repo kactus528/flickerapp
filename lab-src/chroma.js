@@ -119,9 +119,10 @@ const CymChroma = (() => {
   // Each frame: read the sound, run the modulation matrix, build the color table and send it to the GPU.
   function update(gl, dt, F, A, C) {
     ensureTex(gl); S.C = C;
-    S.on = !!C.on; if (!S.on) return;
     S.t += dt; dt = Math.min(0.1, dt);
-    tempo(F, dt); flowStep(C.flow || {}, F, dt);
+    tempo(F, dt);   // the beat clock runs even with the engine off: other visuals breathe with it
+    S.on = !!C.on; if (!S.on) return;
+    flowStep(C.flow || {}, F, dt);
     // --- sources (0..1) ---
     const e = F.e || [0, 0, 0, 0], lvl = F.level || 0, src = {};
     let sub = 0; if (F.spec) { for (let i = 0; i < 5; i++) sub += F.spec[i]; sub /= 5; }

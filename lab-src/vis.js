@@ -694,6 +694,8 @@ const CymVis = (() => {
   precision highp float; in vec2 vP; out vec4 o;
   uniform float uN, uSplit, uThin, uContrast, uRing, uBass, uTwist, uWarp, uWarpPh, uLightMul, uPulse; uniform int uDay; uniform vec3 uRim, uC0, uC1, uC2;
   uniform int uStyle; uniform float uZ, uFork, uHW, uFD, uGrowR, uAlpha;
+  // Nervous System
+  uniform float uCx, uWarpA, uShim, uMelPh, uT, uFreqAmt, uBaseI; uniform vec4 uPul[6], uRip[4], uHarm[3]; uniform vec3 uK0, uK1, uK2, uK3; uniform sampler2D uStereo;
   ${CymChroma.glsl(true)}
   float ln(float ph, float fw, float k) {
     float v = pow(0.5 + 0.5 * cos(ph), k), avg = 0.56 / sqrt(k);
@@ -717,11 +719,53 @@ const CymVis = (() => {
     cov = mix(clamp(2.0 * uHW / max(sp, 1e-5), 0.0, 1.0), cov, smoothstep(2.0 * px, 4.0 * px, sp));   // too dense to draw: its average
     return cov * smoothstep(uGrowR + px * 2.0, uGrowR - px * 2.0, r) * uAlpha;                      // not grown yet
   }
+  // Nervous System: the same straight forking rays, but how many times they fork follows the music's long-term energy
+  // (uCx, fractional: the newest fork opens gradually). Beyond that the rays run on unforked.
+  float nsCov(vec2 p, float px) {
+    float r = max(length(p), 1e-4), th = atan(p.y, p.x), u = log2(r) - uZ + 5.0, n = max(floor(u), 0.0), f = u - n;
+    float Cf = floor(uCx), sp = fract(uCx), L = min(n, Cf + 1.0);
+    float N = uN * exp2(L), dc = 2.0 * PI / N, i = floor(th / dc), d = 1e9;
+    bool partial = L > Cf + 0.5, fork = n == L && f < uFork && L >= 1.0;
+    float rs = exp2(n + uZ - 5.0), re = exp2(n + uZ - 5.0 + uFork);
+    for (int k = -1; k <= 1; k++) {
+      float ci = i + float(k), ac = (ci + 0.5) * dc, ap = (floor(ci * 0.5) + 0.5) * 2.0 * dc, a = partial ? mix(ap, ac, sp) : ac;
+      d = min(d, fork ? segD(p, pol(rs, ap), pol(re, a)) : r * abs(sin(th - a)));
+    }
+    float cov = 1.0 - smoothstep(uHW - px, uHW + px, d), spc = r * dc;
+    return mix(clamp(2.0 * uHW / max(spc, 1e-5), 0.0, 1.0), cov, smoothstep(2.0 * px, 4.0 * px, spc));
+  }
+  vec3 kpal(float t) { t = fract(t) * 4.0; float f = smoothstep(0.0, 1.0, fract(t));
+    return t < 1.0 ? mix(uK0, uK1, f) : t < 2.0 ? mix(uK1, uK2, f) : t < 3.0 ? mix(uK2, uK3, f) : mix(uK3, uK0, f); }
   vec2 rotp(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - s * p.y, s * p.x + c * p.y); }
   void main() {
     float r = length(vP);
     if (r > 1.06) discard;
     if (r > 1.0) { o = vec4(uRim * (0.6 + 0.4 * smoothstep(1.06, 1.0, r)) * uLightMul, 1.0); return; }
+    if (uStyle == 2) {
+      float th0 = atan(vP.y, vP.x), sym = uN;
+      // elastic bending (sub-bass, springing back) and snare ripples, both with the pattern's own symmetry
+      float wa = uWarpA * sin(PI * min(r, 1.0)) * sin(sym * th0) * 0.05;
+      for (int k = 0; k < 4; k++) wa += uRip[k].y * exp(-pow((r - uRip[k].x) / 0.05, 2.0)) * sin(sym * 2.0 * th0) * 0.05;
+      vec2 q = rotp(vP, -wa);
+      float px = length(fwidth(vP)) * 0.7, sh = uFD / max(r, 1e-3);
+      float cg = nsCov(q, px), cr = uFD > 0.0 ? nsCov(rotp(q, sh), px) : cg, cb = uFD > 0.0 ? nsCov(rotp(q, -sh), px) : cg;
+      // frequency spokes: the left half plays the left channel, the right half the right, bass at the top, treble at the bottom
+      float fa = abs(atan(vP.x, vP.y)) / PI, spec = mix(texture(uStereo, vec2(fa, 0.25)).r, texture(uStereo, vec2(fa, 0.75)).r, smoothstep(-0.06, 0.06, vP.x));
+      float li = uBaseI + uFreqAmt * spec;
+      // melody: the slow gradient travelling out along the branches; currents: one color wave per band, crossing and blending
+      vec3 base = uChroma == 1 ? cLut(r * 0.8 - uMelPh) : kpal(r * 0.8 - uMelPh), cur = vec3(0.0);
+      for (int b = 0; b < 3; b++) { float w = 0.5 + 0.5 * sin(6.2832 * (r * uHarm[b].w - uHarm[b].x) + 0.6 * sin(sym * th0));
+        cur += pow(w, 3.0) * uHarm[b].y * (uChroma == 1 ? cLut(float(b) * 0.33 + 0.15) : (b == 0 ? uK1 : b == 1 ? uK2 : uK3)); }
+      // kick waves: rings of energy running out along every branch
+      float pw = 0.0; for (int k = 0; k < 6; k++) pw += uPul[k].y * exp(-pow((r - uPul[k].x) / 0.045, 2.0));
+      vec3 lc = (base * 0.55 + cur) * li + (uChroma == 1 ? cLut(0.9) : uK0) * pw * 0.9;
+      // hi-hats: a fine shimmer along the lines
+      lc += vec3(pow(0.5 + 0.5 * sin(r * 420.0 + uT * 37.0) * sin(th0 * 90.0 - uT * 23.0), 10.0)) * uShim * 0.35;
+      lc = min(lc, vec3(1.3));
+      vec3 cov = vec3(cr, cg, cb) * uContrast, col;
+      if (uDay == 1) col = mix(vec3(0.86, 0.9, 0.97), lc * 0.75, cov); else col = lc * cov * 1.15;
+      o = vec4(col * smoothstep(1.0, 0.985, r) * uLightMul, 1.0); return;
+    }
     if (uStyle == 1) {
       float px = length(fwidth(vP)) * 0.7, sh = uFD / max(r, 1e-3);   // the fringes: the same lines a hair to either side
       float m1 = mitoCov(rotp(vP, sh), px), m0 = mitoCov(vP, px), m2 = mitoCov(rotp(vP, -sh), px);
@@ -755,7 +799,9 @@ const CymVis = (() => {
   }`;
   let opProg = null, opVao = null;
   class OpArt {
-    constructor(gl) { this.gl = gl; this.ring = 0; this.wph = 0; this.bass = 0; this.flare = 0; this.twist = 0; this.thin = 0.5; this.kick = 0; this.gL = -5.2; this.alpha = 1; this.ph = 'grow'; }
+    constructor(gl) { this.gl = gl; this.ring = 0; this.wph = 0; this.bass = 0; this.flare = 0; this.twist = 0; this.thin = 0.5; this.kick = 0; this.gL = -5.2; this.alpha = 1; this.ph = 'grow';
+      this.pul = []; this.rip = []; this.harm = [{ ph: 0, a: 0 }, { ph: 0, a: 0 }, { ph: 0, a: 0 }]; this.wx = 0; this.wv = 0; this.cx = 2; this.eLong = 0; this.mel = 0; this.mpc = [1, 0]; this.shim = 0;
+      this.pe = [0, 0, 0, 0]; this.snT = 0; this.spec = new Uint8Array(256); this.sv = new Float32Array(256); this.top = -60; }
     update(dt, F, P, pal) {
       dt = Math.min(0.05, dt); const e = F.e, lvl = F.level || 0, re = P.react ?? 1, k = 1 - Math.exp(-dt / 0.15);
       this.bass += (e[0] * re - this.bass) * k;
@@ -773,7 +819,55 @@ const CymVis = (() => {
       else if (this.ph === 'grow') { this.gL += dt * (P.grow ?? 0.3) * (0.25 + lvl * 1.5) + kd; if (this.gL > 0.1) { this.ph = 'hold'; this.ht = 0; } }
       else if (this.ph === 'hold') { this.ht += dt; if (this.ht > (P.hold ?? 4)) this.ph = 'fade'; }
       else { this.alpha -= dt / 1.5; if (this.alpha <= 0) { this.alpha = 1; this.gL = -5.2; this.ph = 'grow'; } }
+      if (P.style === 'nerve') this.nerve(dt, F, P);
       this.pal = pal; this.P = P;
+    }
+    // Nervous System: each musical element drives one response, each with its own amount and its own speed
+    nerve(dt, F, P) {
+      const N = P.nerve || {}, el = k => N[k] || {}, on = k => el(k).on !== false, amt = k => el(k).amt ?? 1, spd = (k, d) => el(k).spd ?? d;
+      const e = F.e, lvl = F.level || 0, A = CymAudio.A, spec = F.spec || [];
+      // rises over the last ~0.1 s: a kick lifts the bass, a snare the mids and highs
+      const H = this.hist || (this.hist = []); H.push(e.slice()); if (H.length > 7) H.shift();
+      const lo = k => Math.min(...H.map(x => x[k])), dB = e[0] - lo(0), dHi = Math.max(e[2] - lo(2), e[3] - lo(3));
+      // kick: an outward wave
+      const isKick = F.beat && (dB > 0.08 || dB >= dHi);
+      if (isKick && on('kick')) { this.pul.push({ r: 0.02, a: Math.min(1, 0.4 + (F.punch || 3) / 6) * amt('kick') }); if (this.pul.length > 6) this.pul.shift(); }
+      for (const q of this.pul) { q.r += dt * 0.45 * spd('kick', 1); q.a *= Math.exp(-dt / 1.4); }
+      this.pul = this.pul.filter(q => q.r < 1.2 && q.a > 0.02);
+      // snare: a ripple that displaces the branches as it passes
+      this.snT -= dt;
+      if (on('snare') && this.snT <= 0 && ((F.beat && !isKick && dHi > 0.12) || (dHi > 0.4 && dB < 0.1))) { this.snT = 0.2; this.rip.push({ r: 0.05, a: amt('snare') }); if (this.rip.length > 4) this.rip.shift(); }
+      for (const q of this.rip) { q.r += dt * 0.6 * spd('snare', 1); q.a *= Math.exp(-dt / 0.6); }
+      this.rip = this.rip.filter(q => q.r < 1.2 && q.a > 0.02);
+      // sub-bass: a spring that sub-bass pushes and that swings back (speed = how stiff)
+      // the spring is pushed by sub-bass surges above its recent level, so between them it settles back to straight
+      let sub = 0; for (let i = 0; i < 5; i++) sub += spec[i] || 0; sub /= 5;
+      this.subAvg = (this.subAvg ?? sub) + (sub - (this.subAvg ?? sub)) * (1 - Math.exp(-dt / 1.5));
+      const kk = Math.pow(2 * Math.PI * 0.9 * spd('sub', 1), 2), force = on('sub') ? Math.max(0, sub - this.subAvg) * 4 * amt('sub') * kk * 0.5 : 0;
+      this.wv += (force - kk * this.wx - 2 * 0.35 * Math.sqrt(kk) * this.wv) * dt; this.wx += this.wv * dt;
+      // hi-hats: shimmer from the rise of the top band, fading quickly
+      this.shim = Math.min(1, Math.max(on('hats') ? Math.max(0, e[3] - lo(3)) * 2.5 * amt('hats') : 0, this.shim * Math.exp(-dt / (0.12 * spd('hats', 1)))));
+      // currents: three bands, three color waves at their own speeds and directions
+      const bands = [e[1], e[2], (spec[44] + spec[48] + spec[52]) / 3 || e[3]], dir = [1, -1, 1];
+      this.harm.forEach((h, b) => { h.a += ((on('currents') ? bands[b] * amt('currents') : 0) - h.a) * (1 - Math.exp(-dt / 0.25)); h.ph += dt * dir[b] * (0.12 + h.a * 0.5) * spd('currents', 1); });
+      // melody: the gradient drifts outward and glides toward the pitch of the melody
+      const f0 = A && A.voiced && A.f0 > 0 ? A.f0 : (A && A.dom) || 0;
+      if (on('melody') && f0 > 60 && lvl > 0.05) { const pc = Math.log2(f0 / 261.63) % 1 * 2 * Math.PI, k2 = 1 - Math.exp(-dt / (0.6 / spd('melody', 1))); this.mpc[0] += (Math.cos(pc) - this.mpc[0]) * k2; this.mpc[1] += (Math.sin(pc) - this.mpc[1]) * k2; }
+      this.mel += dt * 0.04 * spd('melody', 1);
+      this.melPh = this.mel + (on('melody') ? Math.atan2(this.mpc[1], this.mpc[0]) / (2 * Math.PI) * amt('melody') : 0);
+      // phrases: branching complexity follows the energy of the last few bars
+      this.eLong += (lvl - this.eLong) * (1 - Math.exp(-dt / (8 / spd('phrase', 1))));
+      const cT = on('phrase') ? 1.2 + Math.min(1, this.eLong * 1.8 * amt('phrase')) * 3.6 : 4;
+      this.cx += (cT - this.cx) * (1 - Math.exp(-dt / 3));
+      // breathing: the branching center expands and contracts over 4, 8 or 16 beats
+      const S = CymChroma.S, per = N.breathBeats || 8;
+      this.breath = on('breath') ? amt('breath') * 0.35 * Math.sin(2 * Math.PI * (S.bpm ? S.beatPh / per : this.t2 / (per * 0.5))) : 0;
+      this.t2 = (this.t2 || 0) + dt;
+      // stereo spectrum for the frequency spokes: each channel's bands against the loudest lately
+      if (A && A.stL) { let mx = -200; for (let i = 0; i < 128; i++) mx = Math.max(mx, A.stL[i], A.stR[i]); this.top = Math.max(mx, this.top - 8 * dt);
+        const rel = Math.exp(-dt / (0.15 * spd('spokes', 1)));
+        for (let i = 0; i < 256; i++) { const v = i < 128 ? A.stL[i] : A.stR[i - 128], x = A.active ? Math.pow(Math.max(0, Math.min(1, (v - (this.top - 36)) / 36)), 1.4) : 0;
+          this.sv[i] = Math.max(x, this.sv[i] * rel); this.spec[i] = Math.min(255, this.sv[i] * 255); } }
     }
     draw(R, view, VP, V) {
       const gl = this.gl, P = this.P || {};
@@ -783,7 +877,20 @@ const CymVis = (() => {
       gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, V.model);
       gl.uniform1f(u.uN, Math.round(P.spokes ?? 96)); gl.uniform1f(u.uSplit, (P.split ?? 1) * (0.55 + this.flare * 0.9)); gl.uniform1f(u.uThin, this.thin); gl.uniform1f(u.uContrast, P.contrast ?? 0.85);
       gl.uniform1f(u.uRing, this.ring); gl.uniform1f(u.uBass, this.bass); gl.uniform1f(u.uTwist, this.twist); gl.uniform1f(u.uWarp, P.warp ?? 1); gl.uniform1f(u.uWarpPh, this.wph); gl.uniform1f(u.uPulse, P.pulse ?? 1);
-      gl.uniform1i(u.uStyle, P.style === 'mitosis' ? 1 : 0); gl.uniform1f(u.uZ, 0.0); gl.uniform1f(u.uGrowR, Math.pow(2, this.gL)); gl.uniform1f(u.uAlpha, Math.max(0, this.alpha)); gl.uniform1f(u.uFork, P.fork ?? 0.3);
+      gl.uniform1i(u.uStyle, P.style === 'mitosis' ? 1 : P.style === 'nerve' ? 2 : 0);
+      if (P.style === 'nerve') {
+        const N = P.nerve || {}, pl = new Float32Array(24), rp = new Float32Array(16), hm = new Float32Array(12);
+        (this.pul || []).forEach((q, k) => { pl[k * 4] = q.r; pl[k * 4 + 1] = q.a; }); (this.rip || []).forEach((q, k) => { rp[k * 4] = q.r; rp[k * 4 + 1] = q.a; });
+        (this.harm || []).forEach((h, k) => { hm[k * 4] = h.ph; hm[k * 4 + 1] = h.a; hm[k * 4 + 3] = [3, 5, 8][k]; });
+        gl.uniform4fv(u.uPul, pl); gl.uniform4fv(u.uRip, rp); gl.uniform4fv(u.uHarm, hm);
+        gl.uniform1f(u.uCx, this.cx); gl.uniform1f(u.uWarpA, this.wx); gl.uniform1f(u.uShim, Math.min(1, this.shim)); gl.uniform1f(u.uMelPh, this.melPh || 0); gl.uniform1f(u.uT, this.t2 || 0);
+        gl.uniform1f(u.uFreqAmt, N.spokes?.on === false ? 0 : 0.9 * (N.spokes?.amt ?? 1)); gl.uniform1f(u.uBaseI, N.spokes?.on === false ? 1 : 0.4);
+        const K = (this.pal && this.pal.length >= 4 ? this.pal : (P.mode === 'night' ? [[1, 0.95, 0.85], [0.1, 0.95, 0.85], [0.95, 0.25, 0.9], [1, 0.65, 0.15]] : [[0.1, 0.1, 0.25], [0.0, 0.55, 0.6], [0.6, 0.1, 0.55], [0.75, 0.4, 0.0]]));
+        gl.uniform3fv(u.uK0, K[0]); gl.uniform3fv(u.uK1, K[1]); gl.uniform3fv(u.uK2, K[2]); gl.uniform3fv(u.uK3, K[3]);
+        if (!this.stTex) { this.stTex = gl.createTexture(); gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, this.stTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 128, 2, 0, gl.RED, gl.UNSIGNED_BYTE, this.spec);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); }
+        gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, this.stTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 128, 2, gl.RED, gl.UNSIGNED_BYTE, this.spec); gl.activeTexture(gl.TEXTURE0); gl.uniform1i(u.uStereo, 9);
+      } gl.uniform1f(u.uZ, P.style === 'nerve' ? (this.breath || 0) : 0.0); gl.uniform1f(u.uGrowR, Math.pow(2, this.gL)); gl.uniform1f(u.uAlpha, Math.max(0, this.alpha)); gl.uniform1f(u.uFork, P.fork ?? 0.3);
       gl.uniform1f(u.uHW, 0.0022 * (0.6 + (1 - this.thin) * 1.2) * (1 + this.bass * 0.5)); gl.uniform1f(u.uFD, 0.0038 * (P.split ?? 0.8) * (0.7 + this.flare * 1.2));
       gl.uniform1i(u.uDay, P.mode === 'night' ? 0 : 1); gl.uniform1f(u.uLightMul, V.lightMul); gl.uniform3fv(u.uRim, [0.09, 0.1, 0.13]);
       gl.uniform3fv(u.uC0, [1, 0, 0]); gl.uniform3fv(u.uC1, [0, 1, 0]); gl.uniform3fv(u.uC2, [0, 0, 1]);
