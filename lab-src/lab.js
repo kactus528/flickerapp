@@ -36,7 +36,7 @@ const CymLab = (() => {
   };
   const clone = o => JSON.parse(JSON.stringify(o));
   const VIS_ENVS = ['rd', 'fluid', 'kal', 'scope', 'swarm', 'attr', 'vector', 'odyssey', 'plasma', 'opart', 'optic'], WIN_ENVS = ['rd', 'fluid', 'kal', 'opart'];
-  const ENV_NAMES = { liquid: 'Liquid', volume: 'Volume', plate: 'Chladni plate', rd: 'Living Geometry', fluid: 'Liquid Light', kal: 'Kaleidoscope', scope: 'Oscilloscope', swarm: 'Particles', attr: 'Strange Attractor', vector: 'Vector Dreamscape', odyssey: 'Particle Odyssey', plasma: 'Plasma Ball', opart: 'Op-Art Pulse', optic: 'Optical Laboratory' };
+  const ENV_NAMES = { liquid: 'Liquid', volume: 'Volume', plate: 'Chladni plate', rd: 'Living Geometry', fluid: 'Liquid Light', kal: 'Kaleidoscope', scope: 'Oscilloscope', swarm: 'Particles', attr: 'Strange Attractor', vector: 'Vector Dreamscape', odyssey: 'Particle Odyssey', plasma: 'Plasma Ball', opart: 'Op-Art Pulse', optic: 'Optical art' };
   const isVis = () => VIS_ENVS.includes(L.env);
   const merge = (a, b) => { for (const k in b) { if (b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && a[k] && typeof a[k] === 'object') merge(a[k], b[k]); else a[k] = b[k]; } return a; };
   const L = merge(clone(DEF), store.get('gf-cym-last') || {});
@@ -147,8 +147,8 @@ const CymLab = (() => {
     { group: 'explore', name: 'Chladni Sand', note: 'A steel plate driven from its center. Sand bounces off the moving parts and collects on the lines that stay still.',
       cfg: { env: 'plate', plate: { material: 'steel', size: 240, thick: 1, shape: 'square', q: 60 }, audio: { source: 'gen', pitch: 520 }, look: { mat: 9, bg: 'lab' } } }
   ];
-  // the Optical Laboratory's factory presets: flicker stays off, the music drives the art
-  for (const op of CymOptLab.PRESETS) PRESETS.push({ group: 'optic', name: op.name, note: op.note,
+  // the optical-art visuals' presets join the music presets: flicker stays off, the music drives the art
+  for (const op of CymOptLab.PRESETS) PRESETS.push({ group: 'music', name: op.name, note: op.note,
     cfg: Object.assign({}, op.cfg, M_VIS(), { look: { glow: 0.2, bg: 'void' }, view: { yaw: 0, pitch: 0 } }) });
   function applyPreset(p) {
     const keepPerf = clone(L.perf), keepFlick = { on: false };
@@ -682,7 +682,7 @@ const CymLab = (() => {
   async function opticBench() {
     const out = [], keep = optSnap(), env = L.env, box = $('#cyOptBench');
     for (const e of CymOptDefs.ORDER) {
-      const p = PRESETS.find(x => x.group === 'optic' && x.cfg.optic.engine === e); applyPreset(p);
+      const p = PRESETS.find(x => x.cfg.env === 'optic' && x.cfg.optic.engine === e); applyPreset(p);
       if (box) box.textContent = 'Measuring ' + CymOptDefs.ENGINES[e].name + '…'; if (xrMode) toastVR('Measuring ' + CymOptDefs.ENGINES[e].name);
       await new Promise(r => setTimeout(r, 2500)); let n = 0, sum = 0, worst = 999; const t0 = performance.now();
       while (performance.now() - t0 < 3000) { await new Promise(r => setTimeout(r, 100)); sum += live.fps; worst = Math.min(worst, live.fps); n++; }
@@ -833,11 +833,13 @@ const CymLab = (() => {
   const SPEC = [
     ['Simulation', [
       { c: 'env', l: 'Cymatics', o: [['liquid', 'Liquid'], ['volume', 'Volumetric'], ['plate', 'Chladni plate']] },
-      { c: 'env', l: 'Music visuals', o: [['rd', 'Living Geometry'], ['fluid', 'Liquid Light'], ['kal', 'Kaleidoscope'], ['scope', 'Oscilloscope'], ['swarm', 'Particles'], ['attr', 'Strange Attractors'], ['vector', 'Vector Dreamscape'], ['odyssey', 'Particle Odyssey'], ['plasma', 'Plasma Ball'], ['opart', 'Op-Art Pulse']] },
-      { html: '<span class="lbl">Optical Laboratory</span><div class="presets" id="cyOptEng"></div>', init: el => {
-        el.querySelector('#cyOptEng').innerHTML = CymOptDefs.ORDER.map(e => `<button class="chip" type="button" data-eng="${e}">${CymOptDefs.ENGINES[e].name}</button>`).join('');
+      { html: '<span class="lbl">Music visuals</span><div class="presets" id="cyMusVis"></div>', init: el => {
+        const VIS = [['rd', 'Living Geometry'], ['fluid', 'Liquid Light'], ['kal', 'Kaleidoscope'], ['scope', 'Oscilloscope'], ['swarm', 'Particles'], ['attr', 'Strange Attractors'], ['vector', 'Vector Dreamscape'], ['odyssey', 'Particle Odyssey'], ['plasma', 'Plasma Ball'], ['opart', 'Op-Art Pulse']];
+        el.querySelector('#cyMusVis').innerHTML = VIS.map(([v, n]) => `<button class="chip" type="button" data-env="${v}">${n}</button>`).join('') + CymOptDefs.ORDER.map(e => `<button class="chip" type="button" data-eng="${e}">${CymOptDefs.ENGINES[e].name}</button>`).join('');
+        el.querySelectorAll('[data-env]').forEach(b => b.addEventListener('click', () => { L.env = b.dataset.env; changed('env'); }));
         el.querySelectorAll('[data-eng]').forEach(b => b.addEventListener('click', () => setEngine(b.dataset.eng))); },
-        refresh: el => el.querySelectorAll('[data-eng]').forEach(b => b.setAttribute('aria-pressed', String(L.env === 'optic' && L.optic.engine === b.dataset.eng))) },
+        refresh: el => { el.querySelectorAll('[data-env]').forEach(b => b.setAttribute('aria-pressed', String(L.env === b.dataset.env)));
+          el.querySelectorAll('[data-eng]').forEach(b => b.setAttribute('aria-pressed', String(L.env === 'optic' && L.optic.engine === b.dataset.eng))); } },
       { html: '<p class="note">Liquid: Faraday waves in a shaken dish. Volumetric: standing sound waves inside a space. Chladni: sand on a vibrating plate. Patterns come out of the physics; none are drawn from templates.</p>' }
     ]],
     ['Liquid', [
@@ -1080,7 +1082,7 @@ const CymLab = (() => {
       { s: 'look.lightEl', l: 'Light height', min: 5, max: 90, step: 1, f: 'deg' },
       { c: 'look.bg', l: 'Background', o: [['night', 'Night'], ['void', 'Void'], ['deep', 'Deep water'], ['dawn', 'Dawn'], ['lab', 'Laboratory']] }
     ]],
-    ['Optical Laboratory', [
+    ['Artwork', [
       { html: '<p class="note warnc">Optical art can produce strong perceptual effects (apparent motion, shimmer, afterimages) even with no flashing, and some people are sensitive to striped or high-contrast patterns. Use the comfort settings below; they reduce the effects but cannot guarantee safety. Pause or look away at once if anything feels wrong. Flicker stays off here unless you turn it on.</p>' },
       { html: '<span class="lbl">Variation</span><div class="presets" id="cyOptVar"></div>', init: el => { el._var = true; }, refresh: el => {
         const O = L.optic, d = CymOptDefs.ENGINES[O.engine], box = el.querySelector('#cyOptVar'), key = O.engine + d.variants.length;
@@ -1392,7 +1394,7 @@ const CymLab = (() => {
   function renderFile() { const c = $('#cyFileCtl'); if (c) c.hidden = !(CymAudio.file && L.audio.source === 'file'); }
   function buildPresetCards() {
     const box = $('#cyPresets'); if (!box || box.childElementCount) { renderMine(); return; }
-    for (const [g, title] of [['music', 'For music'], ['optic', 'Optical Laboratory'], ['explore', 'Explore']]) {
+    for (const [g, title] of [['music', 'For music'], ['explore', 'Explore']]) {
       const h = document.createElement('p'); h.className = 'lbl cygroup'; h.textContent = title; box.append(h);
       PRESETS.filter(p => p.group === g).forEach(p => { const b = document.createElement('button'); b.type = 'button'; b.className = 'rset'; b.innerHTML = `<strong>${p.name}</strong><span>${p.note}</span>`;
         b.addEventListener('click', () => { applyPreset(p); toast(p.name); }); box.append(b); });
