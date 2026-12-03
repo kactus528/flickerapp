@@ -20,7 +20,7 @@ const CymLab = (() => {
     scope: { delay: 2.5, trail: 36, gain: 1, stereo: true, width: 2.5 },
     swarm: { mode: 'field', count: 16384, speed: 1, k1: 1, k2: 1, k3: 1 },
     attr: { system: 'lorenz', count: 16384, speed: 1, mod: 1 },
-    opart: { spokes: 96, mode: 'day', split: 0.8, contrast: 0.85, speed: 0.4, react: 1, twist: 0, warp: 1, pulse: 1, thin: 0.5 },
+    opart: { style: 'rays', grow: 0.3, fork: 0.3, cycle: true, hold: 4, spokes: 96, mode: 'day', split: 0.8, contrast: 0.85, speed: 0.4, react: 1, twist: 0, warp: 1, pulse: 1, thin: 0.5 },
     plasma: { count: 24, palette: 'classic', wander: 1, crackle: 1, thick: 1, beat: 1, glass: 1, branches: true },
     odyssey: { count: 16384, travel: 0, musicTravel: false, change: 'music', every: 40, scale: 1, cohesion: 1, turb: 1, shock: 1, orbit: 0.35, dust: true, size: 1, palette: 'psychedelic',
       kinds: { temple: true, garden: true, leviathan: true, arch: true, well: true, forest: true } },
@@ -110,6 +110,8 @@ const CymLab = (() => {
       cfg: { env: 'vector', vector: { palette: 'sunset', travel: 0.5, musicTravel: true }, ...M_VIS(), look: { glow: 0.4, bg: 'void' }, view: { yaw: 0, pitch: 0 } } },
     { group: 'music', name: 'Op-Art Pulse', note: 'A starburst of thin rays with split-color fringes. Bass sends pulses rippling outward through it, beats flare the colors apart, mids twist the rays, treble sharpens them. Nothing rotates.',
       cfg: { env: 'opart', opart: { mode: 'day' }, ...M_VIS(), look: { glow: 0.2, bg: 'void' }, view: { yaw: 0, pitch: 0 } } },
+    { group: 'music', name: 'Op-Art Mitosis', note: 'Straight lines grow outward from the center, splitting into two again and again until they fill the circle, then fade and grow again; louder music grows them faster. Bass thickens the lines, beats flare the color fringes and push the growth.',
+      cfg: { env: 'opart', opart: { style: 'mitosis', mode: 'day', spokes: 8, split: 1.4, contrast: 0.9, thin: 0.5 }, ...M_VIS(), look: { glow: 0.2, bg: 'void' }, view: { yaw: 0, pitch: 0 } } },
     { group: 'music', name: 'Plasma Ball', note: 'A glass sphere of crawling lightning. Each filament answers to its own slice of the spectrum, the bass swells the core, beats fork new lightning. In VR, bring a controller to the glass and the filaments reach for it.',
       cfg: { env: 'plasma', plasma: { palette: 'classic' }, ...M_VIS(), look: { glow: 0.5, bg: 'void' }, view: { yaw: 0, pitch: 0.12 } } },
     { group: 'music', name: 'Particle Odyssey', note: 'Enormous structures (temples, gardens, leviathans, impossible architecture, gravity wells, crystal forests) built from particles by the music and torn down when it changes. You stay still; the structures come to you.',
@@ -626,7 +628,7 @@ const CymLab = (() => {
     fluid: [['Classic pour', { force: 1, swirl: 1, fade: 0.35, ink: 1 }], ['Long trails', { force: 0.7, swirl: 1.8, fade: 0.12, ink: 1.2 }], ['Splashes', { force: 1.7, swirl: 0.6, fade: 0.6, ink: 1.1 }], ['Whirlpools', { force: 0.6, swirl: 2.8, fade: 0.2, ink: 1 }]],
     kal: [['Liquid Light ×8', { src: 'fluid', n: 8, rec: false }], ['Living Geometry ×6, nested', { src: 'rd', n: 6, rec: true }], ['Oscilloscope ×10', { src: 'scope', n: 10, rec: false }], ['Liquid Light ×12, nested', { src: 'fluid', n: 12, rec: true }], ['Living Geometry ×5', { src: 'rd', n: 5, rec: false }]],
     scope: [['Classic', { delay: 2.5, trail: 36 }], ['Tight knots', { delay: 0.8, trail: 24 }], ['Wide sculpture', { delay: 5, trail: 40 }], ['Ribbons', { delay: 9, trail: 60 }]],
-    opart: [['Daylight', { mode: 'day', twist: 0, warp: 1, spokes: 96 }], ['Night glow', { mode: 'night', twist: 0, warp: 1, spokes: 96 }], ['Spiral', { mode: 'day', twist: 0.6, warp: 0.6, spokes: 80 }], ['Fingerprint', { mode: 'day', twist: 0, warp: 2.4, spokes: 140 }], ['Night spiral', { mode: 'night', twist: -0.6, warp: 0.8, spokes: 72 }]],
+    opart: [['Mitosis', { style: 'mitosis', mode: 'day', spokes: 8, split: 1.4 }], ['Mitosis night', { style: 'mitosis', mode: 'night', spokes: 8, split: 1.4 }], ['Daylight', { style: 'rays', mode: 'day', twist: 0, warp: 1, spokes: 96 }], ['Night glow', { style: 'rays', mode: 'night', twist: 0, warp: 1, spokes: 96 }], ['Spiral', { style: 'rays', mode: 'day', twist: 0.6, warp: 0.6, spokes: 80 }], ['Fingerprint', { style: 'rays', mode: 'day', twist: 0, warp: 2.4, spokes: 140 }], ['Night spiral', { style: 'rays', mode: 'night', twist: -0.6, warp: 0.8, spokes: 72 }]],
     vector: [['Everything', { grid: true, wall: true, ribbons: true, shapes: true, tunnel: true }], ['Tunnel', { grid: true, wall: false, ribbons: false, shapes: false, tunnel: true }], ['Spectrum wall', { grid: true, wall: true, ribbons: false, shapes: false, tunnel: false }], ['Ribbons and shapes', { grid: true, wall: false, ribbons: true, shapes: true, tunnel: false }]]
   };
   // Frequency lights: every particle answers to one frequency and goes dark when it isn't in the music.
@@ -861,15 +863,21 @@ const CymLab = (() => {
     ], () => L.env === 'attr'],
     ['Op-Art Pulse', [
       { html: '<p class="note">A starburst of thin rays, each split into colored fringes. Bass sends pulses rippling outward, beats flare the colors apart, mids twist the rays and treble sharpens them. High-contrast stripes are the patterns most likely to bother people sensitive to them; lower the contrast if it feels like too much.</p>' },
+      { c: 'opart.style', l: 'Style', o: [['rays', 'Bending rays'], ['mitosis', 'Mitosis (straight lines that fork)']] },
       { c: 'opart.mode', l: 'Look', o: [['day', 'Daylight (pale ground)'], ['night', 'Night (glowing on black)']] },
-      { s: 'opart.spokes', l: 'Rays', min: 24, max: 200, step: 1, f: 'n' },
+      { s: 'opart.spokes', l: 'Rays', min: 24, max: 200, step: 1, f: 'n', when: () => L.opart.style !== 'mitosis' },
+      { s: 'opart.spokes', l: 'Line density', min: 4, max: 40, step: 1, f: 'n', when: () => L.opart.style === 'mitosis', note: 'How closely the lines sit; they fork whenever the gap between them would double.' },
+      { s: 'opart.grow', l: 'Growth speed', min: 0, max: 1.5, step: 0.01, f: 'x', when: () => L.opart.style === 'mitosis' && L.opart.cycle, note: 'How fast the lines grow outward and split. Louder music grows faster.' },
+      { s: 'opart.fork', l: 'Fork length', min: 0.08, max: 0.8, step: 0.01, f: 'x', when: () => L.opart.style === 'mitosis' },
+      { t: 'opart.cycle', l: 'Grow, hold, fade and grow again', when: () => L.opart.style === 'mitosis', note: 'Off: the full pattern stays, pulsing with the music.' },
+      { s: 'opart.hold', l: 'Hold when fully grown', min: 0, max: 30, step: 0.5, f: 's', when: () => L.opart.style === 'mitosis' && L.opart.cycle },
       { s: 'opart.thin', l: 'Line thinness', min: 0, max: 1, step: 0.01, f: 'pct' },
       { s: 'opart.split', l: 'Color split', min: 0, max: 2.5, step: 0.01, f: 'x' },
       { s: 'opart.contrast', l: 'Contrast', min: 0.2, max: 1, step: 0.01, f: 'pct' },
-      { s: 'opart.warp', l: 'Bending', min: 0, max: 3, step: 0.01, f: 'x' },
-      { s: 'opart.twist', l: 'Spiral twist', min: -1.5, max: 1.5, step: 0.01, f: 'x' },
-      { s: 'opart.pulse', l: 'Pulse ripples', min: 0, max: 2, step: 0.01, f: 'x' },
-      { s: 'opart.speed', l: 'Ripple speed', min: 0, max: 1.5, step: 0.01, f: 'x' },
+      { s: 'opart.warp', l: 'Bending', min: 0, max: 3, step: 0.01, f: 'x' , when: () => L.opart.style !== 'mitosis' },
+      { s: 'opart.twist', l: 'Spiral twist', min: -1.5, max: 1.5, step: 0.01, f: 'x' , when: () => L.opart.style !== 'mitosis' },
+      { s: 'opart.pulse', l: 'Pulse ripples', min: 0, max: 2, step: 0.01, f: 'x' , when: () => L.opart.style !== 'mitosis' },
+      { s: 'opart.speed', l: 'Ripple speed', min: 0, max: 1.5, step: 0.01, f: 'x' , when: () => L.opart.style !== 'mitosis' },
       { s: 'opart.react', l: 'Reaction to the music', min: 0, max: 2, step: 0.01, f: 'x' }
     ], () => L.env === 'opart'],
     ['Plasma Ball', [

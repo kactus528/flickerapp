@@ -693,15 +693,46 @@ const CymVis = (() => {
   const OP_FS = `#version 300 es
   precision highp float; in vec2 vP; out vec4 o;
   uniform float uN, uSplit, uThin, uContrast, uRing, uBass, uTwist, uWarp, uWarpPh, uLightMul, uPulse; uniform int uDay; uniform vec3 uRim, uC0, uC1, uC2;
+  uniform int uStyle; uniform float uZ, uFork, uHW, uFD, uGrowR, uAlpha;
   ${CymChroma.glsl(true)}
   float ln(float ph, float fw, float k) {
     float v = pow(0.5 + 0.5 * cos(ph), k), avg = 0.56 / sqrt(k);
     return mix(avg, v, clamp(1.4 - fw * sqrt(k) / 5.0, 0.0, 1.0));
   }
+  // Mitosis: straight rays that fork into straight Ys. In octave n of the radius (n = floor(log2 r) + 5, from the
+  // innermost 1/32 out to the rim) there are uN * 2^n rays, so the spacing stays even all the way out; just past the
+  // start of each octave every ray forks into a straight Y. Everything beyond the growth front uGrowR is not there yet.
+  const float PI = 3.14159265;
+  float segD(vec2 p, vec2 a, vec2 b) { vec2 pa = p - a, ba = b - a; return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0)); }
+  vec2 pol(float r, float a) { return vec2(cos(a), sin(a)) * r; }
+  float mitoCov(vec2 p, float px) {
+    float r = max(length(p), 1e-4), th = atan(p.y, p.x), u = log2(r) - uZ + 5.0, n = max(floor(u), 0.0), f = u - n;
+    float N = uN * exp2(n), dc = 2.0 * PI / N, rs = exp2(n + uZ - 5.0), re = exp2(n + uZ - 5.0 + uFork), i = floor(th / dc), d = 1e9;
+    bool fork = f < uFork && u >= 1.0;
+    for (int k = -1; k <= 1; k++) {
+      float ci = i + float(k), ac = (ci + 0.5) * dc, ap = (floor(ci * 0.5) + 0.5) * 2.0 * dc;
+      d = min(d, fork ? segD(p, pol(rs, ap), pol(re, ac)) : r * abs(sin(th - ac)));
+    }
+    float cov = 1.0 - smoothstep(uHW - px, uHW + px, d), sp = r * dc;
+    cov = mix(clamp(2.0 * uHW / max(sp, 1e-5), 0.0, 1.0), cov, smoothstep(2.0 * px, 4.0 * px, sp));   // too dense to draw: its average
+    return cov * smoothstep(uGrowR + px * 2.0, uGrowR - px * 2.0, r) * uAlpha;                      // not grown yet
+  }
+  vec2 rotp(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - s * p.y, s * p.x + c * p.y); }
   void main() {
     float r = length(vP);
     if (r > 1.06) discard;
     if (r > 1.0) { o = vec4(uRim * (0.6 + 0.4 * smoothstep(1.06, 1.0, r)) * uLightMul, 1.0); return; }
+    if (uStyle == 1) {
+      float px = length(fwidth(vP)) * 0.7, sh = uFD / max(r, 1e-3);   // the fringes: the same lines a hair to either side
+      float m1 = mitoCov(rotp(vP, sh), px), m0 = mitoCov(vP, px), m2 = mitoCov(rotp(vP, -sh), px);
+      vec3 cA = uC0, c0 = uC1, cB = uC2;
+      if (uChroma == 1) { float q = clamp(r, 0.0, 1.0); cF = r; cA = chroma(q, uBass, vec3(vP.x, 0.0, vP.y), vec3(0.0), vec3(0.0));
+        cF = r + 0.12; c0 = chroma(fract(q + 0.12), uBass, vec3(vP.x, 0.0, vP.y), vec3(0.0), vec3(0.0)); cF = r + 0.24; cB = chroma(fract(q + 0.24), uBass, vec3(vP.x, 0.0, vP.y), vec3(0.0), vec3(0.0)); }
+      float tip = exp(-pow((r - uGrowR) / 0.025, 2.0)) * m0 * 1.5;   // the growing tips glow
+      vec3 lit = (cA * m1 + c0 * m0 + cB * m2) * uContrast + c0 * tip * (uDay == 1 ? 0.0 : 1.0), col;
+      if (uDay == 1) col = vec3(0.86, 0.9, 0.97) * clamp(1.0 - lit, 0.0, 1.0); else col = lit * 1.15;
+      o = vec4(col * smoothstep(1.0, 0.985, r) * uLightMul, 1.0); return;
+    }
     float rr = max(r * (1.0 - 0.07 * uBass), 1e-3), th = atan(vP.y, vP.x);
     float B = uWarp * (2.2 * sin(3.0 * th + uWarpPh) * rr + 0.9 * sin(5.0 * th - uWarpPh * 0.7 + rr * 3.0) * rr)
             + uTwist * uN * 0.12 * log(rr)
@@ -724,7 +755,7 @@ const CymVis = (() => {
   }`;
   let opProg = null, opVao = null;
   class OpArt {
-    constructor(gl) { this.gl = gl; this.ring = 0; this.wph = 0; this.bass = 0; this.flare = 0; this.twist = 0; this.thin = 0.5; }
+    constructor(gl) { this.gl = gl; this.ring = 0; this.wph = 0; this.bass = 0; this.flare = 0; this.twist = 0; this.thin = 0.5; this.kick = 0; this.gL = -5.2; this.alpha = 1; this.ph = 'grow'; }
     update(dt, F, P, pal) {
       dt = Math.min(0.05, dt); const e = F.e, lvl = F.level || 0, re = P.react ?? 1, k = 1 - Math.exp(-dt / 0.15);
       this.bass += (e[0] * re - this.bass) * k;
@@ -734,6 +765,14 @@ const CymVis = (() => {
       this.wph += dt * (0.05 + e[2] * 0.25 * re);
       this.twist += ((P.twist ?? 0) + (e[2] - 0.5) * 0.25 * re - this.twist) * (1 - Math.exp(-dt / 0.8));
       this.thin += (Math.min(1, (P.thin ?? 0.5) + e[3] * 0.25 * re) - this.thin) * (1 - Math.exp(-dt / 0.3));
+      // mitosis: the lines grow outward an octave at a time (log2 of the front's radius), splitting as they go; beats
+      // push the growth forward a little, eased in. Grown to the rim: hold, fade gently, grow again.
+      if (F.beat) this.kick += 0.08 * re;
+      const kd = this.kick * (1 - Math.exp(-dt / 0.25)); this.kick -= kd;
+      if (P.cycle === false) { this.gL = 0.2; this.alpha = 1; this.ph = 'grow'; }
+      else if (this.ph === 'grow') { this.gL += dt * (P.grow ?? 0.3) * (0.25 + lvl * 1.5) + kd; if (this.gL > 0.1) { this.ph = 'hold'; this.ht = 0; } }
+      else if (this.ph === 'hold') { this.ht += dt; if (this.ht > (P.hold ?? 4)) this.ph = 'fade'; }
+      else { this.alpha -= dt / 1.5; if (this.alpha <= 0) { this.alpha = 1; this.gL = -5.2; this.ph = 'grow'; } }
       this.pal = pal; this.P = P;
     }
     draw(R, view, VP, V) {
@@ -744,6 +783,8 @@ const CymVis = (() => {
       gl.uniformMatrix4fv(u.uVP, false, VP); gl.uniformMatrix4fv(u.uM, false, V.model);
       gl.uniform1f(u.uN, Math.round(P.spokes ?? 96)); gl.uniform1f(u.uSplit, (P.split ?? 1) * (0.55 + this.flare * 0.9)); gl.uniform1f(u.uThin, this.thin); gl.uniform1f(u.uContrast, P.contrast ?? 0.85);
       gl.uniform1f(u.uRing, this.ring); gl.uniform1f(u.uBass, this.bass); gl.uniform1f(u.uTwist, this.twist); gl.uniform1f(u.uWarp, P.warp ?? 1); gl.uniform1f(u.uWarpPh, this.wph); gl.uniform1f(u.uPulse, P.pulse ?? 1);
+      gl.uniform1i(u.uStyle, P.style === 'mitosis' ? 1 : 0); gl.uniform1f(u.uZ, 0.0); gl.uniform1f(u.uGrowR, Math.pow(2, this.gL)); gl.uniform1f(u.uAlpha, Math.max(0, this.alpha)); gl.uniform1f(u.uFork, P.fork ?? 0.3);
+      gl.uniform1f(u.uHW, 0.0022 * (0.6 + (1 - this.thin) * 1.2) * (1 + this.bass * 0.5)); gl.uniform1f(u.uFD, 0.0038 * (P.split ?? 0.8) * (0.7 + this.flare * 1.2));
       gl.uniform1i(u.uDay, P.mode === 'night' ? 0 : 1); gl.uniform1f(u.uLightMul, V.lightMul); gl.uniform3fv(u.uRim, [0.09, 0.1, 0.13]);
       gl.uniform3fv(u.uC0, [1, 0, 0]); gl.uniform3fv(u.uC1, [0, 1, 0]); gl.uniform3fv(u.uC2, [0, 0, 1]);
       gl.bindVertexArray(opVao); gl.drawArrays(gl.TRIANGLES, 0, 6); gl.bindVertexArray(null);
