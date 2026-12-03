@@ -53,3 +53,15 @@
 .cyc-meter { flex: 0 0 48px; height: 8px; border-radius: 4px; background: rgba(255,255,255,0.08); overflow: hidden; }
 .cyc-meter b { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #57f2ff, #ff4fd8); }
 .cyc-m3 { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 14px; }
+/* Optical Laboratory */
+.opsec { border-top: 1px solid var(--line); padding-top: 6px; margin-top: 8px; }
+.ophead { display: flex; justify-content: space-between; align-items: center; font-weight: 600; margin-bottom: 4px; }
+.oprow { margin: 6px 0 10px; }
+.oprow input[type=range] { width: 100%; }
+.opl { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 0.9rem; }
+.opl label { text-transform: none; letter-spacing: 0; }
+.oplock { font-size: 0.75rem; color: var(--muted); display: inline-flex; gap: 3px; align-items: center; margin-left: auto; }
+.oprst { padding: 2px 8px; min-height: 0; }
+.opbtns { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.opsig div { display: flex; align-items: center; gap: 8px; font-size: 0.8rem; color: var(--muted); }
+.opsig span { flex: 0 0 11em; } .opsig .cyc-meter { flex: 1; }

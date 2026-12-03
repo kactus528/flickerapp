@@ -187,14 +187,16 @@ const CymAudio = (() => {
     const peaks = [];
     for (const c of cand) { if (peaks.length >= 12) break; if (peaks.every(q => Math.abs(q.f - c.f) > Math.max(3 * binHz(), 0.06 * Math.min(q.f, c.f)))) peaks.push(c); }
     A.bandDb = BANDS.map(([f1, f2]) => { let e = 0, n = 0; for (let i = Math.max(1, Math.floor(f1 / binHz())); i < Math.min(FFT / 2 - 1, Math.ceil(f2 / binHz())); i++) { e += Math.pow(10, mag[i] / 10); n++; } return 10 * Math.log10(e / Math.max(1, n) + 1e-20); });
-    if (anL) { anL.getFloatTimeDomainData(A.tdL); anR.getFloatTimeDomainData(A.tdR); }
+    if (anL) { anL.getFloatTimeDomainData(A.tdL); anR.getFloatTimeDomainData(A.tdR);
+      // a mono source arrives on the left only: give the right channel the same signal so both sides respond
+      let l = 0, r = 0; for (let i = 0; i < 2048; i += 8) { l += A.tdL[i] * A.tdL[i]; r += A.tdR[i] * A.tdR[i]; } A.mono = r < l * 1e-4; if (A.mono) A.tdR.set(A.tdL); }
     // each channel's own spectrum, 128 log bands from 40 Hz to 16 kHz (dB): the left and right halves of Nervous System
     if (anL) {
       if (!A.stL) { A.stL = new Float32Array(128); A.stR = new Float32Array(128); A._fl = new Float32Array(1024); A._fr = new Float32Array(1024); }
       anL.getFloatFrequencyData(A._fl); anR.getFloatFrequencyData(A._fr); const hz = ctx.sampleRate / 2048;
       for (let b = 0; b < 128; b++) {
         const i1 = Math.max(1, Math.round(40 * Math.pow(400, b / 128) / hz)), i2 = Math.max(i1, Math.min(1023, Math.round(40 * Math.pow(400, (b + 1) / 128) / hz)));
-        let l = -200, r = -200; for (let i = i1; i <= i2; i++) { l = Math.max(l, A._fl[i]); r = Math.max(r, A._fr[i]); } A.stL[b] = l; A.stR[b] = r;
+        let l = -200, r = -200; for (let i = i1; i <= i2; i++) { l = Math.max(l, A._fl[i]); r = Math.max(r, A._fr[i]); } A.stL[b] = l; A.stR[b] = A.mono ? l : r;
       }
     }
     // 256 log-spaced bands from 30 Hz to 16 kHz, in dB (the strongest FFT bin in each): one per group of particles

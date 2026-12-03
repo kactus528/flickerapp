@@ -18,7 +18,7 @@ s = put(s, 'home', '    <div id="homeTrain"', '''
     </div>
 ''')
 s = put(s, 'screen', '  <section class="screen" data-screen="journal"', '\n' + src('lab.html'))
-js = '\n'.join(src(f) for f in ['audio.js', 'bridge.js', 'gl.js', 'chroma.js', 'sim.js', 'render.js', 'vis.js', 'lab.js']) + '\nCymLab.setup();\n'
+js = '\n'.join(src(f) for f in ['audio.js', 'bridge.js', 'gl.js', 'chroma.js', 'sim.js', 'render.js', 'vis.js', 'optic.js', 'lab.js']) + '\nCymLab.setup();\n'
 s = re.sub(r'<!--CYM:js-->.*?<!--/CYM:js-->\n?', '', s, flags=re.S)
 i = s.rindex('</script>') + len('</script>')
 s = s[:i] + '\n<!--CYM:js--><script>\n' + js + '</script><!--/CYM:js-->' + s[i:]

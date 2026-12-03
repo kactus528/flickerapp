@@ -29,11 +29,14 @@ const CymLab = (() => {
     vector: { palette: 'psychedelic', travel: 0, musicTravel: false, spin: 0, grid: true, wall: true, ribbons: true, shapes: true, tunnel: true },
     perf: { res: 256, quality: 'auto', diag: false },
     chroma: CymChroma.DEF(),
+    optic: CymOptDefs.DEF(),
+    sig: { gain: 0, floor: -200, range: 40, curve: 1, att: 15, rel: 220, min: 0, max: 1, sens: 1, norm: true },
+    clock: { mode: 'auto', bpm: 120, mult: 1, nudge: 0 },
     spark: { on: false, assign: 'random', range: 30, gain: 1 }
   };
   const clone = o => JSON.parse(JSON.stringify(o));
-  const VIS_ENVS = ['rd', 'fluid', 'kal', 'scope', 'swarm', 'attr', 'vector', 'odyssey', 'plasma', 'opart'], WIN_ENVS = ['rd', 'fluid', 'kal', 'opart'];
-  const ENV_NAMES = { liquid: 'Liquid', volume: 'Volume', plate: 'Chladni plate', rd: 'Living Geometry', fluid: 'Liquid Light', kal: 'Kaleidoscope', scope: 'Oscilloscope', swarm: 'Particles', attr: 'Strange Attractor', vector: 'Vector Dreamscape', odyssey: 'Particle Odyssey', plasma: 'Plasma Ball', opart: 'Op-Art Pulse' };
+  const VIS_ENVS = ['rd', 'fluid', 'kal', 'scope', 'swarm', 'attr', 'vector', 'odyssey', 'plasma', 'opart', 'optic'], WIN_ENVS = ['rd', 'fluid', 'kal', 'opart'];
+  const ENV_NAMES = { liquid: 'Liquid', volume: 'Volume', plate: 'Chladni plate', rd: 'Living Geometry', fluid: 'Liquid Light', kal: 'Kaleidoscope', scope: 'Oscilloscope', swarm: 'Particles', attr: 'Strange Attractor', vector: 'Vector Dreamscape', odyssey: 'Particle Odyssey', plasma: 'Plasma Ball', opart: 'Op-Art Pulse', optic: 'Optical Laboratory' };
   const isVis = () => VIS_ENVS.includes(L.env);
   const merge = (a, b) => { for (const k in b) { if (b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && a[k] && typeof a[k] === 'object') merge(a[k], b[k]); else a[k] = b[k]; } return a; };
   const L = merge(clone(DEF), store.get('gf-cym-last') || {});
@@ -131,7 +134,7 @@ const CymLab = (() => {
       cfg: { env: 'liquid', liquid: { fluid: 'mercury', size: 220, depth: 6, shape: 'hexagon', accel: 1.2, scale: 0.25 }, audio: { source: 'gen', pitch: 96 }, look: { mat: 1, bg: 'dawn', height: 1.6 }, view: { mag: 5, pitch: 0.28 } } },
     { group: 'explore', name: 'First Resonance', note: 'A sphere of air half a metre across, driven at its first resonance. Glowing particles gather on the pressure nodes.',
       cfg: { env: 'volume', volume: { shape: 'sphere', size: 0.5, vis: 'particles', q: 40 }, audio: { source: 'gen', pitch: 227.3 }, couple: { mode: 'dominant' }, look: { tint: '#7fe8ff', glow: 0.6, bg: 'void' } } },
-    { group: 'explore', name: 'Harmonic Interference', note: 'Two tones a fifth apart (200 and 300 Hz) shake a square dish at once. Their patterns interfere instead of taking turns.',
+    { group: 'explore', name: 'Interfering Fifths', note: 'Two tones a fifth apart (200 and 300 Hz) shake a square dish at once. Their patterns interfere instead of taking turns.',
       cfg: { env: 'liquid', liquid: { fluid: 'water', size: 110, shape: 'square', accel: 1.8, scale: 0.25 }, audio: { source: 'gen', pitch: 200, beat: 100, gmode: 'mono' }, couple: { mode: 'polyphonic' }, look: { mat: 8, qty: 0, contours: true, bg: 'lab' } } },
     { group: 'explore', name: 'Bioluminescent Waters', note: 'A dark pool that glows where the water moves fastest. The tone glides slowly; breathe with the light.',
       cfg: { env: 'liquid', liquid: { fluid: 'water', size: 150, depth: 5, shape: 'circle', accel: 1.4, scale: 0.25 }, audio: { source: 'gen', pitch: 180 }, look: { mat: 3, tint: '#3dffcf', glow: 0.8, bg: 'void' }, med: { sweep: 'glide', lo: 150, hi: 260, period: 120, breath: true } } },
@@ -144,6 +147,9 @@ const CymLab = (() => {
     { group: 'explore', name: 'Chladni Sand', note: 'A steel plate driven from its center. Sand bounces off the moving parts and collects on the lines that stay still.',
       cfg: { env: 'plate', plate: { material: 'steel', size: 240, thick: 1, shape: 'square', q: 60 }, audio: { source: 'gen', pitch: 520 }, look: { mat: 9, bg: 'lab' } } }
   ];
+  // the Optical Laboratory's factory presets: flicker stays off, the music drives the art
+  for (const op of CymOptLab.PRESETS) PRESETS.push({ group: 'optic', name: op.name, note: op.note,
+    cfg: Object.assign({}, op.cfg, M_VIS(), { look: { glow: 0.2, bg: 'void' }, view: { yaw: 0, pitch: 0 } }) });
   function applyPreset(p) {
     const keepPerf = clone(L.perf), keepFlick = { on: false };
     // Your own sound wins: while a song (or the microphone) is playing, presets change the scene and keep the audio.
@@ -191,6 +197,7 @@ const CymLab = (() => {
     if (e === 'swarm' || e === 'attr' || e === 'odyssey') { const want = Math.min(L[e].count, parts); if (o && Math.abs(o.count - want) > 2048) { o = null; } if (!o) o = e === 'swarm' ? new CymVis.Swarm(gl, want) : e === 'odyssey' ? new CymVis.Odyssey(gl, want) : new CymVis.Attractor(gl, want); }
     if (!o && e === 'plasma') o = new CymVis.Plasma(gl);
     if (!o && e === 'opart') o = new CymVis.OpArt(gl);
+    if (!o && e === 'optic') o = new CymOptLab.Optic(gl);
     if (!o) o = e === 'rd' ? new CymVis.RD(gl, 256) : e === 'fluid' ? new CymVis.Fluid(gl, 128, 256) : e === 'kal' ? new CymVis.Kaleido(gl) : e === 'scope' ? new CymVis.Scope(gl) : new CymVis.Vector(gl);
     visObjs[e] = o; return o;
   }
@@ -275,6 +282,8 @@ const CymLab = (() => {
     const hc = Math.max(0, Math.min(1, (Math.log2(A.centroid || 500) - Math.log2(150)) / Math.log2(5000 / 150)));
     live.hue = (live.hue ?? 0.5) + (0.45 + hc * 0.55 - (live.hue ?? 0.5)) * Math.min(1, dt * 1.5);
     const F = features(A, src, dt);
+    F.genOn = src === 'gen'; F.sig = CymSig.update(A, F, dt, L.sig); CymClock.update(dt, F, L.clock);
+    F.head = live.head; F.stick = live.stick; F.qi = qi; F.chroma = L.chroma;
     CymChroma.update(gl, dt, F, A, L.chroma);
     CymChroma.spark(gl, dt, A, sparkOK() ? L.spark : null);
     const cpal = L.chroma.on ? CymChroma.pal4() : null;
@@ -440,7 +449,7 @@ const CymLab = (() => {
     if (L.view.spin && !cam.dragging && !live.paused) L.view.yaw += L.view.spin * dt;
     const cy = Math.cos(L.view.pitch);
     let eye = [cam.tx + dist * cy * Math.sin(L.view.yaw), cam.ty + dist * Math.sin(L.view.pitch) + 0.02 / mag, cam.tz + dist * cy * Math.cos(L.view.yaw)], look = [cam.tx, cam.ty, cam.tz];
-    if (L.env === 'vector' || L.env === 'odyssey') { eye = [0, 0, 0.6]; look = [eye[0] - Math.sin(L.view.yaw) * cy, eye[1] + Math.sin(L.view.pitch), eye[2] - Math.cos(L.view.yaw) * cy]; }
+    if (L.env === 'vector' || L.env === 'odyssey' || opticWorld()) { eye = [0, 0, 0.6]; look = [eye[0] - Math.sin(L.view.yaw) * cy, eye[1] + Math.sin(L.view.pitch), eye[2] - Math.cos(L.view.yaw) * cy]; }
     const view = { view: M.look(eye, look, [0, 1, 0]), proj: M.persp(0.75, w / h, Math.max(1e-4, dist * 0.02), 60), eye, pxScale: h / (2 * Math.tan(0.375)) };
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     R.draw(view, frameDesc(M.ident(), 1, light));
@@ -515,7 +524,8 @@ const CymLab = (() => {
     else if (vr.kind === 'object') { vr.anchor = [p.x + fx * 0.75, p.y - 0.1, p.z + fz * 0.75]; vr.size = 0.3; }             // a sculpture in front of you
     else { vr.anchor = [p.x + fx * 0.5, p.y - 0.32, p.z + fz * 0.5]; vr.size = 0.18 * Math.max(1, L.view.mag) ** 0.5; }
   }
-  const vrKind = () => WIN_ENVS.includes(L.env) ? 'window' : L.env === 'vector' || L.env === 'odyssey' ? 'world' : ['scope', 'swarm', 'attr', 'plasma'].includes(L.env) ? 'object' : 'table';
+  const opticWorld = () => L.env === 'optic' && (L.optic.engine === 'forest' || L.optic.present !== 'flat');
+  const vrKind = () => L.env === 'optic' ? (opticWorld() ? 'world' : 'window') : WIN_ENVS.includes(L.env) ? 'window' : L.env === 'vector' || L.env === 'odyssey' ? 'world' : ['scope', 'swarm', 'attr', 'plasma'].includes(L.env) ? 'object' : 'table';
   function xrFrame(now, frame) {
     if (!xr) return;
     xr.requestAnimationFrame(xrFrame);
@@ -541,6 +551,8 @@ const CymLab = (() => {
   }
   function handleInput(frame, pose, dt) {
     vr.rays = []; let hands = []; const invM = M.inv(M.trs(vr.anchor, vr.rot, vr.size)); vr.touch = [];
+    { const hp = pose.transform.position, ho = pose.transform.orientation, fw = Q.rot([ho.x, ho.y, ho.z, ho.w], [0, 0, -1]);   // head: a modulation source, never a camera control
+      vr.head0 = vr.head0 || [hp.x, hp.y, hp.z]; live.head = { yaw: Math.atan2(-fw[0], -fw[2]), pitch: Math.asin(Math.max(-1, Math.min(1, fw[1]))), x: hp.x - vr.head0[0], y: hp.y - vr.head0[1] }; }
     for (const src of xr.inputSources) {
       if (!src.gripSpace || !src.gamepad) continue;
       const gp = frame.getPose(src.gripSpace, xrRef); if (!gp) continue;
@@ -556,6 +568,7 @@ const CymLab = (() => {
         if (!on && st.down) { const r = st.fired ? null : 'tap'; st.down = 0; return r; }
         return null; };
       const tg = hold(0);
+      if (side === 'right' && b.length) live.stick = [ax[2] || 0, -(ax[3] || 0)];
       if (side === 'left') vr.hudM = M.mul(M.trs(pos, q, 1), M.mul(M.trs([0, 0.045, 0.02], Q.axis([1, 0, 0], -1.0), 1), scaleM(0.085, 0.0425)));
       if (b[1]?.pressed) hands.push({ side, pos, q }); else vr.grabs.delete(side);
       // thumbstick click on either hand: stop any flashing at once
@@ -571,6 +584,7 @@ const CymLab = (() => {
         if (press(4)) { live.paused = !live.paused; toastVR(live.paused ? 'Paused' : 'Running'); }
         if (press(5)) { resetVR(pose); toastVR('View reset'); }
         if (tg === 'tap') toastVR(nextVariation());
+        else if (tg === 'hold' && L.env === 'optic') toastVR(opticMutate(0.35));
         else if (tg === 'hold') { const C = L.chroma, ids = CymChroma.allIds(), i = ids.indexOf(C.pal); C.pal = ids[(i + 1) % ids.length]; if (C.morph === 'journey') C.morph = 'off'; C.on = true; changed('chroma.pal'); toastVR(CymChroma.nameOf(C.pal, C)); }
       } else if (side === 'left') {
         const fy = -(ax[3] || 0), fx = ax[2] || 0;
@@ -579,6 +593,7 @@ const CymLab = (() => {
         if (Math.abs(fx) > 0.3) { const k = L.env === 'liquid' ? 'liquid' : null; if (k) { L.liquid.accel = Math.max(0, Math.min(4, L.liquid.accel + fx * dt * 0.6)); } else CymCouple.P.strength = L.couple.strength = Math.max(0, Math.min(3, L.couple.strength + fx * dt * 0.6)); }
         if (press(4)) { const sp = [1, 0.5, 0.25, 0.1], i = sp.indexOf(L.view.speed); L.view.speed = sp[(i + 1) % sp.length]; toastVR('Speed ×' + L.view.speed); }
         if (tg === 'tap') { const cur = PRESETS.find(p => p.name === L.preset), grp = PRESETS.filter(p => p.group === (cur?.group || (L.audio.source === 'gen' ? 'explore' : 'music'))), i = grp.indexOf(cur), nx = grp[(i + 1) % grp.length]; applyPreset(nx); toastVR(nx.name); }
+        else if (tg === 'hold' && L.env === 'optic') toastVR(opticDiscover());
         else if (tg === 'hold') { CymChroma.randomize(L.chroma); L.chroma.on = true; changed('chroma.custom'); toastVR('New palette'); }
       }
     }
@@ -638,8 +653,53 @@ const CymLab = (() => {
   // Frequency lights: every particle answers to one frequency and goes dark when it isn't in the music.
   const sparkOK = () => ['swarm', 'attr', 'odyssey'].includes(L.env) || (L.env === 'liquid' && L.look.mat === 7) || (L.env === 'volume' && L.volume.vis === 'particles') || (L.env === 'plate' && L.look.mat !== 8);
   const FL = ' · frequency lights';
+  // ---------- Optical Laboratory ----------
+  const optHist = { back: [], fwd: [], prev: null };
+  const optSnap = () => JSON.stringify({ optic: L.optic, chroma: L.chroma });
+  function optPush() { const sn = optSnap(); if (optHist.back[optHist.back.length - 1] !== sn) { optHist.back.push(sn); if (optHist.back.length > 40) optHist.back.shift(); } optHist.fwd = []; optHist.prev = sn; }
+  function optRestore(sn) { const o = JSON.parse(sn); L.optic = merge(CymOptDefs.DEF(), o.optic); L.chroma = o.chroma; changed('optic.restore'); CymChroma.ui.renderLibrary(); }
+  function optUndo() { if (!optHist.back.length) return toast('Nothing to undo'); optHist.fwd.push(optSnap()); optRestore(optHist.back.pop()); }
+  function optRedo() { if (!optHist.fwd.length) return toast('Nothing to redo'); optHist.back.push(optSnap()); optRestore(optHist.fwd.pop()); }
+  function optCompare() { if (!optHist.prev) return toast('Nothing to compare with yet'); const cur = optSnap(), p = optHist.prev; optHist.prev = cur; optRestore(p); toast('Showing the other version'); }
+  function setVariant(i) {
+    const O = L.optic, e = O.engine; O.v[e] = i;
+    if (e === 'moire') CymOptLab.MOIRE_VARIANT_TYPES[i].forEach((t, k) => O.p.moire['t' + k] = t);
+    changed('optic.v');
+  }
+  function setEngine(e) {
+    optPush(); if (L.env !== 'optic') { L.env = 'optic'; changed('env'); } L.optic.engine = e; changed('optic.engine');
+    if (!store.get('gf-optic-warned')) { store.set('gf-optic-warned', 1); toast('Optical art can cause strong visual effects even without flashing. If anything feels uncomfortable, look away or press Pause.'); }
+  }
+  function opticDiscover(seed) {
+    optPush(); seed = seed || (Math.floor(Math.random() * 1e9) + 1);
+    CymOptLab.discover(L.optic, L.chroma, seed); changed('optic.discover'); CymChroma.ui.renderLibrary(); return 'Discovered #' + seed;
+  }
+  function opticMutate(strength) {
+    optPush(); const seed = Math.floor(Math.random() * 1e9) + 1;
+    CymOptLab.mutate(L.optic, L.chroma, strength ?? L.optic.mutation ?? 0.3, seed); changed('optic.mutate'); return 'Mutated';
+  }
+  // Benchmark: shows each engine for a few seconds and records the frame rate (run it in the headset for real numbers)
+  async function opticBench() {
+    const out = [], keep = optSnap(), env = L.env, box = $('#cyOptBench');
+    for (const e of CymOptDefs.ORDER) {
+      const p = PRESETS.find(x => x.group === 'optic' && x.cfg.optic.engine === e); applyPreset(p);
+      if (box) box.textContent = 'Measuring ' + CymOptDefs.ENGINES[e].name + '…'; if (xrMode) toastVR('Measuring ' + CymOptDefs.ENGINES[e].name);
+      await new Promise(r => setTimeout(r, 2500)); let n = 0, sum = 0, worst = 999; const t0 = performance.now();
+      while (performance.now() - t0 < 3000) { await new Promise(r => setTimeout(r, 100)); sum += live.fps; worst = Math.min(worst, live.fps); n++; }
+      out.push({ e, name: CymOptDefs.ENGINES[e].name, fps: sum / n, worst, q: qi, vr: xrMode });
+    }
+    optRestore(keep); L.env = env; changed('env');
+    const res = { when: new Date().toLocaleString(), device: xrMode ? 'headset' : 'this screen', target: xrMode ? (xr?.frameRate || 72) : refreshEst, out };
+    store.set('gf-optic-bench', res); renderBench(); return res;
+  }
+  function renderBench() {
+    const box = $('#cyOptBench'), r = store.get('gf-optic-bench'); if (!box) return;
+    box.innerHTML = r ? `<p class="note">${r.when}, on ${r.device} (target ${r.target} fps):</p>` + r.out.map(x => `<div>${x.name}: <b>${x.fps.toFixed(0)}</b> fps average, ${x.worst.toFixed(0)} lowest${x.fps < r.target * 0.95 ? ' <span class="warnc">below target</span>' : ' <span class="okc">✓</span>'}</div>`).join('') : '<p class="note">No measurements yet.</p>';
+  }
+
   function nextVariation() {
     const e = L.env, cyc = (list, cur) => list[(list.indexOf(cur) + 1) % list.length];
+    if (e === 'optic') { const O = L.optic, d = CymOptDefs.ENGINES[O.engine]; setVariant(((O.v[O.engine] | 0) + 1) % d.variants.length); return d.variants[O.v[O.engine]]; }
     // walk a list of [value, frequency lights on] pairs
     const walk = (list, cur, set) => { const i = list.findIndex(([v, f]) => v === cur && f === !!L.spark.on), n = list[(i + 1) % list.length]; set(n[0]); L.spark.on = n[1]; return n; };
     let name;
@@ -678,11 +738,11 @@ const CymLab = (() => {
     c.font = '22px system-ui'; c.fillStyle = '#b9b3c9';
     const comps = live.comps, f = n => n >= 100 ? n.toFixed(0) : n.toFixed(1);
     const lines = [
-      `${L.env === 'odyssey' ? (visObjs.odyssey?.name || ENV_NAMES.odyssey) : ENV_NAMES[L.env]}${L.env === 'vector' || L.env === 'odyssey' ? ' · travel ' + (L[L.env].travel ? L[L.env].travel.toFixed(2) : 'off') : ''} · ${L.audio.source === 'gen' ? 'tone ' + f(L.audio.pitch) + ' Hz' : L.audio.source === 'mic' ? 'microphone' : 'audio file'}`,
+      `${L.env === 'optic' ? CymOptDefs.ENGINES[L.optic.engine].name + ': ' + CymOptDefs.ENGINES[L.optic.engine].variants[L.optic.v[L.optic.engine] | 0] : L.env === 'odyssey' ? (visObjs.odyssey?.name || ENV_NAMES.odyssey) : ENV_NAMES[L.env]}${L.env === 'vector' || L.env === 'odyssey' ? ' · travel ' + (L[L.env].travel ? L[L.env].travel.toFixed(2) : 'off') : ''} · ${L.audio.source === 'gen' ? 'tone ' + f(L.audio.pitch) + ' Hz' : L.audio.source === 'mic' ? 'microphone' : 'audio file'}`,
       comps.length ? `drive ${comps.slice(0, 3).map(c => f(c.f)).join(', ')} Hz${live.slowmo > 1.05 ? ' · slow ×' + live.slowmo.toFixed(1) : ''}` : 'no drive (quiet)',
       `${live.paused ? 'PAUSED · ' : ''}speed ×${L.view.speed} · ${L.flick.on ? 'flicker ' + (live.flickHz || L.flick.hz).toFixed(1) + ' Hz' : 'no flicker'}`,
       L.chroma.on ? 'colors: ' + CymChroma.S.palName : 'colors: the visual\'s own',
-      L.perf.diag ? `${live.fps.toFixed(0)} fps · q${qi} · ${live.steps} steps` : 'triggers: L preset · R variation · hold Y: color mode'
+      L.perf.diag ? `${live.fps.toFixed(0)} fps · q${qi} · ${live.steps} steps` : (L.env === 'optic' ? 'hold L: discover · hold R: mutate · Y: colors' : 'triggers: L preset · R variation · hold Y: color mode')
     ];
     lines.forEach((s, i) => c.fillText(s, 24, 86 + i * 34));
     if (vrToast && performance.now() - vrToastAt < 2000) { c.fillStyle = '#ffcf6b'; c.font = '600 26px system-ui'; c.fillText(vrToast, 300, 50); }
@@ -768,11 +828,16 @@ const CymLab = (() => {
     x: v => '×' + v, cpm: v => v + '/min', cyc: v => v >= 0.1 ? (1 / v).toFixed(1) + ' s per cycle' : (1 / v / 60).toFixed(1) + ' min per cycle', hz2: v => v.toFixed(v < 0.1 ? 3 : 2) + ' Hz', ms: v => v + ' ms', db: v => v + ' dB', deg: v => v + '°', s: v => v + ' s', m: v => v + ' m', ms2: v => v.toFixed(2) + ' m/s²', cst: v => v + ' mm²/s', mnm: v => v + ' mN/m', n: v => String(v), min: v => v + ' min', dps: v => v + '°/s'
   };
   // [section, [rows]] rows: {s: slider path, l, min, max, step, f, note, when} | {c: chips path, l, o: [[value,label]], when} | {t: toggle path, l, when}
+  const optUI = {};
   const CHON = () => L.chroma.on, FLOW = () => L.chroma.on && L.chroma.flow.on;
   const SPEC = [
     ['Simulation', [
       { c: 'env', l: 'Cymatics', o: [['liquid', 'Liquid'], ['volume', 'Volumetric'], ['plate', 'Chladni plate']] },
       { c: 'env', l: 'Music visuals', o: [['rd', 'Living Geometry'], ['fluid', 'Liquid Light'], ['kal', 'Kaleidoscope'], ['scope', 'Oscilloscope'], ['swarm', 'Particles'], ['attr', 'Strange Attractors'], ['vector', 'Vector Dreamscape'], ['odyssey', 'Particle Odyssey'], ['plasma', 'Plasma Ball'], ['opart', 'Op-Art Pulse']] },
+      { html: '<span class="lbl">Optical Laboratory</span><div class="presets" id="cyOptEng"></div>', init: el => {
+        el.querySelector('#cyOptEng').innerHTML = CymOptDefs.ORDER.map(e => `<button class="chip" type="button" data-eng="${e}">${CymOptDefs.ENGINES[e].name}</button>`).join('');
+        el.querySelectorAll('[data-eng]').forEach(b => b.addEventListener('click', () => setEngine(b.dataset.eng))); },
+        refresh: el => el.querySelectorAll('[data-eng]').forEach(b => b.setAttribute('aria-pressed', String(L.env === 'optic' && L.optic.engine === b.dataset.eng))) },
       { html: '<p class="note">Liquid: Faraday waves in a shaken dish. Volumetric: standing sound waves inside a space. Chladni: sand on a vibrating plate. Patterns come out of the physics; none are drawn from templates.</p>' }
     ]],
     ['Liquid', [
@@ -1015,6 +1080,74 @@ const CymLab = (() => {
       { s: 'look.lightEl', l: 'Light height', min: 5, max: 90, step: 1, f: 'deg' },
       { c: 'look.bg', l: 'Background', o: [['night', 'Night'], ['void', 'Void'], ['deep', 'Deep water'], ['dawn', 'Dawn'], ['lab', 'Laboratory']] }
     ]],
+    ['Optical Laboratory', [
+      { html: '<p class="note warnc">Optical art can produce strong perceptual effects (apparent motion, shimmer, afterimages) even with no flashing, and some people are sensitive to striped or high-contrast patterns. Use the comfort settings below; they reduce the effects but cannot guarantee safety. Pause or look away at once if anything feels wrong. Flicker stays off here unless you turn it on.</p>' },
+      { html: '<span class="lbl">Variation</span><div class="presets" id="cyOptVar"></div>', init: el => { el._var = true; }, refresh: el => {
+        const O = L.optic, d = CymOptDefs.ENGINES[O.engine], box = el.querySelector('#cyOptVar'), key = O.engine + d.variants.length;
+        if (box.dataset.k !== key) { box.dataset.k = key; box.innerHTML = d.variants.map((n, i) => `<button class="chip" type="button" data-vi="${i}">${n}</button>`).join(''); box.querySelectorAll('[data-vi]').forEach(b => b.addEventListener('click', () => { optPush(); setVariant(+b.dataset.vi); })); }
+        box.querySelectorAll('[data-vi]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.vi === (O.v[O.engine] | 0)))); } },
+      { c: 'optic.present', l: 'Presentation', o: [['flat', 'Floating artwork'], ['curved', 'Curved panorama'], ['cylinder', 'Cylinder around you'], ['sphere', 'Sphere around you'], ['dome', 'Dome overhead'], ['cone', 'Tunnel cone']], when: () => L.optic.engine !== 'forest', note: 'Every pattern works flat or around you. The surroundings never move you; you stay where you are.' },
+      { t: 'optic.spatialLayers', l: 'Hang the layers in space, one behind another (move your head to change the interference)', when: () => L.optic.engine === 'moire' && L.optic.present === 'flat' },
+      { html: '<span class="lbl">Solo a layer</span><div class="presets" id="cyOptSolo"></div>', when: () => L.optic.engine === 'moire', refresh: el => {
+        const box = el.querySelector('#cyOptSolo'), n = Math.round(L.optic.p.moire.layers); if (box.dataset.n !== String(n)) { box.dataset.n = n;
+          box.innerHTML = ['All', 'A', 'B', 'C', 'D', 'E', 'F'].slice(0, n + 1).map((t, i) => `<button class="chip" type="button" data-solo="${i - 1}">${t}</button>`).join('');
+          box.querySelectorAll('[data-solo]').forEach(b => b.addEventListener('click', () => { L.optic.solo = +b.dataset.solo; changed('optic.solo'); })); }
+        box.querySelectorAll('[data-solo]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.solo === (L.optic.solo ?? -1)))); } },
+      { html: `<div class="opbtns"><button class="go" type="button" id="cyOptDisc">Discover</button><button class="chip" type="button" id="cyOptMut">Mutate</button><button class="chip" type="button" id="cyOptUndo">Undo</button><button class="chip" type="button" id="cyOptRedo">Redo</button><button class="chip" type="button" id="cyOptCmp">Compare</button></div>
+        <div class="cysave"><input type="number" id="cyOptSeed" placeholder="Seed" min="1"><button class="chip" type="button" id="cyOptRepro">Reproduce seed</button></div>
+        <div class="cysave"><input type="text" id="cyOptName" placeholder="Name this discovery" maxlength="40"><button class="chip" type="button" id="cyOptSave">Save</button><button class="chip" type="button" id="cyOptFav">★ Favorite</button></div>`, init: el => {
+        const q = s => el.querySelector(s);
+        q('#cyOptDisc').addEventListener('click', () => toast(opticDiscover())); q('#cyOptMut').addEventListener('click', () => toast(opticMutate()));
+        q('#cyOptUndo').addEventListener('click', optUndo); q('#cyOptRedo').addEventListener('click', optRedo); q('#cyOptCmp').addEventListener('click', optCompare);
+        q('#cyOptRepro').addEventListener('click', () => { const v = parseInt(q('#cyOptSeed').value); if (v > 0) toast(opticDiscover(v)); });
+        const save = fav => { const name = (fav ? '★ ' : '') + (q('#cyOptName').value.trim() || CymOptDefs.ENGINES[L.optic.engine].name + ' #' + (L.optic.seed || Date.now() % 100000));
+          const mine = store.get('gf-cym-mine') || [], cfg = clone(L); delete cfg.perf; cfg.flick.on = false; mine.push({ name, cfg }); store.set('gf-cym-mine', mine); q('#cyOptName').value = ''; renderMine(); toast('Saved: ' + name); };
+        q('#cyOptSave').addEventListener('click', () => save(false)); q('#cyOptFav').addEventListener('click', () => save(true)); },
+        refresh: el => { const s = el.querySelector('#cyOptSeed'); if (document.activeElement !== s && L.optic.seed) s.value = L.optic.seed; } },
+      { s: 'optic.mutation', l: 'Mutation strength', min: 0.05, max: 1, step: 0.01, f: 'pct', note: 'Mutate makes a variation of the current artwork; Discover makes a new one. Locked settings (and a locked palette) stay put. In VR: hold the left trigger to discover, the right to mutate.' },
+      { t: 'optic.adv', l: 'Advanced: show every setting' },
+      { t: 'optic.freeze', l: 'Freeze the animation' }, { t: 'optic.noAudio', l: 'Ignore the music' },
+      { html: '<label class="toggle"><input type="checkbox" id="cyOptLockPal"> Keep the palette when randomizing</label> <label class="toggle"><input type="checkbox" id="cyOptLockVar"> Keep the variation</label>', init: el => {
+        const lk = (id, k) => el.querySelector(id).addEventListener('change', e => { const O = L.optic; (O.locks[O.engine] = O.locks[O.engine] || {})[k] = e.target.checked; changed('optic.locks'); });
+        lk('#cyOptLockPal', '_palette'); lk('#cyOptLockVar', '_variant'); },
+        refresh: el => { const lk = L.optic.locks[L.optic.engine] || {}; el.querySelector('#cyOptLockPal').checked = !!lk._palette; el.querySelector('#cyOptLockVar').checked = !!lk._variant; } },
+      { btn: 'Reset this artwork', act: () => { optPush(); const O = L.optic, e = O.engine; O.p[e] = CymOptDefs.defaults(e); O.v[e] = 0; O.mods[e] = CymOptDefs.ENGINES[e].mods(); setVariant(0); toast('Reset'); } }
+    ], () => L.env === 'optic'],
+    ['Artwork settings', [
+      { html: '<p class="note">Double-check what a control does by moving it slowly: in optical art, small changes can transform the whole image. ↺ resets a setting; lock keeps it when randomizing.</p>' },
+      { html: '<div></div>', init: el => { optUI.params = CymOptUI.mountParams(el.firstChild, { O: () => L.optic, changed }); } }
+    ], () => L.env === 'optic'],
+    ['Artwork modulation', [
+      { html: '<p class="note">Any source can move any setting: frequency bands, onsets, energy over the last second or ten, stereo, beat-locked or free LFOs, slow randomness, your head, the right controller stick. Each adds to the setting\'s own value and stays inside its limits. Band-based kick, snare and hi-hat detection is approximate.</p>' },
+      { html: '<div></div>', init: el => { optUI.mods = CymOptUI.mountMods(el.firstChild, { O: () => L.optic, changed }); } }
+    ], () => L.env === 'optic'],
+    ['Musical clock', [
+      { c: 'clock.mode', l: 'Tempo', o: [['auto', 'Automatic'], ['manual', 'Manual'], ['free', 'Free-running']] },
+      { s: 'clock.bpm', l: 'BPM', min: 40, max: 200, step: 0.1, f: 'n', when: () => L.clock.mode !== 'auto', note: 'Automatic uses this speed too, until it hears a steady beat.' },
+      { c: 'clock.mult', l: 'Correction', o: [[0.5, 'Half time'], [1, 'As heard'], [2, 'Double time']] },
+      { s: 'clock.nudge', l: 'Beat phase', min: -0.5, max: 0.5, step: 0.01, f: 'n' },
+      { html: '<button class="chip" type="button" id="cyTap">Tap tempo</button> <span class="note" id="cyClk"></span>', init: el => { el.querySelector('#cyTap').addEventListener('click', () => { CymClock.tap(L.clock); changed('clock.bpm'); });
+        setInterval(() => { if (!el.offsetParent) return; const C = CymClock.C, beat = Math.floor(C.ph) % 4;
+          el.querySelector('#cyClk').textContent = `${C.bpm.toFixed(1)} BPM (${C.src}), confidence ${Math.round(C.conf * 100)}% ` + '●○○○'.split('').map((_, i) => i === beat ? '●' : '○').join(''); }, 120); } }
+    ], () => L.env === 'optic'],
+    ['Signals', [
+      { html: '<p class="note">How the sound becomes the signals every modulation reads. Each band is measured against its own recent peak, with a floor so silence is never amplified into noise.</p>' },
+      { s: 'sig.gain', l: 'Gain', min: -24, max: 24, step: 0.5, f: 'db' }, { s: 'sig.floor', l: 'Noise floor (−200 = off)', min: -200, max: -40, step: 1, f: 'db', note: 'Anything quieter than this counts as silence. Off by default: each band is measured against its own recent peak instead.' },
+      { s: 'sig.range', l: 'Dynamic range', min: 12, max: 60, step: 1, f: 'db' }, { t: 'sig.norm', l: 'Dynamic normalization' },
+      { s: 'sig.sens', l: 'Sensitivity', min: 0.3, max: 3, step: 0.01, f: 'x' }, { s: 'sig.curve', l: 'Response curve', min: 0.4, max: 2.5, step: 0.01, f: 'x' },
+      { s: 'sig.att', l: 'Attack', min: 0, max: 300, step: 1, f: 'ms' }, { s: 'sig.rel', l: 'Release', min: 20, max: 2000, step: 5, f: 'ms' },
+      { s: 'sig.min', l: 'Minimum output', min: 0, max: 0.5, step: 0.01, f: 'pct' }, { s: 'sig.max', l: 'Maximum output', min: 0.5, max: 1, step: 0.01, f: 'pct' },
+      { html: '<div class="opsig" id="cySigView"></div>', init: el => setInterval(() => { if (!el.offsetParent) return; const S = CymSig.S;
+        el.firstChild.innerHTML = ['sub', 'bass', 'lowmid', 'mid', 'upmid', 'treble', 'air', 'rms', 'centroid', 'flux', 'eShort', 'eLong', 'balance', 'width'].map(k => `<div><span>${(CymMod.SOURCES.find(x => x[0] === k) || [k, k])[1]}</span><i class="cyc-meter"><b style="width:${Math.round(Math.min(1, S[k] || 0) * 100)}%"></b></i></div>`).join(''); }, 150) }
+    ], () => L.env === 'optic'],
+    ['Comfort and performance', [
+      { s: 'optic.bright', l: 'Brightness', min: 0.2, max: 1.3, step: 0.01, f: 'pct' }, { s: 'optic.contrast', l: 'Contrast', min: 0.1, max: 1, step: 0.01, f: 'pct' },
+      { s: 'optic.densMax', l: 'Pattern density limit', min: 10, max: 200, step: 1, f: 'n' }, { s: 'optic.speedMax', l: 'Maximum animation speed', min: 0.05, max: 1, step: 0.01, f: 'pct' },
+      { t: 'optic.reduced', l: 'Reduced motion (slower, gentler reactions)' }, { t: 'optic.lowContrast', l: 'Reduced contrast' }, { t: 'optic.still', l: 'Static pattern (nothing moves)' },
+      { c: 'optic.quality', l: 'Quality', o: [['auto', 'Automatic'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']], note: 'Sets the most layers, recursion depth, elements and surface detail. Automatic follows the frame rate, with hysteresis.' },
+      { btn: 'Measure every engine', act: () => opticBench() },
+      { html: '<div id="cyOptBench"></div>', init: () => setTimeout(renderBench, 0) }
+    ], () => L.env === 'optic'],
     ['Frequency lights', [
       { html: '<p class="note">Every particle answers to one frequency between 30 Hz and 16 kHz. It glows while that frequency sounds in the music and goes black when it doesn\'t. In VR the right trigger reaches this as a variation.</p>' },
       { t: 'spark.on', l: 'Frequency lights on' },
@@ -1235,6 +1368,8 @@ const CymLab = (() => {
       if (r.color) el.querySelector('input').value = get(r.color);
     });
     renderVals();
+    $$('#cyControls .row').forEach(el => { const r = el._r; if (r && r.refresh && !el.hidden) r.refresh(el); });
+    if (L.env === 'optic') { optUI.params?.refresh(); optUI.mods?.refresh(); }
     CymChroma.ui.refresh();
     const mn = $('#cyMapNote'); if (mn) mn.textContent = {
       natural: 'Each visual\'s own quantity picks the color: wave height, chemical concentration, trail age, particle speed.',
@@ -1257,7 +1392,7 @@ const CymLab = (() => {
   function renderFile() { const c = $('#cyFileCtl'); if (c) c.hidden = !(CymAudio.file && L.audio.source === 'file'); }
   function buildPresetCards() {
     const box = $('#cyPresets'); if (!box || box.childElementCount) { renderMine(); return; }
-    for (const [g, title] of [['music', 'For music'], ['explore', 'Explore']]) {
+    for (const [g, title] of [['music', 'For music'], ['optic', 'Optical Laboratory'], ['explore', 'Explore']]) {
       const h = document.createElement('p'); h.className = 'lbl cygroup'; h.textContent = title; box.append(h);
       PRESETS.filter(p => p.group === g).forEach(p => { const b = document.createElement('button'); b.type = 'button'; b.className = 'rset'; b.innerHTML = `<strong>${p.name}</strong><span>${p.note}</span>`;
         b.addEventListener('click', () => { applyPreset(p); toast(p.name); }); box.append(b); });

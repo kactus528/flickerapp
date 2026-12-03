@@ -44,9 +44,18 @@ const CymChroma = (() => {
     ink: P('Ink', ['#1f4bff', '#00c2a8', '#8a2bff', '#e8f0ff'], '#ff3d8a'),
     fire: P('Fire', ['#ff3d00', '#ffb300', '#ff006a', '#fff2b0'], '#3db8ff'),
     ocean: P('Ocean', ['#00bcd4', '#1de9b6', '#2962ff', '#b2ebf2'], '#ff8a3d'),
-    sunset: P('Sunset', ['#ff5e62', '#ff9966', '#c86dd7', '#ffe29f'], '#3dffb0')
+    sunset: P('Sunset', ['#ff5e62', '#ff9966', '#c86dd7', '#ffe29f'], '#3dffb0'),
+    // optical art: monochromes, and chromatic sets built for vibrating edges
+    bw: P('Classic Black and White', ['#000000', '#ffffff'], '#ff2a2a'), graphite: P('Graphite', ['#141416', '#4b4b52', '#a9a9b0', '#ececef'], '#5ad1ff'),
+    silver: P('Silver and Charcoal', ['#26282c', '#6f747c', '#c3c8ce', '#f4f6f8'], '#ffcf6b'), sepia: P('Sepia Geometry', ['#22150a', '#6b4423', '#c49a6c', '#f3e3c6'], '#2f8f9d'),
+    tangerine: P('Electric Tangerine', ['#1b0a00', '#ff5f00', '#ffb000', '#fff1d6'], '#00b3ff'), violet: P('Acid Violet', ['#12001f', '#6a00ff', '#c13cff', '#e8ff3d'], '#00ffd0'),
+    cymag: P('Cyan Magenta', ['#00e5ff', '#0b0b1e', '#ff00c8', '#f4f4ff'], '#ffe600'), solar: P('Solar Flare', ['#2b0000', '#ff2a00', '#ffb300', '#fff6c2'], '#2a7fff'),
+    infrared: P('Infrared', ['#0a0008', '#5e0030', '#ff1f4b', '#ffb3a0'], '#3dffb0'), jewel: P('Jewel Spectrum', ['#0b3d91', '#008a5e', '#7a1fa2', '#c41e3a', '#e0a400'], '#ffffff'),
+    petrol: P('Iridescent Petrol', ['#0d1b2a', '#1b6b73', '#5e3c99', '#c2a83e', '#2e8b57'], '#ff6fd0'), pastel: P('Pastel Interference', ['#ffd6e7', '#c9f2ff', '#e6ffd1', '#fff2c2', '#e2d6ff'], '#ff5f9e'),
+    bauhaus: P('Bauhaus Primary', ['#111111', '#e63022', '#f5c400', '#1f4ba5', '#f2efe6'], '#ffffff'), aurora: P('Arctic Aurora', ['#03121f', '#0b5e6e', '#36e0a5', '#a8f7ff', '#7b5cff'], '#ff9de2')
   };
   const CURATED = ['alien', 'sunset2', 'opal', 'jungle', 'ember', 'psydub', 'llama', 'gold'], CLASSIC = ['psychedelic', 'ink', 'fire', 'ocean', 'sunset'];
+  const OPTICAL = ['bw', 'graphite', 'silver', 'sepia', 'tangerine', 'violet', 'cymag', 'solar', 'infrared', 'jewel', 'petrol', 'pastel', 'bauhaus', 'aurora'];
   let libCache = null;
   const lib = () => libCache || (libCache = (typeof store !== 'undefined' && store.get('gf-cym-pals')) || []);
   const saveLib = l => { libCache = l; store.set('gf-cym-pals', l); };
@@ -55,7 +64,7 @@ const CymChroma = (() => {
     if (id && id.startsWith('u:')) { const m = lib().find(x => x.name === id.slice(2)); if (m) return m; }
     return PALS[id] || PALS.alien;
   }
-  const allIds = () => [...CURATED, ...CLASSIC, ...lib().map(m => 'u:' + m.name)];
+  const allIds = () => [...CURATED, ...OPTICAL, ...CLASSIC, ...lib().map(m => 'u:' + m.name)];
   const nameOf = (id, C) => id === 'custom' ? (C.custom?.name || 'Custom') : resolve(id, C).name;
   const cssGrad = pal => `linear-gradient(90deg, ${pal.stops.slice().sort((a, b) => a.p - b.p).map(s => `${s.c} ${(s.p * 100).toFixed(1)}%`).join(', ')})`;
 
@@ -392,7 +401,7 @@ const CymChroma = (() => {
     const pick = id => { C.pal = id; if (C.morph === 'journey') C.morph = 'off'; if (!C.on) { C.on = true; } UI.sel = 0; UI.changed('chroma.pal'); renderLibrary(); };
     const grp = (title, ids, del) => { if (!ids.length) return; const h = document.createElement('p'); h.className = 'lbl cygroup'; h.textContent = title; el.append(h);
       const box = document.createElement('div'); box.className = 'presets'; ids.forEach(id => box.append(chip(id, C, C.pal, pick, del ? () => { saveLib(lib().filter(m => 'u:' + m.name !== id)); if (C.pal === id) C.pal = 'alien'; UI.changed('chroma.pal'); renderLibrary(); } : null))); el.append(box); };
-    grp('Curated', CURATED); grp('Classic', CLASSIC);
+    grp('Curated', CURATED); grp('Optical art', OPTICAL); grp('Classic', CLASSIC);
     grp('Yours', lib().map(m => 'u:' + m.name), true);
     if (C.custom) grp('Working palette', ['custom']);
     const sb = UI.els.palB; if (sb) { const ids = [...allIds(), ...(C.custom ? ['custom'] : [])]; sb.innerHTML = ids.map(id => `<option value="${id}">${nameOf(id, C).replace(/</g, '&lt;')}</option>`).join(''); sb.value = C.palB; }
@@ -500,6 +509,6 @@ const CymChroma = (() => {
   }
   function refresh() { if (UI.els.lib) { const C = UI.getC(); const key = C.pal + '|' + lib().length + '|' + !!C.custom + '|' + C.palB; if (key !== UI.libKey) { UI.libKey = key; renderLibrary(); } } if (!UI.drag) refreshEditor(); }
 
-  return { spark, SP, PALS, CURATED, CLASSIC, MAPS, SOURCES, DESTS, DEF, DEFAULT_MODS, S, update, bind, glsl, sample, pal4, resolve, nameOf, allIds, randomize, parse, toLab, fromLab, hexRgb, rgbHex, fork,
+  return { spark, SP, PALS, CURATED, CLASSIC, OPTICAL, baseLut, MAPS, SOURCES, DESTS, DEF, DEFAULT_MODS, S, update, bind, glsl, sample, pal4, resolve, nameOf, allIds, randomize, parse, toLab, fromLab, hexRgb, rgbHex, fork,
     ui: { mountLibrary, mountEditor, mountMods, mountLibTools, refresh, renderLibrary, refreshEditor }, set eye(v) { S.eye = v; } };
 })();
