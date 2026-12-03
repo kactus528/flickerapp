@@ -166,7 +166,8 @@ const CymOptDefs = (() => {
         p('distort', 'Distortion strength', 0, 2, 1, 'Distortion', { b: 1, n: [0.6, 1.4] }), p('sym', 'Symmetry (mirror folds, 0 off)', 0, 8, 0, 'Geometry', { i: 1, n: [0, 4] }),
         p('curve', 'Curvature', -1, 1, 0, 'Geometry', { n: [-0.4, 0.4] }), p('speed', 'Animation speed', 0, 1.5, 0.25, 'Motion', { b: 1, n: [0.05, 0.4] }), p('organic', 'Organic variation', 0, 1, 0.2, 'Distortion', { b: 1, n: [0, 0.6] }),
         p('fine', 'Fine distortion', 0, 1, 0.1, 'Distortion', { n: [0, 0.3] }), p('ripple', 'Travelling deformation waves', 0, 1.5, 0.6, 'Music', { n: [0.2, 1] }), p('complex', 'Complexity', 0, 1, 0.4, 'Music', { n: [0.1, 0.7] }),
-        p('displace', 'Actual displacement', 0, 0.5, 0, 'Geometry'), p('circles', 'New circles on pulses', 0, 1, 0.7, 'Music', { b: 1, n: [0.4, 1] }), p('maxCircles', 'Most circles at once', 1, 8, 6, 'Music', { i: 1, n: [3, 8] })],
+        p('displace', 'Actual displacement', 0, 0.5, 0, 'Geometry'), p('circles', 'New circles on pulses', 0, 1, 0.7, 'Music', { b: 1, n: [0.4, 1] }), p('maxCircles', 'Most circles at once', 1, 8, 6, 'Music', { i: 1, n: [3, 8] }),
+        p('grow', 'Ring growth (new rings per beat, concentric style)', 0, 2, 0.5, 'Music', { b: 1, n: [0.25, 1] })],
       mods: () => [CymMod.mk('sub', 'curve', 0.12, { att: 120, rel: 900, smooth: 0.4 }), CymMod.mk('mid', 'amp', 0.12, { att: 80, rel: 600 }), CymMod.mk('treble', 'fine', 0.25, { att: 10, rel: 150 }),
         CymMod.mk('eShort', 'complex', 0.35, { att: 400, rel: 2000 }), CymMod.mk('beat', 'phase', 0.25, { div: 16 })] },
     inflate: { name: 'Dimensional Inflation', disp: true,
@@ -331,7 +332,8 @@ const CymOptic = (() => {
       if (uV == 3) { float xc = dc + S.z + d * 0.5, kk = 9.0; x = -log(exp(-kk * x) + exp(-kk * xc)) / kk; }
       else { float g = (1.0 - S.z / 1.2) * S.w; x += (q.x - S.x) / max(dc, 1e-3) * exp(-pow(dc / 0.35, 2.0)) * 0.35 * g; }
     }
-    float v = stripe(x * n, duty);
+    // ring growth: in the concentric style new rings keep appearing at every center and push the rest outward
+    float v = stripe(x * n - (uV == 3 ? uAcc.x : 0.0), duty);
     if (uV == 4) { float v2 = stripe((q.y + d * 0.7) * n, duty); v = v + v2 - 2.0 * v * v2; }
     if (uV == 7) { float v2 = stripe(dot(q, vec2(0.5, 0.866)) * n + d * n * 0.5, duty), v3 = stripe(dot(q, vec2(-0.5, 0.866)) * n - d * n * 0.5, duty); v = max(v, max(v2, v3)); }
     return vec4(v, fc * 0.5 + 0.5, 0.0, 0.0);
@@ -662,6 +664,10 @@ const CymOptLab = (() => {
       if (sig.bassOnset && evAmp > 0 && (e === 'liquid' || e === 'vortex' || e === 'impossible')) {
         this.rip.push({ x: e === 'liquid' ? (Math.random() - 0.5) * 1.2 : 0, y: e === 'liquid' ? (Math.random() - 0.5) * 1.2 : 0, r: 0, a: evAmp }); if (this.rip.length > 4) this.rip.shift(); }
       for (const q of this.rip) { q.r += dt * 0.9; q.a *= Math.exp(-dt / 1.1); } this.rip = this.rip.filter(q => q.a > 0.02 && q.r < 3);
+      if (e === 'liquid') {   // rings grow out of every center at the music's pace: so many per beat, quicker when it's loud
+        const ph = clk.ph; if (this.lastPh === null) this.lastPh = ph; const db = tdt > 0 ? Math.max(0, Math.min(1, ph - this.lastPh)) : 0; this.lastPh = ph;
+        this.acc[0] += db * vals.grow * (0.5 + 0.8 * Math.min(1, sig.eShort || 0)) * (P.reduced ? 0.4 : 1);
+      }
       if (e === 'liquid') {   // a strong bass pulse (at most one every couple of seconds) plants a new circle
         this.src = this.src || []; this.srcT = (this.srcT || 0) - dt;
         if ((sig.bassOnset || sig.onset) && evAmp > 0 && vals.circles > 0 && this.srcT <= 0 && Math.random() < vals.circles) {
