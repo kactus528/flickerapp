@@ -187,7 +187,7 @@ const CymRender = (() => {
   uniform vec3 uEyeO; uniform int uSteps, uShape, uVis, uQty; uniform float uIso, uLightMul, uAlpha, uGlow; uniform vec3 uTint, uTint2;
   ${CymSim.FIELD_TEX}
   ${CymChroma.glsl(true)}
-  bool inside(vec3 p) { return uShape == 1 || uShape == 3 ? dot(p, p) <= 1.0 : uShape == 2 ? dot(p.xz, p.xz) <= 1.0 && abs(p.y) <= 1.0 : all(lessThanEqual(abs(p), vec3(1.0))); }
+  ${CymSim.INSIDE_GLSL}
   float m0(float a, float b) { return 0.5 * (a + b); }
   float fv(vec3 q) { vec2 f = field(q); return uQty == 1 ? sqrt(f.y) : f.x; }
   vec2 box(vec3 ro, vec3 rd) { vec3 m = 1.0 / rd, n = -m * ro, k = abs(m); vec3 t1 = n - k, t2 = n + k; return vec2(max(max(t1.x, t1.y), t1.z), min(min(t2.x, t2.y), t2.z)); }
@@ -238,7 +238,7 @@ const CymRender = (() => {
   uniform int uShape; uniform float uLightMul, uAlpha; uniform vec3 uTint, uTint2;
   ${CymSim.FIELD_TEX}
   ${CymChroma.glsl(true)}
-  bool inside(vec3 p) { return uShape == 1 || uShape == 3 ? dot(p, p) <= 1.0 : uShape == 2 ? dot(p.xz, p.xz) <= 1.0 && abs(p.y) <= 1.0 : all(lessThanEqual(abs(p), vec3(1.0))); }
+  ${CymSim.INSIDE_GLSL}
   void main() {
     if (!inside(vO)) discard;
     vec2 f = field(vO); float q = f.x * 3.0;
@@ -289,6 +289,7 @@ const CymRender = (() => {
     return new Float32Array(v);
   }
   function volumeLines(shape) {
+    const sl = CymSim.solidLines(shape); if (sl) return sl;
     const v = [], seg = (a, b) => v.push(...a, ...b), ring = (f, n = 96) => { for (let i = 0; i < n; i++) seg(f(i / n * TAU), f((i + 1) / n * TAU)); };
     if (shape === 'cube') { const c = [-1, 1]; for (const a of c) for (const b of c) { seg([-1, a, b], [1, a, b]); seg([a, -1, b], [a, 1, b]); seg([a, b, -1], [a, b, 1]); } }
     else if (shape === 'cylinder') { ring(t => [Math.cos(t), 1, Math.sin(t)]); ring(t => [Math.cos(t), -1, Math.sin(t)]); for (let i = 0; i < 8; i++) { const t = i / 8 * TAU; seg([Math.cos(t), -1, Math.sin(t)], [Math.cos(t), 1, Math.sin(t)]); } }
@@ -405,7 +406,7 @@ const CymRender = (() => {
           gl.uniform4fv(P.line.u.uCol, [V.tint[0] * 0.5 + 0.2, V.tint[1] * 0.5 + 0.2, V.tint[2] * 0.5 + 0.2, 0.5]); gl.uniform1f(P.line.u.uLightMul, V.lightMul);
           gl.bindVertexArray(this.lines.vao); gl.drawArrays(gl.LINES, 0, this.lines.n);
         }
-        const shapeI = { cube: 0, sphere: 1, cylinder: 2, free: 3 }[V.vshape];
+        const shapeI = CymSim.SHAPE_I[V.vshape] ?? 0;
         if (V.vis === 'particles') {
           gl.blendFunc(gl.SRC_ALPHA, gl.ONE); gl.depthMask(false);
           gl.useProgram(P.pts.p); const u = P.pts.u; CymChroma.bind(gl, u);

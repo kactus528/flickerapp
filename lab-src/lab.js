@@ -858,7 +858,7 @@ const CymLab = (() => {
       { s: 'liquid.sides', l: 'Polygon sides', min: 3, max: 12, step: 1, f: 'n', when: () => L.liquid.shape === 'polygon' }
     ], () => L.env === 'liquid'],
     ['Volume', [
-      { c: 'volume.shape', l: 'Space', o: [['sphere', 'Sphere'], ['cube', 'Cube'], ['cylinder', 'Cylinder'], ['free', 'Open space']] },
+      { c: 'volume.shape', l: 'Space', o: [['sphere', 'Sphere'], ['cube', 'Cube'], ['cylinder', 'Cylinder'], ['cone', 'Cone'], ['torus', 'Torus'], ['tetra', 'Tetrahedron'], ['octa', 'Octahedron'], ['dodeca', 'Dodecahedron'], ['icosa', 'Icosahedron'], ['free', 'Open space']], note: 'The four pointed solids and the cone have no exact textbook modes: their patterns are standing waves between the faces, keeping each solid\'s symmetry.' },
       { c: 'volume.vis', l: 'Show as', o: [['particles', 'Luminous particles'], ['iso', 'Isosurfaces'], ['fog', 'Volumetric glow'], ['wire', 'Wireframe slices']] },
       { s: 'volume.size', l: 'Size (radius or half-side)', min: 0.05, max: 5, step: 0.01, f: 'm', log: true },
       { c: 'volume.sound', l: 'Medium', o: [[343, 'Air'], [1007, 'Helium'], [1480, 'Water'], [5960, 'Steel']] },

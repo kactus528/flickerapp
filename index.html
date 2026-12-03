@@ -6153,6 +6153,72 @@ const CymSim = (() => {
     get tex() { return this.P[this.cur]; }
   }
 
+
+  // ---------- 3D containers beyond the box, sphere and cylinder ----------
+  // The tetrahedron, octahedron, dodecahedron and icosahedron have no textbook closed-form modes, so their field is
+  // built from standing waves between opposite faces (plane waves along every face normal, summed with weights that
+  // step around the faces). Each pattern keeps the solid's symmetry and its pitch is set by the distance between faces.
+  // All solids fit inside the unit sphere (circumradius 1) so they sit in the same baked texture as the others.
+  const PHI = (1 + Math.sqrt(5)) / 2, unit = v => { const l = Math.hypot(...v); return v.map(x => x / l); };
+  const signs = (v) => { let out = [[...v]]; v.forEach((x, i) => { if (x) out = out.flatMap(w => [w, w.map((y, j) => j === i ? -y : y)]); }); return out; };
+  const cyc = v => [v, [v[1], v[2], v[0]], [v[2], v[0], v[1]]];
+  const ICO_V = cyc([0, 1, PHI]).flatMap(signs), DOD_V = [...signs([1, 1, 1]), ...cyc([0, 1 / PHI, PHI]).flatMap(signs)];
+  function turnTo(n0, to) {   // rotation (as a function) taking unit vector n0 onto unit vector to
+    const ax = [n0[1] * to[2] - n0[2] * to[1], n0[2] * to[0] - n0[0] * to[2], n0[0] * to[1] - n0[1] * to[0]], s = Math.hypot(...ax), c = n0[0] * to[0] + n0[1] * to[1] + n0[2] * to[2];
+    if (s < 1e-9) return v => c > 0 ? v : [v[0], -v[1], -v[2]];
+    const k = ax.map(x => x / s);
+    return v => { const kv = [k[1] * v[2] - k[2] * v[1], k[2] * v[0] - k[0] * v[2], k[0] * v[1] - k[1] * v[0]], kd = k[0] * v[0] + k[1] * v[1] + k[2] * v[2];
+      return v.map((x, i) => x * c + kv[i] * s + k[i] * kd * (1 - c)); };
+  }
+  function solid(verts, normals, flat) {
+    let V = verts.map(unit), N = normals.map(unit);
+    if (flat) { const r = turnTo(N[0], [0, -1, 0]); V = V.map(r); N = N.map(r); }   // rest on a face
+    const rin = Math.max(...V.map(v => v[0] * N[0][0] + v[1] * N[0][1] + v[2] * N[0][2]));
+    const sym = N.every(n => N.some(m => Math.abs(m[0] + n[0]) + Math.abs(m[1] + n[1]) + Math.abs(m[2] + n[2]) < 1e-6));
+    const dirs = sym ? N.filter((n, i) => !N.slice(0, i).some(m => Math.abs(m[0] + n[0]) + Math.abs(m[1] + n[1]) + Math.abs(m[2] + n[2]) < 1e-6)) : N;
+    let dmin = 9; V.forEach((a, i) => V.forEach((b, j) => { if (j > i) dmin = Math.min(dmin, Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])); }));
+    const edges = []; V.forEach((a, i) => V.forEach((b, j) => { if (j > i && Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < dmin * 1.01) edges.push([a, b]); }));
+    return { dirs, sym, rin, edges, c0: [0, 0, 0] };
+  }
+  const SOLIDS = {
+    tetra: solid([[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]], [[-1, -1, -1], [-1, 1, 1], [1, -1, 1], [1, 1, -1]], true),
+    octa: solid([[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]], signs([1, 1, 1]), false),
+    dodeca: solid(DOD_V, cyc([0, PHI, 1]).flatMap(signs), true),
+    icosa: solid(ICO_V, DOD_V, true),
+    // a cone (apex up, base radius 1) is treated the same way: its base plus a ring of six slanted sides
+    cone: { dirs: [[0, -1, 0], ...[0, 1, 2, 3, 4, 5].map(i => unit([2 * Math.cos(i * Math.PI / 3), 1, 2 * Math.sin(i * Math.PI / 3)]))], sym: false, rin: 2 / (1 + Math.sqrt(5)), c0: [0, -1 + 2 / (1 + Math.sqrt(5)), 0] },
+  };
+  const TOR_R = 0.62, TOR_r = 0.36;
+  // shape codes shared by every shader that masks the volume
+  const SHAPE_I = { cube: 0, sphere: 1, cylinder: 2, free: 3, tetra: 4, octa: 5, dodeca: 6, icosa: 7, cone: 8, torus: 9 };
+  const gv = v => `vec3(${v.map(x => x.toFixed(6)).join(', ')})`;
+  const polyTest = (name, i) => { const S = SOLIDS[name], n = S.dirs.length;
+    return `if (uShape == ${i}) { const vec3 D[${n}] = vec3[${n}](${S.dirs.map(gv).join(', ')}); for (int i = 0; i < ${n}; i++) if (${S.sym ? 'abs(dot(D[i], p))' : 'dot(D[i], p)'} > ${(S.rin * 1.0001).toFixed(6)}) return false; return true; }`; };
+  const INSIDE_GLSL = `
+  bool inside(vec3 p) {
+    if (uShape == 1 || uShape == 3) return dot(p, p) <= 1.0;
+    if (uShape == 2) return dot(p.xz, p.xz) <= 1.0 && abs(p.y) <= 1.0;
+    ${polyTest('tetra', 4)}
+    ${polyTest('octa', 5)}
+    ${polyTest('dodeca', 6)}
+    ${polyTest('icosa', 7)}
+    if (uShape == 8) return abs(p.y) <= 1.0 && length(p.xz) <= (1.0 - p.y) * 0.5;
+    if (uShape == 9) { vec2 q = vec2(length(p.xz) - ${TOR_R}, p.y); return dot(q, q) <= ${(TOR_r * TOR_r).toFixed(5)}; }
+    return all(lessThanEqual(abs(p), vec3(1.0)));
+  }
+  // a point certainly inside the current shape, near r (used when random tries all land outside)
+  vec3 anyInside(vec3 r) { return uShape == 9 ? vec3(normalize(r.xz + 1e-3) * ${TOR_R}, 0.0).xzy + r * 0.2 * ${TOR_r} : r * 0.15; }`;
+  // Wire outlines for the container (pairs of points)
+  function solidLines(shape) {
+    const v = [], seg = (a, b) => v.push(...a, ...b), ring = (f, n = 96) => { for (let i = 0; i < n; i++) seg(f(i / n * TAU), f((i + 1) / n * TAU)); };
+    if (SOLIDS[shape]?.edges) SOLIDS[shape].edges.forEach(([a, b]) => seg(a, b));
+    else if (shape === 'cone') { ring(t => [Math.cos(t), -1, Math.sin(t)]); for (let i = 0; i < 8; i++) { const t = i / 8 * TAU; seg([Math.cos(t), -1, Math.sin(t)], [0, 1, 0]); } }
+    else if (shape === 'torus') { ring(t => [Math.cos(t) * (TOR_R + TOR_r), 0, Math.sin(t) * (TOR_R + TOR_r)]); ring(t => [Math.cos(t) * (TOR_R - TOR_r), 0, Math.sin(t) * (TOR_R - TOR_r)]);
+      ring(t => [Math.cos(t) * TOR_R, TOR_r, Math.sin(t) * TOR_R]); ring(t => [Math.cos(t) * TOR_R, -TOR_r, Math.sin(t) * TOR_R]);
+      for (let k = 0; k < 8; k++) { const a = k / 8 * TAU; ring(t => [Math.cos(a) * (TOR_R + TOR_r * Math.cos(t)), TOR_r * Math.sin(t), Math.sin(a) * (TOR_R + TOR_r * Math.cos(t))], 32); } }
+    else return null;
+    return new Float32Array(v);
+  }
   // ---------- volumetric acoustics: modal superposition ----------
   // Inside rigid walls the pressure field is a sum of the volume's standing-wave modes. Each mode responds to a
   // driving frequency like a damped resonator, weighted by how strongly the source (a small speaker at srcPos)
@@ -6188,6 +6254,11 @@ const CymSim = (() => {
       case 1: { const r = Math.hypot(x, y, z) || 1e-6; return sphj(a, c * r) / (a === 0 ? 1 : 0.3) * ylm(a, b, x / r, y / r, z / r); }
       case 2: { const r = Math.hypot(x, z), th = Math.atan2(z, x); return besJ(a, b * r) * (d ? Math.sin(a * th) : Math.cos(a * th)) * Math.cos(c * Math.PI * (y + 1) / 2) * 2; }
       case 3: return (Math.cos(a * x) + Math.cos(a * y) + Math.cos(a * z)) / 3;
+      case 5: { const S = md.S, N = S.dirs.length; let sum = 0;
+        S.dirs.forEach((n, i) => { sum += Math.cos(b * TAU * i / N + d * Math.PI / 2) * Math.cos(a * (n[0] * (x - S.c0[0]) + n[1] * (y - S.c0[1]) + n[2] * (z - S.c0[2]))); });
+        return sum * (b ? 2 : 1) / N; }
+      case 6: { const rr = Math.hypot(x, z) - TOR_R, rho = Math.hypot(rr, y) / TOR_r, ph = Math.atan2(y, rr), th = Math.atan2(z, x);
+        return besJ(a, b * rho) * (d ? Math.sin(a * ph) : Math.cos(a * ph)) * Math.cos(c * th) * 2; }
       default: { const r = Math.hypot(x, y, z); return a * r < 1e-4 ? 1 : Math.sin(a * r) / (a * r); }
     }
   }
@@ -6210,12 +6281,14 @@ const CymSim = (() => {
     return i == 0 ? x*y*(x*x - y*y)*5.0 : i == 1 ? y*z*(3.0*x*x - y*y)*3.5 : i == 2 ? x*y*(7.0*z2 - 1.0)*1.9 : i == 3 ? y*z*(7.0*z2 - 3.0)*1.3 : i == 4 ? (35.0*z2*z2 - 30.0*z2 + 3.0)*0.13
       : i == 5 ? x*z*(7.0*z2 - 3.0)*1.3 : i == 6 ? (x*x - y*y)*(7.0*z2 - 1.0)*0.95 : i == 7 ? x*z*(x*x - 3.0*y*y)*3.5 : (x*x*(x*x - 3.0*y*y) - y*y*(3.0*x*x - y*y))*0.6;
   }
-  uniform int uMt[12]; uniform vec4 uMa[12]; uniform vec4 uMb[12]; uniform int uNm;
+  uniform int uMt[12]; uniform vec4 uMa[12]; uniform vec4 uMb[12]; uniform int uNm; uniform vec3 uNrm[10], uC0; uniform int uNn;
   float psi(int t, vec4 a, vec3 p) {
     if (t == 0) return cos(a.x * 1.5707963 * (p.x + 1.0)) * cos(a.y * 1.5707963 * (p.y + 1.0)) * cos(a.z * 1.5707963 * (p.z + 1.0));
     if (t == 1) { float r = max(length(p), 1e-4); int l = int(a.x + 0.5); return sphj(l, a.z * r) / (l == 0 ? 1.0 : 0.3) * ylm(l, int(a.y + 0.5), p / r); }
     if (t == 2) { float r = length(p.xz), th = atan(p.z, p.x); return besJ(a.x, a.y * r) * (a.w > 0.5 ? sin(a.x * th) : cos(a.x * th)) * cos(a.z * 1.5707963 * (p.y + 1.0)) * 2.0; }
     if (t == 3) return (cos(a.x * p.x) + cos(a.x * p.y) + cos(a.x * p.z)) / 3.0;
+    if (t == 5) { float s = 0.0, N = float(uNn); for (int i = 0; i < 10; i++) { if (i >= uNn) break; s += cos(a.y * 6.2831853 * float(i) / N + a.w * 1.5707963) * cos(a.x * dot(uNrm[i], p - uC0)); } return s * (a.y > 0.5 ? 2.0 : 1.0) / N; }
+    if (t == 6) { float rr = length(p.xz) - ${TOR_R}, rho = length(vec2(rr, p.y)) / ${TOR_r}, ph = atan(p.y, rr), th = atan(p.z, p.x); return besJ(a.x, a.y * rho) * (a.w > 0.5 ? sin(a.x * ph) : cos(a.x * ph)) * cos(a.z * th) * 2.0; }
     float r = length(p); return a.x * r < 1e-4 ? 1.0 : sin(a.x * r) / (a.x * r);
   }
   // Complex amplitude of the field for drive component 0 (xy) and component 1 (zw): baked into a 3D texture.
@@ -6277,16 +6350,27 @@ const CymSim = (() => {
   function inVolume(shape, x, y, z) {
     if (shape === 'sphere' || shape === 'free') return x * x + y * y + z * z <= 1;
     if (shape === 'cylinder') return x * x + z * z <= 1 && Math.abs(y) <= 1;
+    const S = SOLIDS[shape];
+    if (shape === 'cone') return Math.abs(y) <= 1 && Math.hypot(x, z) <= (1 - y) / 2;
+    if (S) return S.dirs.every(n => { const d = n[0] * x + n[1] * y + n[2] * z; return (S.sym ? Math.abs(d) : d) <= S.rin; });
+    if (shape === 'torus') return (Math.hypot(x, z) - TOR_R) ** 2 + y * y <= TOR_r * TOR_r;
     return Math.abs(x) <= 1 && Math.abs(y) <= 1 && Math.abs(z) <= 1;
   }
   // Pick the strongest 12 modes for the current drive. comps: [{ f (Hz), a }]
   function volumeModes(V, comps) {
-    const c = V.sound, R = V.size, Q = V.q, src = V.src, all = [];
+    const c = V.sound, R = V.size, Q = V.q, all = [];
+    // keep the source inside the container: pull it toward the shape's middle until it is
+    let src = V.src; const mid = V.shape === 'torus' ? [TOR_R, 0, 0] : SOLIDS[V.shape]?.c0 || [0, 0, 0];
+    for (let i = 0; i < 12 && !inVolume(V.shape, ...src); i++) src = src.map((x, j) => mid[j] + (x - mid[j]) * 0.8);
     const cs = comps.slice(0, 2);   // the baked field holds two drive frequencies
     const list = [];
     if (V.shape === 'cube') { for (let l = 0; l <= 7; l++) for (let m = 0; m <= 7; m++) for (let n = 0; n <= 7; n++) if (l + m + n) list.push({ t: 0, p: [l, m, n, 0], f: c / (2 * 2 * R) * Math.hypot(l, m, n) }); }
     else if (V.shape === 'sphere') { SPH_ROOTS.forEach((rs, l) => rs.forEach(kr => { for (let i = 0; i <= 2 * l; i++) list.push({ t: 1, p: [l, i, kr, 0], f: c * kr / (TAU * R) }); })); }
     else if (V.shape === 'cylinder') { CYL_ROOTS.forEach((rs, m) => [0, ...rs].forEach((kr, ri) => { if (m > 0 && ri === 0) return; for (let n = 0; n <= 6; n++) for (const sc of m ? [0, 1] : [0]) { if (!kr && !n) continue; list.push({ t: 2, p: [m, kr, n, sc], f: c / TAU * Math.hypot(kr / R, n * Math.PI / (2 * R)) }); } })); }
+    else if (SOLIDS[V.shape]) { const S = SOLIDS[V.shape], N = S.dirs.length;
+      for (let m = 1; m <= 8; m++) for (let j = 0; j <= N >> 1; j++) for (const w of j && 2 * j !== N ? [0, 1] : [0])
+        list.push({ t: 5, S, p: [m * Math.PI / S.rin, j, N, w], f: c * m / (4 * S.rin * R) * (1 + 0.12 * j / N) }); }
+    else if (V.shape === 'torus') { CYL_ROOTS.forEach((rs, m) => [0, ...rs].forEach((kr, ri) => { if (m > 0 && ri === 0) return; for (let n = 0; n <= 6; n++) for (const sc of m ? [0, 1] : [0]) { if (!kr && !n) continue; list.push({ t: 6, p: [m, kr, n, sc], f: c / TAU * Math.hypot(kr / (TOR_r * R), n / (TOR_R * R)) }); } })); }
     cs.forEach((cp, ci) => {
       if (V.shape === 'free') {   // open space: standing waves between opposed sources, plus the spherical wave from the center
         const k = TAU * cp.f / c * R;
@@ -6297,7 +6381,7 @@ const CymSim = (() => {
         const coup = psi(md, src[0], src[1], src[2]);
         if (Math.abs(coup) < 1e-3) continue;
         const re = md.f * md.f - cp.f * cp.f, im = cp.f * md.f / Q, mag = Math.hypot(re, im) || 1;
-        all.push({ t: md.t, p: md.p, amp: cp.a * coup * md.f * md.f / Q / mag, ph: Math.atan2(im, re), ci, f: md.f });
+        all.push({ t: md.t, p: md.p, S: md.S, amp: cp.a * coup * md.f * md.f / Q / mag, ph: Math.atan2(im, re), ci, f: md.f });
       }
     });
     all.sort((a, b) => Math.abs(b.amp) - Math.abs(a.amp));
@@ -6309,6 +6393,8 @@ const CymSim = (() => {
     const t = new Int32Array(12), a = new Float32Array(48), b = new Float32Array(48);
     modes.forEach((m, i) => { t[i] = m.t; a.set(m.p, i * 4); b[i * 4] = m.amp; b[i * 4 + 1] = m.ph; b[i * 4 + 2] = m.ci; });
     gl.uniform1iv(u.uMt, t); gl.uniform4fv(u.uMa, a); gl.uniform4fv(u.uMb, b); gl.uniform1i(u.uNm, modes.length);
+    const S = modes.find(m => m.S)?.S;
+    if (S && u.uNrm) { const nv = new Float32Array(30); S.dirs.forEach((d, i) => nv.set(d, i * 3)); gl.uniform3fv(u.uNrm, nv); gl.uniform1i(u.uNn, S.dirs.length); gl.uniform3fv(u.uC0, S.c0); }
   }
   // Volume particles: drift toward low time-averaged pressure (the pressure nodes), the way small particles gather
   // in an acoustic standing wave, plus a little random motion so they keep tracing the field.
@@ -6317,11 +6403,11 @@ const CymSim = (() => {
   uniform sampler2D uP; uniform float uSeed, uDt, uPull, uJit, uRespawn; uniform int uShape; out vec4 o;
   ${FIELD_TEX}
   float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233)) + uSeed) * 43758.5453); }
-  bool inside(vec3 p) { return uShape == 1 || uShape == 3 ? dot(p, p) <= 1.0 : uShape == 2 ? dot(p.xz, p.xz) <= 1.0 && abs(p.y) <= 1.0 : all(lessThanEqual(abs(p), vec3(1.0))); }
+  ${INSIDE_GLSL}
   void main() {
     vec2 id = gl_FragCoord.xy; vec4 q = texelFetch(uP, ivec2(id), 0); vec3 p = q.xyz;
     if (q.w < 0.0 || !inside(p) || hash(id * 0.37 + 5.1) < uRespawn) {   // a few re-seed every frame so the cloud keeps tracing a changing field
-      for (int k = 0; k < 8; k++) { vec3 r = vec3(hash(id + float(k)), hash(id.yx + float(k) * 2.3), hash(id * 1.7 + float(k))) * 2.0 - 1.0; if (inside(r)) { p = r; break; } }
+      bool ok = false; vec3 r = vec3(0); for (int k = 0; k < 16; k++) { r = vec3(hash(id + float(k)), hash(id.yx + float(k) * 2.3), hash(id * 1.7 + float(k))) * 2.0 - 1.0; if (inside(r)) { p = r; ok = true; break; } } if (!ok) p = anyInside(r);
       o = vec4(p, 1.0); return;
     }
     float e = 0.03, U = field(p).y;
@@ -6345,14 +6431,14 @@ const CymSim = (() => {
       gl.bindVertexArray(this.vao); gl.useProgram(pr.p); gl.viewport(0, 0, this.W, this.H); gl.disable(gl.BLEND);
       fieldUniforms(gl, pr.u, field, cph, 3, gain);
       gl.uniform1i(pr.u.uP, 0); gl.uniform1f(pr.u.uSeed, Math.random() * 100); gl.uniform1f(pr.u.uDt, dt); gl.uniform1f(pr.u.uPull, pull); gl.uniform1f(pr.u.uJit, jit); gl.uniform1f(pr.u.uRespawn, respawn || 0);
-      gl.uniform1i(pr.u.uShape, { cube: 0, sphere: 1, cylinder: 2, free: 3 }[shape]);
+      gl.uniform1i(pr.u.uShape, SHAPE_I[shape] ?? 0);
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.P[1 - this.cur].fb); CymGL.bindTex(gl, 0, this.P[this.cur].t);
       gl.drawArrays(gl.TRIANGLES, 0, 3); this.cur = 1 - this.cur; gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }
     get tex() { return this.P[this.cur]; }
   }
 
-  return { maskData, Grid, Sand, VolParticles, VolField, fieldUniforms, FIELD_TEX, fitLiquid, fitPlate, liquidK, LIQUIDS, PLATES, volumeModes, modeUniforms, PSI_GLSL, psi, insideShape, inVolume, fmt: 'rgba32f', TAU, G0 };
+  return { maskData, Grid, Sand, VolParticles, VolField, fieldUniforms, FIELD_TEX, fitLiquid, fitPlate, liquidK, LIQUIDS, PLATES, volumeModes, modeUniforms, PSI_GLSL, psi, insideShape, inVolume, INSIDE_GLSL, SHAPE_I, SOLIDS, solidLines, fmt: 'rgba32f', TAU, G0 };
 })();
 
 // ================= Cymatic Laboratory: rendering =================
@@ -6544,7 +6630,7 @@ const CymRender = (() => {
   uniform vec3 uEyeO; uniform int uSteps, uShape, uVis, uQty; uniform float uIso, uLightMul, uAlpha, uGlow; uniform vec3 uTint, uTint2;
   ${CymSim.FIELD_TEX}
   ${CymChroma.glsl(true)}
-  bool inside(vec3 p) { return uShape == 1 || uShape == 3 ? dot(p, p) <= 1.0 : uShape == 2 ? dot(p.xz, p.xz) <= 1.0 && abs(p.y) <= 1.0 : all(lessThanEqual(abs(p), vec3(1.0))); }
+  ${CymSim.INSIDE_GLSL}
   float m0(float a, float b) { return 0.5 * (a + b); }
   float fv(vec3 q) { vec2 f = field(q); return uQty == 1 ? sqrt(f.y) : f.x; }
   vec2 box(vec3 ro, vec3 rd) { vec3 m = 1.0 / rd, n = -m * ro, k = abs(m); vec3 t1 = n - k, t2 = n + k; return vec2(max(max(t1.x, t1.y), t1.z), min(min(t2.x, t2.y), t2.z)); }
@@ -6595,7 +6681,7 @@ const CymRender = (() => {
   uniform int uShape; uniform float uLightMul, uAlpha; uniform vec3 uTint, uTint2;
   ${CymSim.FIELD_TEX}
   ${CymChroma.glsl(true)}
-  bool inside(vec3 p) { return uShape == 1 || uShape == 3 ? dot(p, p) <= 1.0 : uShape == 2 ? dot(p.xz, p.xz) <= 1.0 && abs(p.y) <= 1.0 : all(lessThanEqual(abs(p), vec3(1.0))); }
+  ${CymSim.INSIDE_GLSL}
   void main() {
     if (!inside(vO)) discard;
     vec2 f = field(vO); float q = f.x * 3.0;
@@ -6646,6 +6732,7 @@ const CymRender = (() => {
     return new Float32Array(v);
   }
   function volumeLines(shape) {
+    const sl = CymSim.solidLines(shape); if (sl) return sl;
     const v = [], seg = (a, b) => v.push(...a, ...b), ring = (f, n = 96) => { for (let i = 0; i < n; i++) seg(f(i / n * TAU), f((i + 1) / n * TAU)); };
     if (shape === 'cube') { const c = [-1, 1]; for (const a of c) for (const b of c) { seg([-1, a, b], [1, a, b]); seg([a, -1, b], [a, 1, b]); seg([a, b, -1], [a, b, 1]); } }
     else if (shape === 'cylinder') { ring(t => [Math.cos(t), 1, Math.sin(t)]); ring(t => [Math.cos(t), -1, Math.sin(t)]); for (let i = 0; i < 8; i++) { const t = i / 8 * TAU; seg([Math.cos(t), -1, Math.sin(t)], [Math.cos(t), 1, Math.sin(t)]); } }
@@ -6762,7 +6849,7 @@ const CymRender = (() => {
           gl.uniform4fv(P.line.u.uCol, [V.tint[0] * 0.5 + 0.2, V.tint[1] * 0.5 + 0.2, V.tint[2] * 0.5 + 0.2, 0.5]); gl.uniform1f(P.line.u.uLightMul, V.lightMul);
           gl.bindVertexArray(this.lines.vao); gl.drawArrays(gl.LINES, 0, this.lines.n);
         }
-        const shapeI = { cube: 0, sphere: 1, cylinder: 2, free: 3 }[V.vshape];
+        const shapeI = CymSim.SHAPE_I[V.vshape] ?? 0;
         if (V.vis === 'particles') {
           gl.blendFunc(gl.SRC_ALPHA, gl.ONE); gl.depthMask(false);
           gl.useProgram(P.pts.p); const u = P.pts.u; CymChroma.bind(gl, u);
@@ -9688,7 +9775,7 @@ const CymLab = (() => {
       { s: 'liquid.sides', l: 'Polygon sides', min: 3, max: 12, step: 1, f: 'n', when: () => L.liquid.shape === 'polygon' }
     ], () => L.env === 'liquid'],
     ['Volume', [
-      { c: 'volume.shape', l: 'Space', o: [['sphere', 'Sphere'], ['cube', 'Cube'], ['cylinder', 'Cylinder'], ['free', 'Open space']] },
+      { c: 'volume.shape', l: 'Space', o: [['sphere', 'Sphere'], ['cube', 'Cube'], ['cylinder', 'Cylinder'], ['cone', 'Cone'], ['torus', 'Torus'], ['tetra', 'Tetrahedron'], ['octa', 'Octahedron'], ['dodeca', 'Dodecahedron'], ['icosa', 'Icosahedron'], ['free', 'Open space']], note: 'The four pointed solids and the cone have no exact textbook modes: their patterns are standing waves between the faces, keeping each solid\'s symmetry.' },
       { c: 'volume.vis', l: 'Show as', o: [['particles', 'Luminous particles'], ['iso', 'Isosurfaces'], ['fog', 'Volumetric glow'], ['wire', 'Wireframe slices']] },
       { s: 'volume.size', l: 'Size (radius or half-side)', min: 0.05, max: 5, step: 0.01, f: 'm', log: true },
       { c: 'volume.sound', l: 'Medium', o: [[343, 'Air'], [1007, 'Helium'], [1480, 'Water'], [5960, 'Steel']] },
