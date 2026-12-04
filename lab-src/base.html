@@ -134,6 +134,16 @@ textarea:focus-visible, input[type=text]:focus-visible { outline: 2px solid var(
 .rset { display: grid; gap: 2px; text-align: left; font: inherit; color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; cursor: pointer; }
 .rset:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
 .rset[aria-pressed=true] { border-color: var(--accent); }
+.rset { position: relative; padding-right: 44px; }
+.cyheart { position: absolute; top: 8px; right: 10px; font-size: 22px; line-height: 1; color: #8f89a3; cursor: pointer; padding: 4px; border-radius: 8px; }
+.cymine .cyheart { position: static; display: inline-block; vertical-align: middle; }
+.cyheart.on { color: #ff6b9a; }
+.cyheart:focus-visible { outline: 2px solid var(--fg); }
+.cylistpop { background: var(--panel); border: 1px solid var(--accent); border-radius: 12px; padding: 12px 14px; display: grid; gap: 8px; margin: 4px 0 8px; }
+.cyck { display: flex; gap: 8px; align-items: center; }
+.cylists { display: grid; gap: 10px; margin-bottom: 14px; }
+.cylisth { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 4px; }
+.chip.sm { padding: 3px 10px; font-size: 13px; }
 .rset b { font-weight: 500; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .rset b span { font-family: var(--mono); font-weight: 400; font-size: 0.8rem; color: var(--muted); }
 .rset small { color: var(--muted); font-size: 0.85rem; line-height: 1.4; }

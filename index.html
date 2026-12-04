@@ -134,6 +134,16 @@ textarea:focus-visible, input[type=text]:focus-visible { outline: 2px solid var(
 .rset { display: grid; gap: 2px; text-align: left; font: inherit; color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; cursor: pointer; }
 .rset:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
 .rset[aria-pressed=true] { border-color: var(--accent); }
+.rset { position: relative; padding-right: 44px; }
+.cyheart { position: absolute; top: 8px; right: 10px; font-size: 22px; line-height: 1; color: #8f89a3; cursor: pointer; padding: 4px; border-radius: 8px; }
+.cymine .cyheart { position: static; display: inline-block; vertical-align: middle; }
+.cyheart.on { color: #ff6b9a; }
+.cyheart:focus-visible { outline: 2px solid var(--fg); }
+.cylistpop { background: var(--panel); border: 1px solid var(--accent); border-radius: 12px; padding: 12px 14px; display: grid; gap: 8px; margin: 4px 0 8px; }
+.cyck { display: flex; gap: 8px; align-items: center; }
+.cylists { display: grid; gap: 10px; margin-bottom: 14px; }
+.cylisth { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 4px; }
+.chip.sm { padding: 3px 10px; font-size: 13px; }
 .rset b { font-weight: 500; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .rset b span { font-family: var(--mono); font-weight: 400; font-size: 0.8rem; color: var(--muted); }
 .rset small { color: var(--muted); font-size: 0.85rem; line-height: 1.4; }
@@ -9844,7 +9854,8 @@ const CymLab = (() => {
         else if (Math.abs(fy) > 0.15 && L.audio.source === 'gen') { L.audio.pitch = Math.max(30, Math.min(2000, L.audio.pitch * Math.exp(fy * dt * 0.5))); live.sweepPitch = 0; syncAudio(); CymAudio.retuneGen(); vr.hudDirty = true; }
         if (Math.abs(fx) > 0.3) { const k = L.env === 'liquid' ? 'liquid' : null; if (k) { L.liquid.accel = Math.max(0, Math.min(4, L.liquid.accel + fx * dt * 0.6)); } else CymCouple.P.strength = L.couple.strength = Math.max(0, Math.min(3, L.couple.strength + fx * dt * 0.6)); }
         if (press(4)) { const sp = [1, 0.5, 0.25, 0.1], i = sp.indexOf(L.view.speed); L.view.speed = sp[(i + 1) % sp.length]; toastVR('Speed ×' + L.view.speed); }
-        if (tg === 'tap') { const cur = PRESETS.find(p => p.name === L.preset), ci = CATS.findIndex(c => cur && c.has(cur)), grp = ci >= 0 ? catItems(ci) : PRESETS.filter(p => p.group === (L.audio.source === 'gen' ? 'explore' : 'music')), i = grp.indexOf(cur), nx = grp[(i + 1) % grp.length]; applyPreset(nx); live.varName = ''; if (vr.menu && ci >= 0) { vr.menu.cat = ci; vr.menu.page = Math.floor(grp.indexOf(nx) / PER_PAGE); } toastVR(nx.name); }   // the next visual in the same category
+        if (tg === 'tap' && vr.menu?.cat === 'lists') { const it = (Lists.get().lists.find(l => l.id === vr.menu.list)?.items || []).map(presetByName).filter(Boolean); if (it.length) { const nx = it[(it.findIndex(p => p.name === L.preset) + 1) % it.length]; applyPreset(nx); live.varName = ''; vr.menu.page = Math.floor(it.indexOf(nx) / 9); toastVR(nx.name); } }   // browsing a list: the next one in it
+        else if (tg === 'tap') { const cur = PRESETS.find(p => p.name === L.preset), ci = CATS.findIndex(c => cur && c.has(cur)), grp = ci >= 0 ? catItems(ci) : PRESETS.filter(p => p.group === (L.audio.source === 'gen' ? 'explore' : 'music')), i = grp.indexOf(cur), nx = grp[(i + 1) % grp.length]; applyPreset(nx); live.varName = ''; if (vr.menu && ci >= 0) { vr.menu.cat = ci; vr.menu.page = Math.floor(grp.indexOf(nx) / PER_PAGE); } toastVR(nx.name); }   // the next visual in the same category
         else if (tg === 'hold' && L.env === 'optic') toastVR(opticDiscover());
         else if (tg === 'hold') { CymChroma.randomize(L.chroma); L.chroma.on = true; changed('chroma.custom'); toastVR('New palette'); }
       }
@@ -10045,16 +10056,38 @@ const CymLab = (() => {
       c.fillStyle = o.off ? '#6d6880' : o.sel ? '#ffe2a8' : '#e9e4f2'; fitText(c, label, w - 24, o.size || 26, o.sel || hov ? 600 : 500);
       c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(label, x + w / 2, y + h / 2 + 1); c.textAlign = 'left'; c.textBaseline = 'alphabetic';
     };
+    // choosing lists for the preset that was just hearted
+    if (vr.pick) {
+      const d = Lists.get(), name = vr.pick;
+      c.fillStyle = '#ff9bbd'; fitText(c, `Keep “${name}” in…`, W - 56, 34, 600); c.fillText(`Keep “${name}” in…`, 28, 58);
+      const cw2 = (W - 32 - 16) / 3;
+      d.lists.slice(0, 11).forEach((l, k) => btn(16 + (k % 3) * (cw2 + 8), 90 + Math.floor(k / 3) * 78, cw2, 68, (l.items.includes(name) ? '♥ ' : '♡ ') + l.name, () => { const on = Lists.toggle(l.id, name); toastVR((on ? 'Added to ' : 'Removed from ') + l.name); }, { sel: l.items.includes(name) }));
+      if (d.lists.length < 12) { const k = Math.min(11, d.lists.length); btn(16 + (k % 3) * (cw2 + 8), 90 + Math.floor(k / 3) * 78, cw2, 68, '+ New list', () => { Lists.create('', name); toastVR('New list: rename it on the flat screen'); }); }
+      btn(16, 538, W - 32, 58, 'Done', () => { vr.pick = null; });
+      c.fillStyle = '#8f89a3'; c.font = '19px system-ui'; c.fillText('Lists you make here are named List 2, List 3…: rename them in Presets on the flat screen', 28, 622);
+      upload(); return;
+    }
     // header: what is showing, or the latest change
-    c.fillStyle = toastOn ? '#ffcf6b' : '#e9e4f2'; fitText(c, toastOn ? vrToast : (L.preset || ENV_NAMES[L.env]), 700, 34, 600); c.fillText(toastOn ? vrToast : (L.preset || ENV_NAMES[L.env]), 28, 58);
+    c.fillStyle = toastOn ? '#ffcf6b' : '#e9e4f2'; fitText(c, toastOn ? vrToast : (L.preset || ENV_NAMES[L.env]), 600, 34, 600); c.fillText(toastOn ? vrToast : (L.preset || ENV_NAMES[L.env]), 28, 58);
+    const kept = L.preset && Lists.of(L.preset).length > 0;
+    btn(W - 266, 18, 90, 54, kept ? '♥' : '♡', () => { if (!kept) { Lists.toggle('fav', L.preset); toastVR('Added to Favorites'); } vr.pick = L.preset; }, { off: !L.preset || !presetByName(L.preset), sel: kept, size: 34 });
     btn(W - 168, 18, 140, 54, 'Hide', () => { vr.hudOn = false; }, { size: 24 });
-    // categories
-    const tw = (W - 32 - 8 * (CATS.length - 1)) / CATS.length;
-    CATS.forEach((ct, i) => btn(16 + i * (tw + 8), 86, tw, 58, ct.name, () => { m.cat = i; m.page = 0; }, { sel: m.cat === i, size: 25 }));
-    // the visuals in this category, a page at a time
-    const items = catItems(m.cat), pages = Math.max(1, Math.ceil(items.length / PER_PAGE)); m.page = Math.min(m.page, pages - 1);
+    // categories, with your lists first
+    btn(16, 86, 76, 58, '♥', () => { m.cat = 'lists'; m.page = 0; }, { sel: m.cat === 'lists', size: 30 });
+    const tx = 100, tw = (W - tx - 16 - 8 * (CATS.length - 1)) / CATS.length;
+    CATS.forEach((ct, i) => btn(tx + i * (tw + 8), 86, tw, 58, ct.name, () => { m.cat = i; m.page = 0; }, { sel: m.cat === i, size: 24 }));
+    // the visuals in this category (or list), a page at a time
     const gx = 76, gw = W - 152, cw = (gw - 16) / 3, ch = 62;
-    items.slice(m.page * PER_PAGE, (m.page + 1) * PER_PAGE).forEach((p, k) => btn(gx + (k % 3) * (cw + 8), 158 + Math.floor(k / 3) * (ch + 8), cw, ch, p.name, () => { applyPreset(p); live.varName = ''; toastVR(p.name); }, { sel: p.name === L.preset }));
+    let items, per = PER_PAGE, gy = 158;
+    if (m.cat === 'lists') {
+      const d = Lists.get(); if (!d.lists.some(l => l.id === m.list)) m.list = 'fav';
+      const lw = Math.min(220, (gw - 8 * (d.lists.length - 1)) / d.lists.length);
+      d.lists.slice(0, 6).forEach((l, k) => btn(gx + k * (lw + 8), 158, lw, 50, `${l.name} (${l.items.length})`, () => { m.list = l.id; m.page = 0; }, { sel: m.list === l.id, size: 22 }));
+      items = (d.lists.find(l => l.id === m.list)?.items || []).map(n => presetByName(n)).filter(Boolean); per = 9; gy = 218;
+      if (!items.length) { c.fillStyle = '#8f89a3'; c.font = '24px system-ui'; c.textAlign = 'center'; c.fillText('Empty: press ♡ at the top while a visual you like is showing', W / 2, 320); c.textAlign = 'left'; }
+    } else items = catItems(m.cat);
+    const pages = Math.max(1, Math.ceil(items.length / per)); m.page = Math.min(m.page, pages - 1);
+    items.slice(m.page * per, (m.page + 1) * per).forEach((p, k) => btn(gx + (k % 3) * (cw + 8), gy + Math.floor(k / 3) * (ch + 8), cw, ch, p.name, () => { applyPreset(p); live.varName = ''; toastVR(p.name); }, { sel: p.name === L.preset }));
     btn(16, 158, 50, 4 * ch + 24, '‹', () => { m.page = (m.page - 1 + pages) % pages; }, { off: pages < 2, size: 40 });
     btn(W - 66, 158, 50, 4 * ch + 24, '›', () => { m.page = (m.page + 1) % pages; }, { off: pages < 2, size: 40 });
     if (pages > 1) { c.fillStyle = '#8f89a3'; c.font = '20px system-ui'; c.textAlign = 'center'; c.fillText(`page ${m.page + 1} of ${pages}`, W / 2, 452); c.textAlign = 'left'; }
@@ -10576,7 +10609,7 @@ const CymLab = (() => {
       { btn: 'Begin meditation (hides the interface)', act: () => startMeditation(), cls: 'go' }
     ]],
     ['Presets', [
-      { html: '<div class="rsets" id="cyPresets"></div><div class="cysave"><input type="text" id="cyName" placeholder="Name this setup" maxlength="40"><button class="chip" id="cySave" type="button">Save</button></div><div id="cyMine" class="presets"></div>' }
+      { html: '<div id="cyLists" class="cylists"></div><div class="rsets" id="cyPresets"></div><div class="cysave"><input type="text" id="cyName" placeholder="Name this setup" maxlength="40"><button class="chip" id="cySave" type="button">Save</button></div><div id="cyMine" class="presets"></div>' }
     ]],
     ['Performance', [
       { c: 'perf.res', l: 'Simulation resolution', o: [[128, '128'], [192, '192'], [256, '256'], [384, '384']] },
@@ -10729,22 +10762,71 @@ const CymLab = (() => {
     renderFile();
   }
   function renderFile() { const c = $('#cyFileCtl'); if (c) c.hidden = !(CymAudio.file && L.audio.source === 'file'); }
+  // ---------- favorites and your own lists ----------
+  // Lists hold preset names (built-in or your saved setups). Favorites always exists; you can add as many more as you like.
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const Lists = {
+    get() { const d = store.get('gf-lists'); return d && Array.isArray(d.lists) && d.lists.length ? d : { lists: [{ id: 'fav', name: 'Favorites', items: [] }] }; },
+    save(d) { store.set('gf-lists', d); paintLists(); },
+    of(name) { return this.get().lists.filter(l => l.items.includes(name)); },
+    toggle(id, name) { const d = this.get(), l = d.lists.find(x => x.id === id); if (!l) return false; const i = l.items.indexOf(name); if (i >= 0) l.items.splice(i, 1); else l.items.push(name); this.save(d); return i < 0; },
+    create(name, first) { const d = this.get(), id = 'l' + Date.now().toString(36); d.lists.push({ id, name: name || 'List ' + (d.lists.length + 1), items: first ? [first] : [] }); this.save(d); return id; },
+    rename(id, name) { const d = this.get(), l = d.lists.find(x => x.id === id); if (l && name) { l.name = name; this.save(d); } },
+    remove(id) { const d = this.get(); d.lists = d.lists.filter(x => x.id !== id || x.id === 'fav'); this.save(d); },
+  };
+  const presetByName = n => PRESETS.find(p => p.name === n) || (store.get('gf-cym-mine') || []).find(m => m.name === n);
+  function paintLists() {   // hearts on the cards, the lists section, and the VR panel
+    document.querySelectorAll('.cyheart[data-n]').forEach(h => { const on = Lists.of(h.dataset.n).length > 0; h.classList.toggle('on', on); h.textContent = on ? '♥' : '♡'; });
+    const box = $('#cyLists'); if (box) {
+      const d = Lists.get();
+      box.innerHTML = '<p class="lbl cygroup">Favorites and lists</p>' + d.lists.map(l => `<div class="cylist" data-id="${l.id}"><div class="cylisth"><strong>${esc(l.name)}</strong> <span class="note">${l.items.length}</span>
+        <button class="chip sm" data-a="ren" type="button">Rename</button>${l.id === 'fav' ? '' : '<button class="chip sm" data-a="del" type="button">Delete list</button>'}</div>
+        <div class="presets">${l.items.length ? l.items.map(n => `<span class="cymine"><button class="chip" type="button" data-a="go" data-n="${esc(n)}">${esc(n)}</button><button class="chip" type="button" data-a="out" data-n="${esc(n)}" aria-label="Remove from list">×</button></span>`).join('') : '<span class="note">Tap ♡ on any preset to keep it here.</span>'}</div></div>`).join('')
+        + '<button class="chip" type="button" id="cyNewList">+ New list</button>';
+      box.querySelectorAll('[data-a]').forEach(b => b.addEventListener('click', () => {
+        const id = b.closest('.cylist').dataset.id, n = b.dataset.n, a = b.dataset.a;
+        if (a === 'go') { const p = presetByName(n); if (p) { applyPreset(p); toast(n); } else toast('That preset no longer exists'); }
+        else if (a === 'out') Lists.toggle(id, n);
+        else if (a === 'ren') { const nm = prompt('Name this list', Lists.get().lists.find(x => x.id === id).name); if (nm) Lists.rename(id, nm.trim().slice(0, 40)); }
+        else if (a === 'del' && confirm('Delete this list? The presets themselves stay.')) Lists.remove(id);
+      }));
+      $('#cyNewList').addEventListener('click', () => { const nm = prompt('Name the new list'); if (nm !== null) Lists.create(nm.trim().slice(0, 40)); });
+    }
+    if (xrMode) drawHud();
+  }
+  // the heart: tap it and choose which lists keep this preset
+  function heartPop(anchor, name) {
+    document.querySelector('.cylistpop')?.remove();
+    const pop = document.createElement('div'); pop.className = 'cylistpop';
+    const draw = () => { const d = Lists.get();
+      pop.innerHTML = `<p class="lbl">Keep “${esc(name)}” in…</p>` + d.lists.map(l => `<label class="cyck"><input type="checkbox" data-id="${l.id}" ${l.items.includes(name) ? 'checked' : ''}> ${esc(l.name)}</label>`).join('')
+        + `<div class="cysave"><input type="text" placeholder="New list name" maxlength="40"><button class="chip" type="button" data-a="new">Add</button></div><button class="chip" type="button" data-a="done">Done</button>`;
+      pop.querySelectorAll('input[type=checkbox]').forEach(c => c.addEventListener('change', () => Lists.toggle(c.dataset.id, name)));
+      const nm = pop.querySelector('input[type=text]'), add = () => { Lists.create(nm.value.trim().slice(0, 40), name); draw(); };
+      pop.querySelector('[data-a=new]').addEventListener('click', add); nm.addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
+      pop.querySelector('[data-a=done]').addEventListener('click', () => pop.remove()); };
+    draw(); anchor.closest('.rset, .cymine').after(pop);
+    if (!Lists.of(name).length) { Lists.toggle('fav', name); draw(); toast('Added to Favorites: choose other lists too, or Done'); }   // one tap favorites it right away
+  }
+  const heartHTML = n => `<span class="cyheart" role="button" tabindex="0" data-n="${esc(n)}" aria-label="Keep in a list">♡</span>`;
+  function wireHeart(h) { const go = e => { e.stopPropagation(); e.preventDefault(); heartPop(h, h.dataset.n); }; h.addEventListener('click', go); h.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') go(e); }); }
   function buildPresetCards() {
-    const box = $('#cyPresets'); if (!box || box.childElementCount) { renderMine(); return; }
+    const box = $('#cyPresets'); if (!box || box.childElementCount) { renderMine(); paintLists(); return; }
     for (const [g, title] of [['music', 'For music'], ['explore', 'Explore']]) {
       const h = document.createElement('p'); h.className = 'lbl cygroup'; h.textContent = title; box.append(h);
-      PRESETS.filter(p => p.group === g).forEach(p => { const b = document.createElement('button'); b.type = 'button'; b.className = 'rset'; b.innerHTML = `<strong>${p.name}</strong><span>${p.note}</span>`;
-        b.addEventListener('click', () => { applyPreset(p); toast(p.name); }); box.append(b); });
+      PRESETS.filter(p => p.group === g).forEach(p => { const b = document.createElement('button'); b.type = 'button'; b.className = 'rset'; b.innerHTML = `<strong>${p.name}</strong><span>${p.note}</span>${heartHTML(p.name)}`;
+        b.addEventListener('click', () => { applyPreset(p); toast(p.name); }); wireHeart(b.querySelector('.cyheart')); box.append(b); });
     }
-    renderMine();
+    renderMine(); paintLists();
   }
   function renderMine() {
     const box = $('#cyMine'); if (!box) return; box.innerHTML = '';
     (store.get('gf-cym-mine') || []).forEach((m, i) => {
       const w = document.createElement('span'); w.className = 'cymine';
-      w.innerHTML = `<button class="chip" type="button">${m.name.replace(/</g, '&lt;')}</button><button class="chip" type="button" aria-label="Delete ${m.name.replace(/"/g, '')}">×</button>`;
+      w.innerHTML = `<button class="chip" type="button">${m.name.replace(/</g, '&lt;')}</button>${heartHTML(m.name)}<button class="chip" type="button" aria-label="Delete ${m.name.replace(/"/g, '')}">×</button>`;
+      wireHeart(w.querySelector('.cyheart'));
       w.children[0].addEventListener('click', () => applyPreset({ name: m.name, cfg: m.cfg }));
-      w.children[1].addEventListener('click', () => { const mine = store.get('gf-cym-mine') || []; mine.splice(i, 1); store.set('gf-cym-mine', mine); renderMine(); });
+      w.children[2].addEventListener('click', () => { const mine = store.get('gf-cym-mine') || []; mine.splice(i, 1); store.set('gf-cym-mine', mine); renderMine(); });
       box.append(w);
     });
   }
