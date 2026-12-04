@@ -33,7 +33,7 @@ const CymLab = (() => {
     sig: { gain: 0, floor: -200, range: 40, curve: 1, att: 15, rel: 220, min: 0, max: 1, sens: 1, norm: true },
     clock: { mode: 'auto', bpm: 120, mult: 1, nudge: 0 },
     sync: { on: true, offset: 0 },
-    mind: { on: true, expr: 0.7, restraint: 0.5, ahead: 140, maps: { envelopes: 1, echo: 1, tension: 1, contour: 1, pads: 1, still: 0.6, call: 1, motif: 1 } },
+    mind: { on: true, learn: true, expr: 0.7, restraint: 0.5, ahead: 140, maps: { envelopes: 1, echo: 1, tension: 1, contour: 1, pads: 1, still: 0.6, call: 1, motif: 1, scene: 1 } },
     spark: { on: false, assign: 'random', range: 30, gain: 1 }
   };
   const clone = o => JSON.parse(JSON.stringify(o));
@@ -281,17 +281,59 @@ const CymLab = (() => {
     if (cert && L.audio.bridgeAddr) cert.href = CymBridge.url(L.audio.bridgeAddr, true, '/');
   }
   // ---------- one simulation frame ----------
+  // ---------- training mode: noticing the moments worth rating, and the better-1-or-2 comparisons ----------
+  function trainFrame(F) {
+    const M = F.mind, E = M.ev, rec = CymTrain.record, up = (k, v, on) => { const was = live.tr?.[k]; (live.tr = live.tr || {})[k] = v; return v && !was && on; };
+    if (E.echo) rec('echo', E.echo.gen > 1 ? 'repeat ' + E.echo.gen : '');
+    if (E.drop) rec('drop'); if (E.resolve) rec('resolve'); if (E.motif >= 0) rec('motif'); if (E.turn >= 0) rec('turn');
+    if (E.note) rec('note', E.note.swell ? 'a swell' : M.gesture >= 1 ? 'a pluck' : '');
+    if (F.kick) rec('kick'); else if (F.snare) rec('snare'); else if (F.hat) rec('hat');
+    if (up('still', M.still > 0.5, true)) rec('still');
+    if (up('build', M.build > 0.5, CymMind.P.restraint > 0.05)) rec('build');
+    if (up('tension', M.tension > 0.6, true)) rec('tension');
+    if (up('contour', Math.abs(M.contour) > 0.5, true)) rec('contour', M.contour > 0 ? 'opening' : 'closing');
+    if (up('pad', M.pad > 0.6, true)) rec('pad');
+    const ok = visObjs.odyssey?.kind; if (L.env === 'odyssey' && ok && live.odyKind && ok !== live.odyKind) rec('structure'); live.odyKind = ok;
+    const c = CymTrain.compareTick(L); if (c) { toast(c.say); if (xrMode) { toastVR(c.say); drawHud(); } paintTrain(); }
+    // keep the panel's "just now" line fresh
+    const cur = CymTrain.current(); if (cur !== live.trCur) { live.trCur = cur; if (xrMode) drawHud(); paintTrain(); }
+  }
+  const momentText = m => m ? CymTrain.KINDS[m.kind].l + (m.note ? ' (' + m.note + ')' : '') : !live.F?.mind ? 'training listens to a loaded song or the PC stream' : 'nothing yet: keep listening';
+  function trainRate(how) { const r = CymTrain.rate(how); const msg = r ? { up: '👍 Noted: more like that', strong: 'Noted: gentler next time', weak: 'Noted: stronger next time', wrong: 'Noted: harder to set off next time' }[how] : 'Nothing to rate just now'; toast(msg); if (xrMode) { toastVR(msg); drawHud(); } paintTrain(); }
+  function trainMissed(k) { CymTrain.missed(k); const msg = 'Noted: listen harder for ' + CymTrain.KINDS[k].miss; toast(msg); if (xrMode) { toastVR(msg); vr.missPick = false; drawHud(); } paintTrain(); }
+  function trainAnswer(w) { CymTrain.answer(w); const msg = w ? 'Version ' + w + ': noted' : 'Same: no change'; toast(msg); if (xrMode) { toastVR(msg); drawHud(); } paintTrain(); }
+  function trainToggle(on) { CymTrain.S.on = on ?? !CymTrain.S.on; CymTrain.S.nextCmp = performance.now() + 20000; if (!CymTrain.S.on) CymTrain.S.cmp = null; const msg = CymTrain.S.on ? 'Training on: rate what it does' : 'Training off'; toast(msg); if (xrMode) { toastVR(msg); drawHud(); } paintTrain(); }
+  // the flat-screen training block
+  function paintTrain() {
+    const box = $('#cyTrain'); if (!box || !box.offsetParent) return;
+    const S = CymTrain.S, c = S.cmp, lines = CymTrain.summary(L);
+    box.innerHTML = `<div class="presets"><button class="chip" type="button" data-t="toggle" aria-pressed="${S.on}">${S.on ? 'Training on' : 'Start training'}</button></div>` + (S.on ? (c ? (c.phase === 'ask' ? `<p class="lbl">Which was better?</p><div class="presets"><button class="chip" data-t="a1" type="button">Version 1</button><button class="chip" data-t="a0" type="button">Same</button><button class="chip" data-t="a2" type="button">Version 2</button></div>`
+        : `<p class="note">Comparing ${CymTrain.PARAMS[c.p].l.toLowerCase()}: now playing version ${c.phase === 'A' ? 1 : 2} of 2.</p>`) : '')
+      + `<p class="note"><b>Just now:</b> ${momentText(CymTrain.current())}</p><div class="presets"><button class="chip" data-t="up" type="button">👍 Good</button><button class="chip" data-t="strong" type="button">Too strong</button><button class="chip" data-t="weak" type="button">Too weak</button><button class="chip" data-t="wrong" type="button">Shouldn't have happened</button></div>
+        <p class="note">It missed:</p><div class="presets">${['kick', 'snare', 'echo', 'drop', 'note'].map(k => `<button class="chip" data-m="${k}" type="button">${CymTrain.KINDS[k].miss}</button>`).join('')}</div>` : '')
+      + `<p class="lbl cygroup">What it learned</p>${lines.length ? '<ul class="note">' + lines.map(l => '<li>' + esc(l) + '</li>').join('') + '</ul>' : '<p class="note">Nothing yet. A few dozen ratings in a kind of music make a clear difference there.</p>'}
+        <div class="presets"><button class="chip" data-t="undo" type="button">Undo last lesson</button><button class="chip" data-t="export" type="button">Export</button><button class="chip" data-t="import" type="button">Import</button><button class="chip" data-t="reset" type="button">Forget everything</button></div><p class="note">${S.ratings.length} lessons in all.</p>`;
+    box.querySelectorAll('[data-t]').forEach(b => b.addEventListener('click', () => { const t = b.dataset.t;
+      if (t === 'toggle') trainToggle(); else if (t === 'up' || t === 'strong' || t === 'weak' || t === 'wrong') trainRate(t); else if (t[0] === 'a' && t.length === 2) trainAnswer(+t[1]);
+      else if (t === 'undo') { toast(CymTrain.undo() ? 'Last lesson undone' : 'Nothing to undo'); paintTrain(); }
+      else if (t === 'reset') { if (confirm('Forget everything training has learned?')) { CymTrain.reset(); paintTrain(); } }
+      else if (t === 'export') { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([CymTrain.exportJSON()], { type: 'application/json' })); a.download = 'flicker-training.json'; a.click(); }
+      else if (t === 'import') { const f = document.createElement('input'); f.type = 'file'; f.accept = '.json,application/json'; f.onchange = async () => { try { toast('Imported ' + CymTrain.importJSON(await f.files[0].text()) + ' lessons'); } catch (e) { toast('That isn\'t a training file'); } paintTrain(); }; f.click(); } }));
+    box.querySelectorAll('[data-m]').forEach(b => b.addEventListener('click', () => trainMissed(b.dataset.m)));
+  }
   function simFrame(now, dt, refresh) {
     const A = CymAudio.analyze(now), src = L.audio.source; let speed = live.paused ? 0 : L.view.speed;
     // Lookahead timing: the frame is drawn for the sound you'll hear when it is seen (about two frames from now in
     // the headset, plus your fine-tuning), from music that was analyzed before it was played.
     CymSync.follow(src); CymSync.P.visOnly = !!L.audio.bridgeVisOnly;
     const seenAt = now + (xrMode ? 2 : 1.5) * 1000 / (refresh || 60) + (L.sync.offset || 0);
-    Object.assign(CymMind.P, { on: !!L.mind.on, expr: L.mind.expr, restraint: L.mind.restraint, ahead: L.mind.ahead });
+    // the settings in use: your sliders, adjusted by what training has learned for music like this
+    const eff = L.mind.learn !== false || CymTrain.S.cmp ? CymTrain.effective(L) : { maps: { ...L.mind.maps }, det: { ...CymTrain.DET_DEF }, expr: L.mind.expr, restraint: L.mind.restraint, ahead: L.mind.ahead };
+    live.maps = eff.maps; Object.assign(CymMind.P, { on: !!L.mind.on, expr: eff.expr, restraint: eff.restraint, ahead: eff.ahead, det: eff.det });
     live.synced = !!L.sync.on && (src === 'file' || src === 'bridge') && CymSync.apply(A, seenAt);
     if (!live.synced) { A.sync = null; A.mind = null; }
     // silence and restraint slow everything toward stillness (as much as you allow)
-    if (A.mind && L.mind.on) speed *= 1 - (L.mind.maps.still ?? 0.6) * (1 - A.mind.motion);
+    if (A.mind && L.mind.on) speed *= 1 - (live.maps.still ?? 0.6) * (1 - A.mind.motion);
     live.testPulse = CymSync.testing ? CymSync.testPulse(seenAt) : 0;
     // Meditation: sweeps move the generator, breath shapes the drive.
     let breath = 1;
@@ -322,9 +364,10 @@ const CymLab = (() => {
     live.hue = (live.hue ?? 0.5) + (0.45 + hc * 0.55 - (live.hue ?? 0.5)) * Math.min(1, dt * 1.5);
     const F = features(A, src, dt); live.F = F;
     F.genOn = src === 'gen'; F.sig = CymSig.update(A, F, dt, L.sig); CymClock.update(dt, F, L.clock);
+    if (F.mind && CymTrain.S.on) trainFrame(F);
     if (F.mind) { Object.assign(F.sig, CymMind.sources(F.mind));
       // a recurring motif brings back its colors (when the color engine is on)
-      const mid = F.mind.motifId; if (L.mind.maps.motif > 0 && L.chroma.on && mid >= 0 && mid !== live.motifPal) { live.motifPal = mid; const ids = CymChroma.allIds(); live.motifBase = live.motifBase ?? Math.max(0, ids.indexOf(L.chroma.pal));
+      const mid = F.mind.motifId; if (live.maps.motif > 0 && L.chroma.on && mid >= 0 && mid !== live.motifPal) { live.motifPal = mid; const ids = CymChroma.allIds(); live.motifBase = live.motifBase ?? Math.max(0, ids.indexOf(L.chroma.pal));
         L.chroma.pal = ids[(live.motifBase + mid * 5) % ids.length]; if (L.chroma.morph === 'journey') L.chroma.morph = 'off'; } }
     F.head = live.head; F.stick = live.stick; F.qi = qi; F.chroma = L.chroma;
     CymChroma.update(gl, dt, F, A, L.chroma);
@@ -366,7 +409,7 @@ const CymLab = (() => {
       }
       let tap = L.audio.taps && A.transient && src !== 'gen' && isL ? [0.25 + Math.random() * 0.5, 0.25 + Math.random() * 0.5, 6 + 4 * Math.random(), 0.15 * fit.c2 * (L.audio.tapStrength ?? 1) * Math.min(3, Math.max(0.6, A.punch / 2.5))] : null;
       if (tap) live.lastTap = tap.slice();
-      else if (L.audio.taps && isL && F.mind && F.mind.ev.echo && live.lastTap && (L.mind.maps.echo ?? 1) > 0) { const g = Math.pow(0.62, F.mind.ev.echo.gen) * L.mind.maps.echo; tap = [...live.lastTap.slice(0, 3), live.lastTap[3] * g]; }   // an echo: the same drop again, fainter
+      else if (L.audio.taps && isL && F.mind && F.mind.ev.echo && live.lastTap && (live.maps.echo ?? 1) > 0) { const g = Math.pow(0.62, F.mind.ev.echo.gen) * live.maps.echo; tap = [...live.lastTap.slice(0, 3), live.lastTap[3] * g]; }   // an echo: the same drop again, fainter
       if (n > 0) grid.run(n, dcomps, fit, isL ? { mu: Math.max(0.002, fit.A * fit.gf * TAU / fit.P * 0.8), A: fit.A, wall: L.liquid.wall * 0.02, nl: L.liquid.nl ?? 0, noise: 2e-4, env: 1 - 1 / (3 * fit.P), tap }
         : { mu: 0, A: 0.0008 * 30 / fit.P, noise: 0, env: 1 - 1 / (2 * fit.P), drv: 1800 }, strobe);
       if (L.env === 'plate' && sand && speed > 0) sand.update(grid, Math.min(0.05, dt * speed) * 60, 0.004 * (1 + (src !== 'gen' && now - A.transientAt < 120 ? (L.plate.beatKick || 0) * Math.min(3, A.punch / 2) : 0)), 0.6, live.sandScale, fineMask.t);
@@ -414,10 +457,10 @@ const CymLab = (() => {
     const e = db.map((d, i) => {
       live.bpk[i] = Math.max(d, live.bpk[i] - 4 * dt);
       const v = A.active || src === 'gen' ? Math.max(0, Math.min(1, (d - (live.bpk[i] - 30)) / 30)) : 0;
-      live.be[i] += (v - live.be[i]) * Math.min(1, v > live.be[i] ? (live.synced ? 1 : dt * 14) : dt * (A.mind && L.mind.maps.envelopes ? 4 + 21 * L.mind.maps.envelopes : 4)); return live.be[i];   // with sound envelopes, levels fall as the sound itself does   // in sync, a hit lands at full strength on its frame
+      live.be[i] += (v - live.be[i]) * Math.min(1, v > live.be[i] ? (live.synced ? 1 : dt * 14) : dt * (A.mind && live.maps.envelopes ? 4 + 21 * live.maps.envelopes : 4)); return live.be[i];   // with sound envelopes, levels fall as the sound itself does   // in sync, a hit lands at full strength on its frame
     });
     return { e, level: Math.min(1, live.level || 0), punch: A.punch || 0, beat: src !== 'gen' && !!A.transient && L.audio.taps !== false, hue: live.hue, tdL: A.tdL, tdR: A.tdR, rate: A.rate || 48000, spec: A.spec, t: performance.now() / 1000,
-      ...(A.sync ? { kick: A.sync.kick, snare: A.sync.snare, hat: A.sync.hat } : {}), mind: A.mind || null, mindMaps: L.mind.maps };   // exact hits (lookahead timing only)
+      ...(A.sync ? { kick: A.sync.kick, snare: A.sync.snare, hat: A.sync.hat } : {}), mind: A.mind || null, mindMaps: live.maps };   // exact hits (lookahead timing only)
   }
   const hexC = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
   function measure() {
@@ -648,8 +691,14 @@ const CymLab = (() => {
         const zy = -(ax[3] || 0), zx = ax[2] || 0;
         if (Math.abs(zy) > 0.15 && !vr.aim) zoomAt(pose, Math.exp(zy * dt * 1.6));
         if (Math.abs(zx) > 0.3 && !vr.aim) vr.rot = Q.mul(Q.axis([0, 1, 0], -zx * dt * 1.2), vr.rot);
-        if (press(4)) { live.paused = !live.paused; toastVR(live.paused ? 'Paused' : 'Running'); }
-        if (press(5)) { resetVR(pose); toastVR('View reset'); }
+        if (CymTrain.S.on) {   // training: A is thumbs up (or version 1), B thumbs down (or version 2); refine the "down" on the panel
+          const ask = CymTrain.S.cmp?.phase === 'ask';
+          if (press(4)) { if (ask) trainAnswer(1); else trainRate('up'); }
+          if (press(5)) { if (ask) trainAnswer(2); else { trainRate('strong'); vr.reason = performance.now(); vr.hudOn = true; drawHud(); } }
+        } else {
+          if (press(4)) { live.paused = !live.paused; toastVR(live.paused ? 'Paused' : 'Running'); }
+          if (press(5)) { resetVR(pose); toastVR('View reset'); }
+        }
         if (tg === 'tap') { live.varName = nextVariation(); toastVR(live.varName); vr.hudDirty = true; }
         else if (tg === 'hold' && L.env === 'optic') toastVR(opticMutate(0.35));
         else if (tg === 'hold') { const C = L.chroma, ids = CymChroma.allIds(), i = ids.indexOf(C.pal); C.pal = ids[(i + 1) % ids.length]; if (C.morph === 'journey') C.morph = 'off'; C.on = true; changed('chroma.pal'); toastVR(CymChroma.nameOf(C.pal, C)); }
@@ -895,12 +944,31 @@ const CymLab = (() => {
     items.slice(m.page * per, (m.page + 1) * per).forEach((p, k) => btn(gx + (k % 3) * (cw + 8), gy + Math.floor(k / 3) * (ch + 8), cw, ch, p.name, () => { applyPreset(p); live.varName = ''; toastVR(p.name); }, { sel: p.name === L.preset }));
     btn(16, 158, 50, 4 * ch + 24, '‹', () => { m.page = (m.page - 1 + pages) % pages; }, { off: pages < 2, size: 40 });
     btn(W - 66, 158, 50, 4 * ch + 24, '›', () => { m.page = (m.page + 1) % pages; }, { off: pages < 2, size: 40 });
-    if (pages > 1) { c.fillStyle = '#8f89a3'; c.font = '20px system-ui'; c.textAlign = 'center'; c.fillText(`page ${m.page + 1} of ${pages}`, W / 2, 452); c.textAlign = 'left'; }
+    if (pages > 1 && !CymTrain.S.on) { c.fillStyle = '#8f89a3'; c.font = '20px system-ui'; c.textAlign = 'center'; c.fillText(`page ${m.page + 1} of ${pages}`, W / 2, 452); c.textAlign = 'left'; }
+    // training: what just happened and how you rate it, in place of the style row
+    if (CymTrain.S.on) {
+      const T = CymTrain.S, cmp = T.cmp, refine = vr.reason && performance.now() - vr.reason < 6000;
+      c.fillStyle = '#ffcf6b'; c.font = '22px system-ui';
+      const line = cmp ? (cmp.phase === 'ask' ? 'Which was better? (A = 1, B = 2)' : `Comparing ${CymTrain.PARAMS[cmp.p].l.toLowerCase()}: version ${cmp.phase === 'A' ? 1 : 2} of 2`) : refine ? 'Thumbs down noted. Was it…' : 'Just now: ' + momentText(CymTrain.current());
+      fitText(c, line, W - 56, 22); c.fillText(line, 28, 456);
+      if (vr.missPick) {
+        const ks = ['kick', 'snare', 'echo', 'drop', 'note'], bw = (W - 32 - 8 * ks.length) / (ks.length + 1);
+        ks.forEach((k, i) => btn(16 + i * (bw + 8), 466, bw, 62, CymTrain.KINDS[k].miss, () => trainMissed(k)));
+        btn(16 + ks.length * (bw + 8), 466, bw, 62, 'Cancel', () => { vr.missPick = false; });
+      } else if (cmp && cmp.phase === 'ask') { const bw = (W - 48) / 3; [['Version 1', 1], ['Same', 0], ['Version 2', 2]].forEach(([l, w], i) => btn(16 + i * (bw + 8), 466, bw, 62, l, () => trainAnswer(w), { sel: w === 1 || w === 2 })); }
+      else if (refine) { const bw = (W - 48) / 3;
+        btn(16, 466, bw, 62, 'Too strong ✓', () => { vr.reason = 0; toastVR('Noted: gentler next time'); });
+        btn(16 + bw + 8, 466, bw, 62, 'Too weak', () => { CymTrain.undo(); trainRate('weak'); vr.reason = 0; });
+        btn(16 + 2 * (bw + 8), 466, bw, 62, 'Shouldn\'t have happened', () => { CymTrain.undo(); trainRate('wrong'); vr.reason = 0; }); }
+      else { const R = [['👍 Good', () => trainRate('up')], ['Too strong', () => trainRate('strong')], ['Too weak', () => trainRate('weak')], ['Shouldn\'t happen', () => trainRate('wrong')], ['It missed…', () => { vr.missPick = true; }]], bw = (W - 32 - 8 * (R.length - 1)) / R.length;
+        R.forEach(([l, a], i) => btn(16 + i * (bw + 8), 466, bw, 62, l, a, { size: 24 })); }
+    } else {
     // the style of what is showing, plus a control or two that suit it
     const opts = panelOptions(), sw = opts.length ? 420 : W - 32;
     btn(16, 466, sw, 62, 'Style: ' + (live.varName || 'next ›'), () => { live.varName = nextVariation(); toastVR(live.varName); });
     const ow = opts.length ? (W - 32 - sw - 8 * opts.length) / opts.length : 0;
     opts.forEach((op, k) => btn(16 + sw + 8 + k * (ow + 8), 466, ow, 62, op.label, op.act));
+    }
     // quick controls
     const C = L.chroma, q = [
       [live.paused ? 'Resume' : 'Pause', () => { live.paused = !live.paused; }],
@@ -908,13 +976,14 @@ const CymLab = (() => {
       ['New palette', () => { CymChroma.randomize(C); C.on = true; changed('chroma.custom'); toastVR('New palette'); }],
       ['Color mode', () => { vr.color = true; if (!C.on) C.on = true; changed('chroma.on'); toastVR('Color mode'); }],
       ...(L.audio.source === 'bridge' && CymBridge.S.state !== 'live' ? [['Find my PC', () => bridgeFind()]] : []),
+      [CymTrain.S.on ? 'End training' : 'Training', () => trainToggle()],
       [CymSync.testing ? 'End test' : 'Timing test', () => { CymSync.test(!CymSync.testing); toastVR(CymSync.testing ? 'Line the brightening up with the ticks' : 'Timing saved'); }],
       [L.flick.on ? 'Flicker off' : 'No flicker', () => { live.flickStopped = true; L.flick.on = false; changed('flick.on'); toastVR('Flicker off'); }, !L.flick.on],
     ], qw = (W - 32 - 8 * (q.length - 1)) / q.length;
     q.forEach(([l, a, off], k) => btn(16 + k * (qw + 8), 538, qw, 58, l, a, { off, size: 24 }));
     c.fillStyle = '#8f89a3'; c.font = '19px system-ui';
     c.fillText(`${C.on ? CymChroma.S.palName || '' : 'own colors'} · ${L.audio.source === 'gen' ? 'tone ' + Math.round(L.audio.pitch) + ' Hz' : L.audio.source === 'mic' ? 'microphone' : 'your music'}${L.perf.diag ? ` · ${live.fps.toFixed(0)} fps q${qi}` : ''}`, 28, 622);
-    c.textAlign = 'right'; c.fillText('point + trigger to choose · Y: show/hide', W - 28, 622); c.textAlign = 'left';
+    c.textAlign = 'right'; c.fillText(CymTrain.S.on ? 'training: A = 👍  B = 👎 · Y: show/hide' : 'point + trigger to choose · Y: show/hide', W - 28, 622); c.textAlign = 'left';
     upload();
     function upload() { gl.bindTexture(gl.TEXTURE_2D, vr.hudTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, vr.hudCv); }
   }
@@ -1233,6 +1302,9 @@ const CymLab = (() => {
       { s: 'mind.maps.still', l: 'Silence → stillness', min: 0, max: 1, step: 0.05, f: 'pct', when: MIND },
       { s: 'mind.maps.call', l: 'Call and response → parts take turns', min: 0, max: 1, step: 0.05, f: 'pct', when: MIND },
       { s: 'mind.maps.motif', l: 'Recurring motifs bring back their colors (experimental)', min: 0, max: 1, step: 1, f: 'pct', when: MIND, note: 'Needs the Chromatic Engine on.' },
+      { t: 'mind.learn', l: 'Use what training has learned', when: MIND, note: 'Off: your sliders exactly as set. The lessons are kept either way.' },
+      { s: 'mind.maps.scene', l: 'Scene changes (how readily structures change)', min: 0.25, max: 2, step: 0.05, f: 'x', when: MIND },
+      { html: '<p class="lbl cygroup">Training</p><p class="note">Rate what the engine does while the music plays: each rating nudges one of its settings for music like this. Every so often it plays two versions of something for a few seconds each and asks which was better. In the headset: A is 👍, B is 👎, and the left-hand panel has the rest.</p><div id="cyTrain"></div>', when: MIND, init: () => paintTrain() },
       { html: '<div class="note" id="cyMindInfo"></div>', when: MIND },
       { html: '<p class="note">Every artwork and the color engine also get these as modulation sources (Kick, its real envelope; Echoes; Tension; Melody rising or falling; Call; Response…).</p>', when: MIND },
     ]],

@@ -671,7 +671,7 @@ const CymVis = (() => {
       this.secT += dt;
       const bpm = CymChroma.S.bpm, maxHold = P.change === 'timer' ? P.every : bpm ? Math.max(25, Math.min(75, 64 * 60 / bpm)) : 45;
       if (P.change === 'timer' && this.secT > P.every) this.toast = this.next(P, travel > 0.01 && this.anchor[2] > -4);
-      else if (P.change === 'music' && this.secT > 16 && ((F.beat && this.eS > this.eL * 1.35 + 0.05) || this.secT > maxHold)) this.toast = this.next(P, travel > 0.01 && this.anchor[2] > -4);
+      else if (P.change === 'music' && this.secT > 16 / (F.mindMaps?.scene ?? 1) && ((F.beat && this.eS > this.eL * 1.35 + 0.05) || this.secT > maxHold / (F.mindMaps?.scene ?? 1))) this.toast = this.next(P, travel > 0.01 && this.anchor[2] > -4);
       this.mix = Math.min(1, this.mix + dt / 5);
       this.scatter = Math.max(0, this.scatter - dt * 0.35);
       // the music holds it together: loudness and bass tighten, quiet passages loosen into a cloud

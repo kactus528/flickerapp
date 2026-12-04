@@ -90,8 +90,9 @@ const CymSync = (() => {
       const loud = ln > st.pk[K.b] - 30 && ln > -72;
       let idx = h * H + H / 2;   // the rise starts in the first recent hop that jumps clear of the level before it
       for (let k = h - K.now - 1; k <= h; k++) if (hop[K.b][k & (HOPS - 1)] > base + K.thr * 0.5) { idx = k * H + H / 2; break; }
-      if (loud && rise > K.thr && idx - st.last[K.k] > K.gap * S.rate) {
-        const s = Math.max(0.15, Math.min(1, (rise - K.thr) / 12 + 0.35));
+      const thr = K.thr * (CymMind.P.det[K.k] || 1);   // training can make each kind of hit easier or harder to hear
+      if (loud && rise > thr && idx - st.last[K.k] > K.gap * S.rate) {
+        const s = Math.max(0.15, Math.min(1, (rise - thr) / 12 + 0.35));
         st.last[K.k] = idx; const ev = { idx, k: K.k, s }; events.push(ev); CymMind.hit(ev); if (K.k !== 'onset') now.push(idx); hit = Math.max(hit, s);   // 'kick' = any sharp low-end hit (kick drum or punchy bass note)
       }
     }

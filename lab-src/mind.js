@@ -12,7 +12,7 @@
 const CymMind = (() => {
   const N = 2048, HOP = 512, K = 400, RING = 48, SNAP = 512, MT = 9, MF = 9;   // 43 ms window, 10.7 ms hop, bins to ~12 kHz
   const BANDS = [[20, 60], [60, 150], [150, 500], [500, 2000], [2000, 6000], [6000, 9300]];   // sub, bass, low, mid, high, air
-  const P = { on: true, expr: 0.7, restraint: 0.5, ahead: 140, maps: {} };
+  const P = { on: true, expr: 0.7, restraint: 0.5, ahead: 140, maps: {}, det: { echoSim: 0.9, echoDb: 1.5, dropDb: 9, build: 3, motifSim: 0.93, note: 2.2, kick: 1, snare: 1, hat: 1 } };   // det: detection thresholds (training tunes them)
   const S = { rate: 48000, ready: false, delayMs: 0, delayVotes: 0, space: 0, decay: { kick: 0, snare: 0, hat: 0, note: 0 }, motifs: 0, motifId: -1, notes: 0, echoes: 0, drops: 0, tensionAvg: 0, density: 0, plucks: 0, swells: 0 };
   // ---------- FFT (radix 2) ----------
   const hann = new Float32Array(N).map((_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / N));
@@ -97,7 +97,7 @@ const CymMind = (() => {
     const mu = flux.h.reduce((a, b) => a + b, 0) / flux.h.length, sd = Math.sqrt(flux.h.reduce((a, b) => a + (b - mu) * (b - mu), 0) / flux.h.length);
     const hTot = hE[2] + hE[3] + hE[4], hDb = dB(hTot); let nTot = 0; for (let k = bandIdx[2][0]; k <= bandIdx[4][1]; k++) nTot += m[k] * m[k];   // the whole sound, unseparated, for its true attack
     const nv = voices.note;
-    if (fl > mu + 2.2 * sd + 0.5 && fl > flux.prev && hDb > lvlRef - 35 && (!nv || ts - nv.t0 > 0.07)) {
+    if (fl > mu + P.det.note * sd + 0.5 && fl > flux.prev && hDb > lvlRef - 35 && (!nv || ts - nv.t0 > 0.07)) {
       if (nv && !nv.done) endVoice(nv, ts);
       voices.note = { kind: 'note', idx: t, t0: ts, peak: nTot + 1e-14, peakT: ts, env: 1, done: false, s: Math.min(1, (fl - mu) / (4 * sd + 1e-6)), rising: true };
       S.notes++; onEvent({ idx: t, kind: 'note', s: voices.note.s, sig: sigOf(pE, hE), lvl: lvlOf(pE, hE), pitch: mel.midi });
@@ -148,7 +148,7 @@ const CymMind = (() => {
     // echo: a weaker copy of a recent sound with the same character, at the delay this song keeps using
     for (let i = hist.length - 1; i >= 0; i--) {
       const p = hist[i], d = ts - p.t; if (d > 1.6) break; if (d < 0.08) continue;
-      const sim = p.sig.reduce((a, x, q) => a + x * e.sig[q], 0); if (sim < 0.9 || !(p.lvl > e.lvl + 1.5) || p.lvl - e.lvl > 24) continue;
+      const sim = p.sig.reduce((a, x, q) => a + x * e.sig[q], 0); if (sim < P.det.echoSim || !(p.lvl > e.lvl + P.det.echoDb) || p.lvl - e.lvl > 24) continue;
       const bin = Math.round(d * 100); if (bin < 160) { lag[bin] += 1; if (bin > 0) lag[bin - 1] += 0.4; if (bin < 159) lag[bin + 1] += 0.4; }
       const near = S.delayMs && Math.abs(d * 1000 - S.delayMs) < 18, chain = p.gen > 0 && p.lag && Math.abs(d - p.lag) < 0.018;
       if (near || chain) { e.gen = p.gen + 1; e.lag = d; e.parent = p.kind; S.echoes++; break; }
@@ -204,9 +204,9 @@ const CymMind = (() => {
         build.v += (Math.max(0, Math.min(1, slope / 0.35)) - build.v) * 0.25; }
       S.density *= 0.9; }
     // a drop: a jump in level right after a build-up
-    if (build.v > 0.5) { build.held = (build.held || 0) + HOP / S.rate; if (build.held > 3) build.armed = ts; } else build.held = 0;
+    if (build.v > 0.5) { build.held = (build.held || 0) + HOP / S.rate; if (build.held > P.det.build) build.armed = ts; } else build.held = 0;
     tl.low = tl.low || []; const low = dB(lowE); tl.low.push(low); if (tl.low.length > 190) tl.low.shift(); const recent = tl.low.length > 20 ? tl.low.slice(0, -10).reduce((a, b) => a + b, 0) / (tl.low.length - 10) : low;
-    if (ts - build.armed < 2 && low - recent > 9 && level > lvlRef - 8 && ts - (build.dropT || 0) > 4) { build.dropT = ts; S.drops++; events.push({ idx: ts * S.rate, t: ts, kind: 'drop', s: 1, rank: 1 }); build.v = 0; }
+    if (ts - build.armed < 2 && low - recent > P.det.dropDb && level > lvlRef - 8 && ts - (build.dropT || 0) > 4) { build.dropT = ts; S.drops++; events.push({ idx: ts * S.rate, t: ts, kind: 'drop', s: 1, rank: 1 }); build.v = 0; }
     // a resolution: the roughness falls away quickly
     tl.rel.push(diss.v); if (tl.rel.length > 40) tl.rel.shift();
     if (tl.rel.length > 30 && Math.max(...tl.rel.slice(0, 15)) - diss.v > 0.3 && ts - (build.resT || 0) > 2) { build.resT = ts; events.push({ idx: ts * S.rate, t: ts, kind: 'resolve', s: 1, rank: 1 }); }
@@ -219,7 +219,7 @@ const CymMind = (() => {
     motif.t0 = ts; const v = Array.from(motif.acc), l = Math.hypot(...v); motif.acc.fill(0); motif.n = 0; if (l < 1e-6) return;
     const u = v.map(x => x / l); let best = -1, bi = -1;
     motif.list.forEach((mm, i) => { const s = mm.v.reduce((a, x, q) => a + x * u[q], 0); if (s > best) { best = s; bi = i; } });
-    if (best > 0.93) { const mm = motif.list[bi]; mm.v = mm.v.map((x, q) => x * 0.9 + u[q] * 0.1); const n2 = Math.hypot(...mm.v); mm.v = mm.v.map(x => x / n2); mm.seen++;
+    if (best > P.det.motifSim) { const mm = motif.list[bi]; mm.v = mm.v.map((x, q) => x * 0.9 + u[q] * 0.1); const n2 = Math.hypot(...mm.v); mm.v = mm.v.map(x => x / n2); mm.seen++;
       if (bi !== S.motifId && !motif.recent.includes(bi) && mm.seen > 1) events.push({ idx: ts * S.rate, t: ts, kind: 'motif', id: bi, s: 1, rank: 1 });   // a motif returns
       S.motifId = bi; }
     else if (motif.list.length < 16) { motif.list.push({ v: u, seen: 1 }); S.motifId = motif.list.length - 1; S.motifs = motif.list.length; }
