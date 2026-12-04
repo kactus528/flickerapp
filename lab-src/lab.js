@@ -24,6 +24,16 @@ const CymLab = (() => {
       nerve: { breathBeats: 8, kick: { on: true, amt: 1, spd: 1 }, sub: { on: true, amt: 1, spd: 1 }, snare: { on: true, amt: 1, spd: 1 }, hats: { on: true, amt: 1, spd: 1 },
         melody: { on: true, amt: 1, spd: 1 }, currents: { on: true, amt: 1, spd: 1 }, spokes: { on: true, amt: 1, spd: 1 }, breath: { on: true, amt: 1, spd: 1 }, phrase: { on: true, amt: 1, spd: 1 } }, spokes: 96, mode: 'day', split: 0.8, contrast: 0.85, speed: 0.4, react: 1, twist: 0, warp: 1, pulse: 1, thin: 0.5 },
     plasma: { count: 24, palette: 'classic', wander: 1, crackle: 1, thick: 1, beat: 1, glass: 1, branches: true },
+    smoke: { present: 'sculpture', scale: 1.6, quality: 'auto', freeze: false, adv: false,
+      speed: 1, buoy: 0.6, weight: 0.25, grav: 1, gdir: 'down', ambT: 0, smokeT: 1, cool: 0.35, visc: 0.04, diff: 0.01, vort: 0.35, turb: 0.15, turbScale: 1, drag: 0.08, persist: 10, open: true, mac: true,
+      wind: 0.02, windDir: 30, currents: 3, curStr: 1, convection: 0.4, dens: 1, ambient: 0.05, ambScale: 3,
+      em: [{ on: true, type: 'point', x: 0.5, y: 0.07, z: 0.5, dir: 'up', speed: 0.15, size: 0.042, len: 0.28, rate: 2, heat: 4, move: 0.1 }, { on: false, type: 'point', x: 0.22, y: 0.25, z: 0.4, dir: 'side', speed: 0.18, size: 0.045, len: 0.2, rate: 0.6, heat: 0.6, move: 0.25 }],
+      lights: [{ on: true, type: 'shaft', x: -1.6, y: 1.4, z: -0.3, aim: true, yaw: 79, pitch: -40, w: 0.55, h: 0.8, angle: 18, len: 4, inten: 1.2, hue: 38, sat: 0.45, soft: 0.05, aniso: 0.55, period: 0.3 }, { on: false, type: 'shaft', x: 1.6, y: 1.2, z: 0.4, aim: true, yaw: 79, pitch: -40, w: 0.55, h: 0.8, angle: 18, len: 4, inten: 0.9, hue: 210, sat: 0.45, soft: 0.05, aniso: 0.55, period: 0.3 }, { on: false, type: 'cone', x: 0, y: 1.8, z: 1.2, aim: true, yaw: 79, pitch: -40, w: 0.55, h: 0.8, angle: 16, len: 4, inten: 1.0, hue: 300, sat: 0.45, soft: 0.05, aniso: 0.55, period: 0.3 }, { on: false, type: 'spot', x: -1.4, y: 0.2, z: 1.4, aim: true, yaw: 79, pitch: -40, w: 0.35, h: 0.8, angle: 18, len: 4, inten: 0.8, hue: 170, sat: 0.45, soft: 0.05, aniso: 0.55, period: 0.3 }],
+      amb: 0.03, shadow: 0.85, scat: 7, abs: 1.5, expo: 2.8, detail: 0.35,
+      mem: { on: false, planes: 1, thick: 0.035, orient: 'vertical', rot: 0.015, sweep: 0.6, sync: 'phrase', audio: 0.4, inten: 1.4, hue: 200 },
+      col: { pal: true, sep: 0.33, spread: 0.25, flow: 0.02, sync: false, harmony: 0.5 },
+      mus: { on: true, resp: 1, sub: 1, bassline: 1, kick: 1, snare: 1, mid: 1, melody: 1, treble: 1, harmony: 1, energy: 1, stereo: 1, structure: 1 },
+      mods: [], locks: { physics: false, light: false, color: false, emit: false }, edit: 0, editE: 0 },
     odyssey: { count: 16384, travel: 0, musicTravel: false, change: 'music', every: 40, scale: 1, cohesion: 1, turb: 1, shock: 1, orbit: 0.35, dust: true, size: 1, palette: 'psychedelic',
       kinds: { temple: true, garden: true, leviathan: true, arch: true, well: true, forest: true } },
     vector: { palette: 'psychedelic', travel: 0, musicTravel: false, spin: 0, grid: true, wall: true, ribbons: true, shapes: true, tunnel: true },
@@ -37,8 +47,8 @@ const CymLab = (() => {
     spark: { on: false, assign: 'random', range: 30, gain: 1 }
   };
   const clone = o => JSON.parse(JSON.stringify(o));
-  const VIS_ENVS = ['rd', 'fluid', 'kal', 'scope', 'swarm', 'attr', 'vector', 'odyssey', 'plasma', 'opart', 'optic'], WIN_ENVS = ['rd', 'fluid', 'kal', 'opart'];
-  const ENV_NAMES = { liquid: 'Liquid', volume: 'Volume', plate: 'Chladni plate', rd: 'Living Geometry', fluid: 'Liquid Light', kal: 'Kaleidoscope', scope: 'Oscilloscope', swarm: 'Particles', attr: 'Strange Attractor', vector: 'Vector Dreamscape', odyssey: 'Particle Odyssey', plasma: 'Plasma Ball', opart: 'Op-Art Pulse', optic: 'Optical art' };
+  const VIS_ENVS = ['rd', 'fluid', 'kal', 'scope', 'swarm', 'attr', 'vector', 'odyssey', 'plasma', 'opart', 'optic', 'smoke'], WIN_ENVS = ['rd', 'fluid', 'kal', 'opart'];
+  const ENV_NAMES = { liquid: 'Liquid', volume: 'Volume', plate: 'Chladni plate', rd: 'Living Geometry', fluid: 'Liquid Light', kal: 'Kaleidoscope', scope: 'Oscilloscope', swarm: 'Particles', attr: 'Strange Attractor', vector: 'Vector Dreamscape', odyssey: 'Particle Odyssey', plasma: 'Plasma Ball', opart: 'Op-Art Pulse', optic: 'Optical art', smoke: 'Luminous Currents' };
   const isVis = () => VIS_ENVS.includes(L.env);
   const merge = (a, b) => { for (const k in b) { if (b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && a[k] && typeof a[k] === 'object') merge(a[k], b[k]); else a[k] = b[k]; } return a; };
   const L = merge(clone(DEF), store.get('gf-cym-last') || {});
@@ -156,6 +166,36 @@ const CymLab = (() => {
       cfg: { env: 'plate', plate: { material: 'steel', size: 240, thick: 1, shape: 'square', q: 60 }, audio: { source: 'gen', pitch: 520 }, look: { mat: 9, bg: 'lab' } } }
   ];
   // the optical-art visuals' presets join the music presets: flicker stays off, the music drives the art
+
+  // ---------- Luminous Currents: factory presets ----------
+  const SM = (o) => ({ env: 'smoke', ...M_VIS(), look: { glow: 0, bg: 'void' }, view: { yaw: 0, pitch: 0.1 }, smoke: o.smoke, ...(o.chroma ? { chroma: o.chroma } : {}) });
+  const SL = (k) => Object.assign({ on: true, type: 'shaft', x: -1.6, y: 1.4, z: -0.3, aim: true, yaw: 79, pitch: -40, w: 0.55, h: 0.8, angle: 18, len: 4, inten: 1.2, hue: 38, sat: 0.45, soft: 0.05, aniso: 0.55, period: 0.3 }, k);
+  const OFF = SL({ on: false });
+  PRESETS.push(
+    { group: 'music', name: 'Afternoon Sun', note: 'One warm shaft of sunlight through dark air, smoke drifting up through it. Natural buoyancy, a little turbulence; the music only nudges the currents.',
+      cfg: SM({ smoke: { lights: [SL({}), OFF, OFF, OFF], ambient: 0.05, turb: 0.12, vort: 0.35, mus: { resp: 0.5 }, expo: 2.8, scat: 7 } }) },
+    { group: 'music', name: 'Cathedral of Light', note: 'Great shafts of warm and cool light crossing in a smoke-filled space you stand inside. Slow convection, broad currents moved by the music.',
+      cfg: SM({ smoke: { present: 'room', speed: 0.7, ambient: 0.6, convection: 0.7, curStr: 1.2, currents: 3, turb: 0.1, expo: 1.2,
+        lights: [SL({ x: -1.7, y: 1.7, z: -0.9, w: 0.5, h: 1.1, hue: 40, inten: 1.3 }), SL({ x: 1.7, y: 1.6, z: -0.4, w: 0.45, h: 1.0, hue: 210, sat: 0.35, inten: 1.0 }), SL({ x: 0.3, y: 1.9, z: 1.6, w: 0.4, h: 0.9, hue: 32, inten: 1.1 }), OFF], mus: { resp: 0.8 } } }) },
+    { group: 'music', name: 'Chromatic Nebula', note: 'Colored lights crossing through tangled, interacting currents; the palette drifts and each beam carries its own part of it.',
+      cfg: SM({ chroma: { on: true, pal: 'aurora' }, smoke: { currents: 5, curStr: 1.4, turb: 0.35, vort: 0.55, ambient: 0.5, expo: 1.3,
+        lights: [SL({ type: 'cone', x: -1.5, y: 1.3, z: -0.8, angle: 14 }), SL({ type: 'cone', x: 1.5, y: 1.1, z: -0.6, angle: 14 }), SL({ type: 'spot', x: 0, y: -1.7, z: 0.9, w: 0.4 }), SL({ type: 'shaft', x: 0.2, y: 1.8, z: 1.4, w: 0.35, h: 0.6 })],
+        col: { sep: 0.5, spread: 0.45, flow: 0.03 } } }) },
+    { group: 'music', name: 'Light Membrane', note: 'A thin sheet of light slices through the smoke, showing its inner currents one cross-section at a time; it travels with the musical phrase.',
+      cfg: SM({ smoke: { mem: { on: true, planes: 1, orient: 'vertical', sweep: 0.7, sync: 'phrase', thick: 0.04, inten: 2.2 }, ambient: 0.2, persist: 30, open: false, turb: 0.4, vort: 0.75, currents: 5, curStr: 1.3, expo: 3, lights: [OFF, OFF, OFF, OFF],
+        em: [{ on: true, type: 'plane', x: 0.5, y: 0.06, z: 0.5, dir: 'up', speed: 0.2, size: 0.04, len: 0.35, rate: 1.6, heat: 3, move: 0.2 }, { on: true, type: 'point', x: 0.12, y: 0.35, z: 0.5, dir: 'side', speed: 0.3, size: 0.05, len: 0.2, rate: 1.2, heat: 0.5, move: 0.3 }], scat: 5, abs: 0.15, shadow: 0.35 } }) },
+    { group: 'music', name: 'Zero Gravity', note: 'Smoke hanging in air with almost no weight: no rising or falling, only currents and turbulence carrying it.',
+      cfg: SM({ smoke: { grav: 0.05, buoy: 0.05, currents: 4, curStr: 1.3, turb: 0.3, vort: 0.45, ambient: 0.45,
+        em: [{ on: true, type: 'sphere', x: 0.5, y: 0.5, z: 0.5, dir: 'center', speed: 0.05, size: 0.04, len: 0.12, rate: 0.6, heat: 0, move: 0.3 }, { on: false, type: 'point', x: 0.2, y: 0.3, z: 0.4, dir: 'side', speed: 0.18, size: 0.045, len: 0.2, rate: 0.6, heat: 0.6, move: 0.25 }],
+        lights: [SL({ type: 'broad', x: -1.2, y: 1.2, z: -1.2, inten: 0.8, hue: 200, sat: 0.2 }), SL({ type: 'spot', x: 1.6, y: 0.4, z: 0.6, w: 0.5, hue: 30, inten: 1.0 }), OFF, OFF] } }) },
+    { group: 'music', name: 'Deep Psydub', note: 'Dense, slowly turning smoke in deep blue, purple, turquoise and amber light. Basslines move the great currents; melody and drums move the small ones.',
+      cfg: SM({ chroma: { on: true, pal: 'psydub' }, smoke: { speed: 0.6, ambient: 0.8, dens: 1.3, currents: 4, curStr: 1.2, turb: 0.18, vort: 0.35, persist: 40, expo: 1.3,
+        lights: [SL({ type: 'shaft', x: -1.6, y: 1.5, z: -0.6, w: 0.6, h: 0.9 }), SL({ type: 'cone', x: 1.5, y: 1.2, z: 0.4, angle: 20 }), SL({ type: 'spot', x: 0, y: -1.6, z: 1.2, w: 0.45 }), OFF],
+        col: { sep: 0.4, spread: 0.3, flow: 0.012 }, mus: { resp: 1, sub: 1.3, bassline: 1.5, mid: 0.8, treble: 0.6, kick: 0.8 } } }) },
+    { group: 'music', name: 'Stillness', note: 'Almost no forces: smoke settles and spreads in a soft light, barely touched by the music. For meditation and quiet watching.',
+      cfg: SM({ smoke: { speed: 0.6, wind: 0.005, currents: 1, curStr: 0.3, turb: 0.04, vort: 0.15, ambient: 0.45, persist: 60, mus: { resp: 0.15 },
+        em: [{ on: true, type: 'point', x: 0.5, y: 0.1, z: 0.5, dir: 'up', speed: 0.05, size: 0.04, len: 0.2, rate: 0.35, heat: 0.7, move: 0.05 }, { on: false, type: 'point', x: 0.2, y: 0.3, z: 0.4, dir: 'side', speed: 0.18, size: 0.045, len: 0.2, rate: 0.6, heat: 0.6, move: 0.25 }],
+        lights: [SL({ type: 'spot', x: -1.2, y: 1.6, z: -0.4, w: 0.7, inten: 0.9, hue: 35, sat: 0.3, soft: 0.12 }), OFF, OFF, OFF] } }) });
   for (const op of CymOptLab.PRESETS) PRESETS.push({ group: 'music', name: op.name, note: op.note,
     cfg: Object.assign({}, op.cfg, M_VIS(), { look: { glow: 0.2, bg: 'void' }, view: { yaw: 0, pitch: 0 } }) });
   function applyPreset(p) {
@@ -208,6 +248,7 @@ const CymLab = (() => {
     if (!o && e === 'plasma') o = new CymVis.Plasma(gl);
     if (!o && e === 'opart') o = new CymVis.OpArt(gl);
     if (!o && e === 'optic') o = new CymOptLab.Optic(gl);
+    if (!o && e === 'smoke') o = new CymSmoke.Luminous(gl, L.smoke, xrMode);
     if (!o) o = e === 'rd' ? new CymVis.RD(gl, 256) : e === 'fluid' ? new CymVis.Fluid(gl, 128, 256) : e === 'kal' ? new CymVis.Kaleido(gl) : e === 'scope' ? new CymVis.Scope(gl) : new CymVis.Vector(gl);
     visObjs[e] = o; return o;
   }
@@ -281,6 +322,24 @@ const CymLab = (() => {
     if (cert && L.audio.bridgeAddr) cert.href = CymBridge.url(L.audio.bridgeAddr, true, '/');
   }
   // ---------- one simulation frame ----------
+  // ---------- Luminous Currents helpers ----------
+  const smokeModsBox = { get smoke() { return L.smoke.mods; }, set smoke(v) { L.smoke.mods = v; } };
+  CymOptDefs.ENGINES.smoke = { name: 'Luminous Currents', params: CymSmoke.MOD_DEFS, mods: () => [CymMod.mk('m_sub', 'curStr', 0.25, { att: 600, rel: 2500 }), CymMod.mk('m_tension', 'turb', 0.15, { att: 1500, rel: 3000 })], variants: [''] };
+  // constrained randomization: physically believable ranges, locked groups untouched
+  function smokeRandom() {
+    const S = L.smoke, k = S.locks, r = (a, b) => a + Math.random() * (b - a), pick = a => a[Math.floor(Math.random() * a.length)];
+    if (!k.physics) Object.assign(S, { speed: r(0.5, 1.3), buoy: r(0.2, 1.2), turb: r(0.05, 0.45), vort: r(0.15, 0.7), wind: r(0, 0.05), windDir: Math.round(r(-180, 180)), currents: Math.round(r(1, 5)), curStr: r(0.5, 1.6), convection: r(0.1, 1), ambient: r(0.2, 0.8), persist: Math.round(r(15, 50)) });
+    if (!k.light) { const types = ['shaft', 'spot', 'cone', 'shaft', 'parallel']; S.lights.forEach((l, i) => { const a = r(0, 2 * Math.PI); Object.assign(l, { on: i === 0 || Math.random() < 0.45, type: pick(types), x: Math.cos(a) * 1.6, y: r(0.4, 1.8), z: Math.sin(a) * 1.6, aim: true, w: r(0.3, 0.7), h: r(0.5, 1), angle: Math.round(r(10, 24)), inten: r(0.8, 1.5), aniso: r(0.3, 0.7) }); }); S.mem.on = Math.random() < 0.15; }
+    if (!k.color) { S.lights.forEach(l => { l.hue = Math.round(r(0, 360)); l.sat = r(0.2, 0.7); }); Object.assign(S.col, { sep: r(0.1, 0.6), spread: r(0.1, 0.5), flow: r(0, 0.04) }); }
+    if (!k.emit) S.em.forEach((e, i) => Object.assign(e, { on: i === 0 || Math.random() < 0.4, type: pick(['point', 'line', 'plane', 'sphere', 'ring']), x: r(0.25, 0.75), y: r(0.06, 0.3), z: r(0.25, 0.75), dir: pick(['up', 'up', 'side', 'center']), rate: r(0.4, 1.2), heat: r(0.4, 1.6), speed: r(0.05, 0.25), move: r(0, 0.4) }));
+    changed('smoke.random'); render();
+  }
+  // measure each quality level for a few seconds (frames per second here, on this device)
+  async function smokeBench() {
+    const out = $('#cySmPerf'), keep = L.smoke.quality, res = [];
+    for (const q of ['low', 'medium', 'high', 'ultra']) { L.smoke.quality = q; if (out) out.textContent = 'Measuring ' + q + '…'; await new Promise(r => setTimeout(r, 1200)); let n = 0, s = 0; const t0 = performance.now(); while (performance.now() - t0 < 2500) { await new Promise(r => setTimeout(r, 100)); s += live.fps; n++; } res.push(`${q}: ${Math.round(s / n)} fps`); }
+    L.smoke.quality = keep; const msg = res.join(' · ') + (xrMode ? ' (in the headset)' : ' (flat screen)'); if (out) out.textContent = msg; toast(msg); if (xrMode) toastVR(msg);
+  }
   // ---------- training mode: noticing the moments worth rating, and the better-1-or-2 comparisons ----------
   function trainFrame(F) {
     const M = F.mind, E = M.ev, rec = CymTrain.record, up = (k, v, on) => { const was = live.tr?.[k]; (live.tr = live.tr || {})[k] = v; return v && !was && on; };
@@ -445,6 +504,7 @@ const CymLab = (() => {
         const vdt = dt * speed;
         if (L.env === 'kal') o.update(vdt, F, L.kal, L, { rd: L.rd, fluid: L.fluid, scope: L.scope, tint: hexC(L.look.tint), tint2: hexC(L.look.tint2), pal: cpal });
         else if (L.env === 'vector') o.update(vdt, F, L.vector, cpal || (CymVis.PALETTES[L.vector.palette] || CymVis.PALETTES.psychedelic).map(CymVis.hex3).map(c => L.look.react ? reactTint(c) : c));
+        else if (L.env === 'smoke') { F.fps = live.fps; F.refresh = xrMode ? (xr?.frameRate || 72) : 60; o.update(dt * (live.paused ? 0 : L.view.speed), F, L.smoke, cpal, null, xrMode); }   // the air keeps moving in silence (stillness doesn't slow the physics)
         else o.update(vdt, F, L[L.env], cpal, xrMode ? vr.touch : null);
       } else if (L.env === 'optic') o.update(0, F, L.optic, cpal, null);   // paused: time stands still, but a new preset or variation still shows
       live.slowmo = 1; live.steps = 0; live.F = F;
@@ -535,7 +595,7 @@ const CymLab = (() => {
     resizeCanvas();
     simFrame(now, dt, refresh);
     const light = lightFor(refresh);
-    const w = canvas.width, h = canvas.height, mag = L.view.mag, dist = (L.env === 'volume' ? 4.8 : 3.1) / mag;
+    const w = canvas.width, h = canvas.height, mag = L.view.mag, dist = (L.env === 'volume' || L.env === 'smoke' ? 4.8 : 3.1) / mag;
     if (L.view.spin && !cam.dragging && !live.paused) L.view.yaw += L.view.spin * dt;
     const cy = Math.cos(L.view.pitch);
     let eye = [cam.tx + dist * cy * Math.sin(L.view.yaw), cam.ty + dist * Math.sin(L.view.pitch) + 0.02 / mag, cam.tz + dist * cy * Math.cos(L.view.yaw)], look = [cam.tx, cam.ty, cam.tz];
@@ -621,7 +681,7 @@ const CymLab = (() => {
     else { vr.anchor = [p.x + fx * 0.5, p.y - 0.32, p.z + fz * 0.5]; vr.size = 0.18 * Math.max(1, L.view.mag) ** 0.5; }
   }
   const opticWorld = () => L.env === 'optic' && (L.optic.engine === 'forest' || L.optic.present !== 'flat');
-  const vrKind = () => L.env === 'optic' ? (opticWorld() ? 'world' : 'window') : WIN_ENVS.includes(L.env) ? 'window' : L.env === 'vector' || L.env === 'odyssey' ? 'world' : ['scope', 'swarm', 'attr', 'plasma'].includes(L.env) ? 'object' : 'table';
+  const vrKind = () => L.env === 'smoke' ? (L.smoke.present === 'sculpture' ? 'object' : 'world') : L.env === 'optic' ? (opticWorld() ? 'world' : 'window') : WIN_ENVS.includes(L.env) ? 'window' : L.env === 'vector' || L.env === 'odyssey' ? 'world' : ['scope', 'swarm', 'attr', 'plasma'].includes(L.env) ? 'object' : 'table';
   function xrFrame(now, frame) {
     if (!xr) return;
     xr.requestAnimationFrame(xrFrame);
@@ -816,6 +876,10 @@ const CymLab = (() => {
 
   function nextVariation() {
     const e = L.env, cyc = (list, cur) => list[(list.indexOf(cur) + 1) % list.length];
+    if (e === 'smoke') {   // the light rig: shaft, spotlight, cone, parallel shafts, broad light, membrane
+      const rigs = [['shaft', 'Window shaft'], ['spot', 'Spotlight'], ['cone', 'Cone of light'], ['parallel', 'Parallel shafts'], ['broad', 'Broad light'], ['mem', 'Light Membrane']];
+      const cur = L.smoke.mem.on ? 'mem' : L.smoke.lights[0].type, n = rigs[(rigs.findIndex(r => r[0] === cur) + 1) % rigs.length];
+      L.smoke.mem.on = n[0] === 'mem'; if (n[0] !== 'mem') { L.smoke.lights[0].type = n[0]; L.smoke.lights[0].on = true; } changed('smoke.rig'); return n[1]; }
     if (e === 'optic') { const O = L.optic, d = CymOptDefs.ENGINES[O.engine]; setVariant(((O.v[O.engine] | 0) + 1) % d.variants.length); return d.variants[O.v[O.engine]]; }
     // walk a list of [value, frequency lights on] pairs
     const walk = (list, cur, set) => { const i = list.findIndex(([v, f]) => v === cur && f === !!L.spark.on), n = list[(i + 1) % list.length]; set(n[0]); L.spark.on = n[1]; return n; };
@@ -857,6 +921,7 @@ const CymLab = (() => {
     { name: 'Worlds', has: p => ['vector', 'odyssey'].includes(p.cfg.env) },
     { name: 'Op-art', has: p => p.cfg.env === 'opart' },
     { name: 'Optical art', has: p => p.cfg.env === 'optic' },
+    { name: 'Atmosphere', has: p => p.cfg.env === 'smoke' },
     { name: 'Tone lab', has: p => p.group === 'explore' },
   ];
   const catItems = i => PRESETS.filter(CATS[i].has);
@@ -889,6 +954,9 @@ const CymLab = (() => {
     if (L.env === 'volume') o.push({ label: 'Shape: ' + VSHAPES.find(s => s[0] === L.volume.shape)?.[1], act: () => { const i = VSHAPES.findIndex(s => s[0] === L.volume.shape); L.volume.shape = VSHAPES[(i + 1) % VSHAPES.length][0]; changed('volume.shape'); } });
     if (L.env === 'vector' || L.env === 'odyssey') { const t = L[L.env].travel || 0; o.push({ label: 'Travel: ' + (t ? ['', 'slow', 'medium', 'fast'][Math.max(1, TRAVEL.findIndex(v => v >= t - 0.01))] : 'off'), act: () => { const i = TRAVEL.findIndex(v => v >= t - 0.01); L[L.env].travel = TRAVEL[(Math.max(0, i) + 1) % TRAVEL.length]; changed(L.env + '.travel'); } }); }
     if (L.env === 'optic') o.push({ label: 'Discover new', act: () => toastVR(opticDiscover()) });
+    if (L.env === 'smoke') { const pr = [['sculpture', 'Sculpture'], ['room', 'Room'], ['immersive', 'All around']], i = pr.findIndex(p => p[0] === L.smoke.present);
+      o.push({ label: 'Space: ' + pr[i][1], act: () => { L.smoke.present = pr[(i + 1) % 3][0]; changed('smoke.present'); vr.placed = false; } });
+      o.push({ label: L.smoke.freeze ? 'Let it move' : 'Freeze the smoke', act: () => { L.smoke.freeze = !L.smoke.freeze; changed('smoke.freeze'); } }); }
     if (sparkOK()) o.push({ label: 'Frequency lights: ' + (L.spark.on ? 'on' : 'off'), act: () => { L.spark.on = !L.spark.on; changed('spark.on'); } });
     if (L.env === 'liquid' || L.env === 'plate') o.push({ label: 'Speed ×' + L.view.speed, act: () => { L.view.speed = step([1, 0.5, 0.25, 0.1], L.view.speed); } });
     return o.slice(0, 2);
@@ -1218,6 +1286,193 @@ const CymLab = (() => {
       { s: 'opart.speed', l: 'Ripple speed', min: 0, max: 1.5, step: 0.01, f: 'x' , when: () => L.opart.style === 'rays' },
       { s: 'opart.react', l: 'Reaction to the music', min: 0, max: 2, step: 0.01, f: 'x' }
     ], () => L.env === 'opart'],
+    ['Luminous Currents', [
+      { html: '<p class="note">Sunlight through a dark room, made visible by smoke. A real three-dimensional fluid (Navier–Stokes) is lit by shafts and sheets of light. The music never draws anything: it changes the air (currents, heat, shear, turbulence) and the smoke does the rest.</p>' },
+      { c: 'smoke.adv', l: 'Controls', o: [[false, 'Basic'], [true, 'Advanced']] },
+      { html: '<p class="lbl cygroup">Presentation</p>' },
+      { c: 'smoke.present', l: 'Where it is', o: [['sculpture', 'Floating sculpture'], ['room', 'A room you stand in'], ['immersive', 'All around you']], note: 'In the headset, grab with both hands to move, turn or resize it; zoom right into the smoke.' },
+      { s: 'smoke.scale', l: 'Size', min: 0.5, max: 4, step: 0.05, f: 'x' },
+      { t: 'smoke.freeze', l: 'Freeze the smoke', note: 'The fluid stops; the light, the colors and your view still move.' },
+      { html: '<p class="lbl cygroup">Smoke and air</p>' },
+      { s: 'smoke.dens', l: 'Smoke density', min: 0.1, max: 3, step: 0.05, f: 'x' },
+      { s: 'smoke.speed', l: 'Fluid speed', min: 0.1, max: 2, step: 0.05, f: 'x' },
+      { s: 'smoke.turb', l: 'Turbulence', min: 0, max: 1.2, step: 0.01, f: 'pct' },
+      { s: 'smoke.buoy', l: 'Buoyancy (warm smoke rises)', min: 0, max: 2, step: 0.05, f: 'x' },
+      { html: '<p class="lbl cygroup">Light</p>' },
+      { c: 'smoke.lights.0.type', l: 'Light shape', o: [['shaft', 'Window shaft'], ['spot', 'Spotlight'], ['cone', 'Cone'], ['broad', 'Broad light'], ['parallel', 'Parallel shafts'], ['sheet', 'Thin sheet']], when: () => !L.smoke.mem.on },
+      { t: 'smoke.mem.on', l: 'Light Membrane (a sheet of light sweeps through the smoke)' },
+      { s: 'smoke.lights.0.inten', l: 'Light intensity', min: 0, max: 3, step: 0.05, f: 'x', when: () => !L.smoke.mem.on },
+      { s: 'smoke.mem.inten', l: 'Membrane intensity', min: 0, max: 3, step: 0.05, f: 'x', when: () => L.smoke.mem.on },
+      { t: 'smoke.col.pal', l: 'Color the light with the palette', note: 'Uses the Chromatic Engine palette when it is on; otherwise each light keeps its own color.' },
+      { html: '<div class="presets"><button class="chip" type="button" id="cySmPal">Next palette</button></div>', init: el => el.querySelector('#cySmPal').addEventListener('click', () => { const C = L.chroma, ids = CymChroma.allIds(); C.pal = ids[(ids.indexOf(C.pal) + 1) % ids.length]; C.on = true; changed('chroma.pal'); toast(CymChroma.nameOf(C.pal, C)); }) },
+      { html: '<p class="lbl cygroup">Music</p>' },
+      { s: 'smoke.mus.resp', l: 'Music responsiveness', min: 0, max: 2, step: 0.05, f: 'pct' },
+      { html: '<p class="lbl cygroup">Performance</p>' },
+      { c: 'smoke.quality', l: 'Quality', o: [['auto', 'Automatic'], ['low', 'Low (32³)'], ['medium', 'Medium (48³)'], ['high', 'High (64³)'], ['ultra', 'Ultra (96³)']] },
+      { html: '<p class="note" id="cySmPerf"></p><div class="presets"><button class="chip" type="button" id="cySmBench">Measure performance</button> <button class="chip" type="button" id="cySmReset">Clear the air</button></div>', init: el => {
+        el.querySelector('#cySmBench').addEventListener('click', () => smokeBench());
+        el.querySelector('#cySmReset').addEventListener('click', () => { visObjs.smoke?.reset(); toast('Fresh air'); }); } },
+      { html: '<p class="lbl cygroup">Fluid physics</p>', when: () => L.smoke.adv },
+      { s: 'smoke.vort', l: 'Vorticity (keeps small eddies alive)', min: 0, max: 1.5, step: 0.01, f: 'x', when: () => L.smoke.adv },
+      { s: 'smoke.visc', l: 'Viscosity', min: 0, max: 1, step: 0.01, f: 'n', when: () => L.smoke.adv, note: 'Above 0.3 the air behaves like a thick, syrupy fluid (experimental).' },
+      { s: 'smoke.diff', l: 'Smoke diffusion', min: 0, max: 0.5, step: 0.005, f: 'n', when: () => L.smoke.adv },
+      { s: 'smoke.cool', l: 'Thermal diffusion (warm air cools)', min: 0, max: 2, step: 0.01, f: 'n', when: () => L.smoke.adv },
+      { s: 'smoke.drag', l: 'Air drag', min: 0, max: 1, step: 0.01, f: 'n', when: () => L.smoke.adv },
+      { s: 'smoke.persist', l: 'Smoke persistence', min: 2, max: 120, step: 1, f: 's', when: () => L.smoke.adv },
+      { s: 'smoke.detail', l: 'Fine detail (wisps finer than the grid)', min: 0, max: 1, step: 0.01, f: 'pct', when: () => L.smoke.adv, note: 'Shapes only smoke that is already there; it never adds or moves any.' },
+      { s: 'smoke.turbScale', l: 'Turbulence scale', min: 0.3, max: 3, step: 0.05, f: 'x', when: () => L.smoke.adv },
+      { t: 'smoke.mac', l: 'Sharper smoke (MacCormack advection)', when: () => L.smoke.adv, note: 'Keeps fine detail longer; costs a little more.' },
+      { c: 'smoke.open', l: 'Walls', o: [[false, 'Enclosed room'], [true, 'Open (smoke can drift away)']], when: () => L.smoke.adv },
+      { html: '<p class="lbl cygroup">Environment</p>', when: () => L.smoke.adv },
+      { s: 'smoke.grav', l: 'Gravity', min: 0, max: 3, step: 0.05, f: 'x', when: () => L.smoke.adv, note: 'Below ×0.3 or above ×2: an experimental atmosphere.' },
+      { c: 'smoke.gdir', l: 'Gravity points', o: [['down', 'Down'], ['up', 'Up'], ['side', 'Sideways']], when: () => L.smoke.adv },
+      { s: 'smoke.weight', l: 'Smoke weight', min: 0, max: 1.5, step: 0.05, f: 'x', when: () => L.smoke.adv },
+      { s: 'smoke.ambT', l: 'Ambient temperature', min: -1, max: 1, step: 0.05, f: 'n', when: () => L.smoke.adv },
+      { s: 'smoke.smokeT', l: 'Smoke temperature', min: 0, max: 3, step: 0.05, f: 'x', when: () => L.smoke.adv },
+      { s: 'smoke.convection', l: 'Convection (warm floor)', min: 0, max: 2, step: 0.05, f: 'x', when: () => L.smoke.adv },
+      { s: 'smoke.wind', l: 'Wind speed', min: 0, max: 0.15, step: 0.002, f: 'n', when: () => L.smoke.adv },
+      { s: 'smoke.windDir', l: 'Wind direction', min: -180, max: 180, step: 1, f: 'deg', when: () => L.smoke.adv },
+      { s: 'smoke.currents', l: 'Air currents', min: 0, max: 6, step: 1, f: 'n', when: () => L.smoke.adv },
+      { s: 'smoke.curStr', l: 'Current strength', min: 0, max: 3, step: 0.05, f: 'x', when: () => L.smoke.adv },
+      { s: 'smoke.ambient', l: 'Ambient haze (smoke throughout the room)', min: 0, max: 1.5, step: 0.05, f: 'x', when: () => L.smoke.adv },
+      { html: '<p class="lbl cygroup">Smoke emitters</p>', when: () => L.smoke.adv },
+      { c: 'smoke.editE', l: 'Edit', o: [[0, 'Emitter 1'], [1, 'Emitter 2']], when: () => L.smoke.adv },
+      { t: 'smoke.em.0.on', l: 'Emitter 1 on', when: () => L.smoke.adv && L.smoke.editE === 0 },
+      { c: 'smoke.em.0.type', l: 'Shape', o: [['point', 'Point'], ['line', 'Line'], ['plane', 'Plane'], ['sphere', 'Sphere'], ['ring', 'Ring'], ['ambient', 'Ambient (warmth only)']], when: () => L.smoke.adv && L.smoke.editE === 0 },
+      { c: 'smoke.em.0.dir', l: 'Pushes', o: [['up', 'Up'], ['down', 'Down'], ['side', 'Sideways'], ['forward', 'Forward'], ['center', 'Toward the middle']], when: () => L.smoke.adv && L.smoke.editE === 0 },
+      { s: 'smoke.em.0.x', l: 'Position across', min: 0.05, max: 0.95, step: 0.01, f: 'n', when: () => L.smoke.adv && L.smoke.editE === 0 },
+      { s: 'smoke.em.0.y', l: 'Height', min: 0.03, max: 0.97, step: 0.01, f: 'n', when: () => L.smoke.adv && L.smoke.editE === 0 },
+      { s: 'smoke.em.0.z', l: 'Position deep', min: 0.05, max: 0.95, step: 0.01, f: 'n', when: () => L.smoke.adv && L.smoke.editE === 0 },
+      { s: 'smoke.em.0.rate', l: 'Emission rate', min: 0, max: 3, step: 0.05, f: 'x', when: () => L.smoke.adv && L.smoke.editE === 0 },
+      { s: 'smoke.em.0.heat', l: 'Heat', min: 0, max: 3, step: 0.05, f: 'x', when: () => L.smoke.adv && L.smoke.editE === 0 },
+      { s: 'smoke.em.0.speed', l: 'Push', min: 0, max: 0.6, step: 0.01, f: 'n', when: () => L.smoke.adv && L.smoke.editE === 0 },
+      { s: 'smoke.em.0.size', l: 'Size', min: 0.015, max: 0.2, step: 0.005, f: 'n', when: () => L.smoke.adv && L.smoke.editE === 0 },
+      { s: 'smoke.em.0.len', l: 'Length / radius', min: 0.05, max: 0.45, step: 0.01, f: 'n', when: () => L.smoke.adv && L.smoke.editE === 0 },
+      { s: 'smoke.em.0.move', l: 'Wandering', min: 0, max: 1, step: 0.05, f: 'pct', when: () => L.smoke.adv && L.smoke.editE === 0 },
+      { t: 'smoke.em.1.on', l: 'Emitter 2 on', when: () => L.smoke.adv && L.smoke.editE === 1 },
+      { c: 'smoke.em.1.type', l: 'Shape', o: [['point', 'Point'], ['line', 'Line'], ['plane', 'Plane'], ['sphere', 'Sphere'], ['ring', 'Ring'], ['ambient', 'Ambient (warmth only)']], when: () => L.smoke.adv && L.smoke.editE === 1 },
+      { c: 'smoke.em.1.dir', l: 'Pushes', o: [['up', 'Up'], ['down', 'Down'], ['side', 'Sideways'], ['forward', 'Forward'], ['center', 'Toward the middle']], when: () => L.smoke.adv && L.smoke.editE === 1 },
+      { s: 'smoke.em.1.x', l: 'Position across', min: 0.05, max: 0.95, step: 0.01, f: 'n', when: () => L.smoke.adv && L.smoke.editE === 1 },
+      { s: 'smoke.em.1.y', l: 'Height', min: 0.03, max: 0.97, step: 0.01, f: 'n', when: () => L.smoke.adv && L.smoke.editE === 1 },
+      { s: 'smoke.em.1.z', l: 'Position deep', min: 0.05, max: 0.95, step: 0.01, f: 'n', when: () => L.smoke.adv && L.smoke.editE === 1 },
+      { s: 'smoke.em.1.rate', l: 'Emission rate', min: 0, max: 3, step: 0.05, f: 'x', when: () => L.smoke.adv && L.smoke.editE === 1 },
+      { s: 'smoke.em.1.heat', l: 'Heat', min: 0, max: 3, step: 0.05, f: 'x', when: () => L.smoke.adv && L.smoke.editE === 1 },
+      { s: 'smoke.em.1.speed', l: 'Push', min: 0, max: 0.6, step: 0.01, f: 'n', when: () => L.smoke.adv && L.smoke.editE === 1 },
+      { s: 'smoke.em.1.size', l: 'Size', min: 0.015, max: 0.2, step: 0.005, f: 'n', when: () => L.smoke.adv && L.smoke.editE === 1 },
+      { s: 'smoke.em.1.len', l: 'Length / radius', min: 0.05, max: 0.45, step: 0.01, f: 'n', when: () => L.smoke.adv && L.smoke.editE === 1 },
+      { s: 'smoke.em.1.move', l: 'Wandering', min: 0, max: 1, step: 0.05, f: 'pct', when: () => L.smoke.adv && L.smoke.editE === 1 },
+      { html: '<p class="lbl cygroup">Lighting</p>', when: () => L.smoke.adv },
+      { c: 'smoke.edit', l: 'Edit', o: [[0, 'Light 1'], [1, 'Light 2'], [2, 'Light 3'], [3, 'Light 4']], when: () => L.smoke.adv && !L.smoke.mem.on },
+      { t: 'smoke.lights.0.on', l: 'Light 1 on', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 0 },
+      { c: 'smoke.lights.0.type', l: 'Shape', o: [['shaft', 'Window shaft'], ['spot', 'Spotlight'], ['cone', 'Cone'], ['broad', 'Broad'], ['parallel', 'Parallel shafts'], ['sheet', 'Thin sheet']], when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 0 },
+      { s: 'smoke.lights.0.x', l: 'Position across', min: -2.2, max: 2.2, step: 0.05, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 0 },
+      { s: 'smoke.lights.0.y', l: 'Height', min: -2.2, max: 2.2, step: 0.05, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 0 },
+      { s: 'smoke.lights.0.z', l: 'Position deep', min: -2.2, max: 2.2, step: 0.05, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 0 },
+      { t: 'smoke.lights.0.aim', l: 'Aim at the middle', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 0 },
+      { s: 'smoke.lights.0.yaw', l: 'Direction', min: -180, max: 180, step: 1, f: 'deg', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 0 && !L.smoke.lights[0].aim },
+      { s: 'smoke.lights.0.pitch', l: 'Tilt', min: -90, max: 90, step: 1, f: 'deg', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 0 && !L.smoke.lights[0].aim },
+      { s: 'smoke.lights.0.w', l: 'Width', min: 0.05, max: 2, step: 0.01, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 0 },
+      { s: 'smoke.lights.0.h', l: 'Height of the beam (sheet: thickness)', min: 0.01, max: 2, step: 0.01, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 0 },
+      { s: 'smoke.lights.0.angle', l: 'Beam angle', min: 3, max: 45, step: 1, f: 'deg', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 0 && L.smoke.lights[0].type === 'cone' },
+      { s: 'smoke.lights.0.period', l: 'Shaft spacing', min: 0.08, max: 0.8, step: 0.01, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 0 && L.smoke.lights[0].type === 'parallel' },
+      { s: 'smoke.lights.0.len', l: 'Beam length', min: 0.5, max: 5, step: 0.05, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 0 },
+      { s: 'smoke.lights.0.inten', l: 'Intensity', min: 0, max: 3, step: 0.05, f: 'x', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 0 },
+      { s: 'smoke.lights.0.hue', l: 'Color (hue)', min: 0, max: 360, step: 1, f: 'deg', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 0 && !(L.chroma.on && L.smoke.col.pal) },
+      { s: 'smoke.lights.0.sat', l: 'Color strength', min: 0, max: 1, step: 0.01, f: 'pct', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 0 && !(L.chroma.on && L.smoke.col.pal) },
+      { s: 'smoke.lights.0.soft', l: 'Edge softness', min: 0.005, max: 0.3, step: 0.005, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 0 },
+      { s: 'smoke.lights.0.aniso', l: 'Forward scattering', min: -0.5, max: 0.95, step: 0.01, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 0, note: 'Higher: the beam glows brightest when you look toward its light.' },
+      { t: 'smoke.lights.1.on', l: 'Light 2 on', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 1 },
+      { c: 'smoke.lights.1.type', l: 'Shape', o: [['shaft', 'Window shaft'], ['spot', 'Spotlight'], ['cone', 'Cone'], ['broad', 'Broad'], ['parallel', 'Parallel shafts'], ['sheet', 'Thin sheet']], when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 1 },
+      { s: 'smoke.lights.1.x', l: 'Position across', min: -2.2, max: 2.2, step: 0.05, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 1 },
+      { s: 'smoke.lights.1.y', l: 'Height', min: -2.2, max: 2.2, step: 0.05, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 1 },
+      { s: 'smoke.lights.1.z', l: 'Position deep', min: -2.2, max: 2.2, step: 0.05, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 1 },
+      { t: 'smoke.lights.1.aim', l: 'Aim at the middle', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 1 },
+      { s: 'smoke.lights.1.yaw', l: 'Direction', min: -180, max: 180, step: 1, f: 'deg', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 1 && !L.smoke.lights[1].aim },
+      { s: 'smoke.lights.1.pitch', l: 'Tilt', min: -90, max: 90, step: 1, f: 'deg', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 1 && !L.smoke.lights[1].aim },
+      { s: 'smoke.lights.1.w', l: 'Width', min: 0.05, max: 2, step: 0.01, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 1 },
+      { s: 'smoke.lights.1.h', l: 'Height of the beam (sheet: thickness)', min: 0.01, max: 2, step: 0.01, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 1 },
+      { s: 'smoke.lights.1.angle', l: 'Beam angle', min: 3, max: 45, step: 1, f: 'deg', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 1 && L.smoke.lights[1].type === 'cone' },
+      { s: 'smoke.lights.1.period', l: 'Shaft spacing', min: 0.08, max: 0.8, step: 0.01, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 1 && L.smoke.lights[1].type === 'parallel' },
+      { s: 'smoke.lights.1.len', l: 'Beam length', min: 0.5, max: 5, step: 0.05, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 1 },
+      { s: 'smoke.lights.1.inten', l: 'Intensity', min: 0, max: 3, step: 0.05, f: 'x', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 1 },
+      { s: 'smoke.lights.1.hue', l: 'Color (hue)', min: 0, max: 360, step: 1, f: 'deg', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 1 && !(L.chroma.on && L.smoke.col.pal) },
+      { s: 'smoke.lights.1.sat', l: 'Color strength', min: 0, max: 1, step: 0.01, f: 'pct', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 1 && !(L.chroma.on && L.smoke.col.pal) },
+      { s: 'smoke.lights.1.soft', l: 'Edge softness', min: 0.005, max: 0.3, step: 0.005, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 1 },
+      { s: 'smoke.lights.1.aniso', l: 'Forward scattering', min: -0.5, max: 0.95, step: 0.01, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 1, note: 'Higher: the beam glows brightest when you look toward its light.' },
+      { t: 'smoke.lights.2.on', l: 'Light 3 on', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 2 },
+      { c: 'smoke.lights.2.type', l: 'Shape', o: [['shaft', 'Window shaft'], ['spot', 'Spotlight'], ['cone', 'Cone'], ['broad', 'Broad'], ['parallel', 'Parallel shafts'], ['sheet', 'Thin sheet']], when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 2 },
+      { s: 'smoke.lights.2.x', l: 'Position across', min: -2.2, max: 2.2, step: 0.05, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 2 },
+      { s: 'smoke.lights.2.y', l: 'Height', min: -2.2, max: 2.2, step: 0.05, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 2 },
+      { s: 'smoke.lights.2.z', l: 'Position deep', min: -2.2, max: 2.2, step: 0.05, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 2 },
+      { t: 'smoke.lights.2.aim', l: 'Aim at the middle', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 2 },
+      { s: 'smoke.lights.2.yaw', l: 'Direction', min: -180, max: 180, step: 1, f: 'deg', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 2 && !L.smoke.lights[2].aim },
+      { s: 'smoke.lights.2.pitch', l: 'Tilt', min: -90, max: 90, step: 1, f: 'deg', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 2 && !L.smoke.lights[2].aim },
+      { s: 'smoke.lights.2.w', l: 'Width', min: 0.05, max: 2, step: 0.01, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 2 },
+      { s: 'smoke.lights.2.h', l: 'Height of the beam (sheet: thickness)', min: 0.01, max: 2, step: 0.01, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 2 },
+      { s: 'smoke.lights.2.angle', l: 'Beam angle', min: 3, max: 45, step: 1, f: 'deg', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 2 && L.smoke.lights[2].type === 'cone' },
+      { s: 'smoke.lights.2.period', l: 'Shaft spacing', min: 0.08, max: 0.8, step: 0.01, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 2 && L.smoke.lights[2].type === 'parallel' },
+      { s: 'smoke.lights.2.len', l: 'Beam length', min: 0.5, max: 5, step: 0.05, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 2 },
+      { s: 'smoke.lights.2.inten', l: 'Intensity', min: 0, max: 3, step: 0.05, f: 'x', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 2 },
+      { s: 'smoke.lights.2.hue', l: 'Color (hue)', min: 0, max: 360, step: 1, f: 'deg', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 2 && !(L.chroma.on && L.smoke.col.pal) },
+      { s: 'smoke.lights.2.sat', l: 'Color strength', min: 0, max: 1, step: 0.01, f: 'pct', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 2 && !(L.chroma.on && L.smoke.col.pal) },
+      { s: 'smoke.lights.2.soft', l: 'Edge softness', min: 0.005, max: 0.3, step: 0.005, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 2 },
+      { s: 'smoke.lights.2.aniso', l: 'Forward scattering', min: -0.5, max: 0.95, step: 0.01, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 2, note: 'Higher: the beam glows brightest when you look toward its light.' },
+      { t: 'smoke.lights.3.on', l: 'Light 4 on', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 3 },
+      { c: 'smoke.lights.3.type', l: 'Shape', o: [['shaft', 'Window shaft'], ['spot', 'Spotlight'], ['cone', 'Cone'], ['broad', 'Broad'], ['parallel', 'Parallel shafts'], ['sheet', 'Thin sheet']], when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 3 },
+      { s: 'smoke.lights.3.x', l: 'Position across', min: -2.2, max: 2.2, step: 0.05, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 3 },
+      { s: 'smoke.lights.3.y', l: 'Height', min: -2.2, max: 2.2, step: 0.05, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 3 },
+      { s: 'smoke.lights.3.z', l: 'Position deep', min: -2.2, max: 2.2, step: 0.05, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 3 },
+      { t: 'smoke.lights.3.aim', l: 'Aim at the middle', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 3 },
+      { s: 'smoke.lights.3.yaw', l: 'Direction', min: -180, max: 180, step: 1, f: 'deg', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 3 && !L.smoke.lights[3].aim },
+      { s: 'smoke.lights.3.pitch', l: 'Tilt', min: -90, max: 90, step: 1, f: 'deg', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 3 && !L.smoke.lights[3].aim },
+      { s: 'smoke.lights.3.w', l: 'Width', min: 0.05, max: 2, step: 0.01, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 3 },
+      { s: 'smoke.lights.3.h', l: 'Height of the beam (sheet: thickness)', min: 0.01, max: 2, step: 0.01, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 3 },
+      { s: 'smoke.lights.3.angle', l: 'Beam angle', min: 3, max: 45, step: 1, f: 'deg', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 3 && L.smoke.lights[3].type === 'cone' },
+      { s: 'smoke.lights.3.period', l: 'Shaft spacing', min: 0.08, max: 0.8, step: 0.01, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 3 && L.smoke.lights[3].type === 'parallel' },
+      { s: 'smoke.lights.3.len', l: 'Beam length', min: 0.5, max: 5, step: 0.05, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 3 },
+      { s: 'smoke.lights.3.inten', l: 'Intensity', min: 0, max: 3, step: 0.05, f: 'x', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 3 },
+      { s: 'smoke.lights.3.hue', l: 'Color (hue)', min: 0, max: 360, step: 1, f: 'deg', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 3 && !(L.chroma.on && L.smoke.col.pal) },
+      { s: 'smoke.lights.3.sat', l: 'Color strength', min: 0, max: 1, step: 0.01, f: 'pct', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 3 && !(L.chroma.on && L.smoke.col.pal) },
+      { s: 'smoke.lights.3.soft', l: 'Edge softness', min: 0.005, max: 0.3, step: 0.005, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 3 },
+      { s: 'smoke.lights.3.aniso', l: 'Forward scattering', min: -0.5, max: 0.95, step: 0.01, f: 'n', when: () => L.smoke.adv && !L.smoke.mem.on && L.smoke.edit === 3, note: 'Higher: the beam glows brightest when you look toward its light.' },
+      { c: 'smoke.mem.planes', l: 'Membrane planes', o: [[1, 'One'], [2, 'Two'], [3, 'Three']], when: () => L.smoke.adv && L.smoke.mem.on },
+      { c: 'smoke.mem.orient', l: 'Orientation', o: [['vertical', 'Upright'], ['horizontal', 'Level'], ['tilted', 'Tilted'], ['cross', 'Intersecting']], when: () => L.smoke.adv && L.smoke.mem.on },
+      { s: 'smoke.mem.thick', l: 'Sheet thickness', min: 0.008, max: 0.15, step: 0.002, f: 'n', when: () => L.smoke.adv && L.smoke.mem.on },
+      { s: 'smoke.mem.rot', l: 'Slow rotation', min: 0, max: 0.1, step: 0.002, f: 'n', when: () => L.smoke.adv && L.smoke.mem.on },
+      { s: 'smoke.mem.sweep', l: 'Travel through the volume', min: 0, max: 0.95, step: 0.01, f: 'pct', when: () => L.smoke.adv && L.smoke.mem.on },
+      { c: 'smoke.mem.sync', l: 'Travels with', o: [['phrase', 'The phrase (8 bars)'], ['bars', 'Two bars'], ['free', 'Its own time']], when: () => L.smoke.adv && L.smoke.mem.on },
+      { s: 'smoke.mem.audio', l: 'Melody moves it', min: 0, max: 1, step: 0.01, f: 'pct', when: () => L.smoke.adv && L.smoke.mem.on },
+      { s: 'smoke.mem.hue', l: 'Sheet color (hue)', min: 0, max: 360, step: 1, f: 'deg', when: () => L.smoke.adv && L.smoke.mem.on && !(L.chroma.on && L.smoke.col.pal) },
+      { s: 'smoke.scat', l: 'Scattering', min: 0.5, max: 20, step: 0.1, f: 'n', when: () => L.smoke.adv },
+      { s: 'smoke.abs', l: 'Absorption', min: 0, max: 10, step: 0.1, f: 'n', when: () => L.smoke.adv },
+      { s: 'smoke.shadow', l: 'Shadows in the smoke', min: 0, max: 1, step: 0.01, f: 'pct', when: () => L.smoke.adv },
+      { s: 'smoke.amb', l: 'Ambient light', min: 0, max: 0.3, step: 0.005, f: 'n', when: () => L.smoke.adv },
+      { s: 'smoke.expo', l: 'Exposure', min: 0.2, max: 4, step: 0.05, f: 'x', when: () => L.smoke.adv },
+      { html: '<p class="lbl cygroup">Color</p>', when: () => L.smoke.adv },
+      { s: 'smoke.col.sep', l: 'Color separation between lights', min: 0, max: 1, step: 0.01, f: 'pct', when: () => L.smoke.adv },
+      { s: 'smoke.col.spread', l: 'Gradient along each beam', min: 0, max: 1, step: 0.01, f: 'pct', when: () => L.smoke.adv },
+      { s: 'smoke.col.flow', l: 'Gradient travels', min: 0, max: 0.2, step: 0.002, f: 'n', when: () => L.smoke.adv },
+      { t: 'smoke.col.sync', l: 'Travel in time with the beat', when: () => L.smoke.adv },
+      { s: 'smoke.col.harmony', l: 'Harmony leans the colors', min: 0, max: 1, step: 0.01, f: 'pct', when: () => L.smoke.adv },
+      { html: '<p class="lbl cygroup">Music reactivity</p>', when: () => L.smoke.adv },
+      { t: 'smoke.mus.on', l: 'Music moves the air', when: () => L.smoke.adv },
+      { s: 'smoke.mus.sub', l: 'Sub-bass → strength of the great currents', min: 0, max: 2, step: 0.05, f: 'pct', when: () => L.smoke.adv && L.smoke.mus.on },
+      { s: 'smoke.mus.bassline', l: 'Bassline → speed of the sustained currents', min: 0, max: 2, step: 0.05, f: 'pct', when: () => L.smoke.adv && L.smoke.mus.on },
+      { s: 'smoke.mus.kick', l: 'Kick → a brief acceleration of the moving air', min: 0, max: 2, step: 0.05, f: 'pct', when: () => L.smoke.adv && L.smoke.mus.on },
+      { s: 'smoke.mus.snare', l: 'Snare → a shear in the air', min: 0, max: 2, step: 0.05, f: 'pct', when: () => L.smoke.adv && L.smoke.mus.on },
+      { s: 'smoke.mus.mid', l: 'Midrange → the secondary currents', min: 0, max: 2, step: 0.05, f: 'pct', when: () => L.smoke.adv && L.smoke.mus.on },
+      { s: 'smoke.mus.melody', l: 'Melody → slowly turns the air', min: 0, max: 2, step: 0.05, f: 'pct', when: () => L.smoke.adv && L.smoke.mus.on },
+      { s: 'smoke.mus.treble', l: 'Treble → fine turbulence', min: 0, max: 2, step: 0.05, f: 'pct', when: () => L.smoke.adv && L.smoke.mus.on },
+      { s: 'smoke.mus.harmony', l: 'Harmony → warmth and convection', min: 0, max: 2, step: 0.05, f: 'pct', when: () => L.smoke.adv && L.smoke.mus.on },
+      { s: 'smoke.mus.energy', l: 'Energy → how lively the air is', min: 0, max: 2, step: 0.05, f: 'pct', when: () => L.smoke.adv && L.smoke.mus.on },
+      { s: 'smoke.mus.stereo', l: 'Stereo → left and right currents', min: 0, max: 2, step: 0.05, f: 'pct', when: () => L.smoke.adv && L.smoke.mus.on },
+      { s: 'smoke.mus.structure', l: 'Song structure → the room slowly changes', min: 0, max: 2, step: 0.05, f: 'pct', when: () => L.smoke.adv && L.smoke.mus.on },
+      { html: '<p class="lbl cygroup">Modulation matrix</p><div id="cySmMods"></div>', when: () => L.smoke.adv, init: el => CymOptUI.mountMods(el.querySelector('#cySmMods'), { O: () => ({ engine: 'smoke', mods: smokeModsBox }), changed: () => changed('smoke.mods') }) },
+      { html: '<p class="lbl cygroup">Experiment</p><div class="presets"><button class="chip" type="button" id="cySmRand">Randomize (keeps it believable)</button><button class="chip" type="button" id="cySmReset2">Back to the preset</button></div><p class="note">Keep these as they are:</p>', when: () => L.smoke.adv, init: el => {
+        el.querySelector('#cySmRand').addEventListener('click', () => { smokeRandom(); toast('A new atmosphere'); });
+        el.querySelector('#cySmReset2').addEventListener('click', () => { const p = PRESETS.find(x => x.name === L.preset); if (p) applyPreset(p); }); } },
+      { t: 'smoke.locks.physics', l: 'Physics', when: () => L.smoke.adv }, { t: 'smoke.locks.light', l: 'Lighting', when: () => L.smoke.adv }, { t: 'smoke.locks.color', l: 'Color', when: () => L.smoke.adv }, { t: 'smoke.locks.emit', l: 'Emitters', when: () => L.smoke.adv },
+    ], () => L.env === 'smoke'],
     ['Plasma Ball', [
       { html: '<p class="note">Lightning in glass. Each filament listens to its own slice of the spectrum, low on one side and high on the other; the bass thickens them and swells the core, beats fork fresh lightning and treble makes them crackle. In VR, bring a controller close to the glass and the nearest filaments reach for it.</p>' },
       { c: 'plasma.palette', l: 'Colors', o: [['classic', 'Classic'], ['neon', 'Neon'], ['fire', 'Fire'], ['ice', 'Ice'], ['aurora', 'Aurora']], when: () => !L.chroma.on },
@@ -1535,7 +1790,7 @@ const CymLab = (() => {
         const inp = el.querySelector('input[type=range]');
         if (inp) inp.addEventListener('input', () => { set(r.s, fromSlider(r, +inp.value)); changed(r.s); });
         el.querySelectorAll('[data-cyv]').forEach(b => b.addEventListener('click', () => {
-          let v = b.dataset.cyv; v = isNaN(+v) ? v : +v;
+          let v = b.dataset.cyv; v = v === 'true' ? true : v === 'false' ? false : isNaN(+v) ? v : +v;
           if (r.c === 'flick.hz' && !flickerOK()) return;
           if (r.c === 'liquid.fluid') setFluid(v, true);
           set(r.c, v); changed(r.c);
