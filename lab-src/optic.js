@@ -103,6 +103,7 @@ const CymClock = (() => {
   return { C, update, tap, lfo };
 })();
 
+const MX_res = F => !!(F.mind && F.mind.ev.resolve && ((F.mindMaps || {}).tension ?? 1) > 0);   // a resolution
 // ---------- the modulation matrix ----------
 // Any source can move any numeric setting of the current artwork. Each slot shapes its source (curve, range), follows
 // it (attack, release, smoothing) and adds depth x the setting's range to the setting's own value; several slots can
@@ -662,6 +663,16 @@ const CymOptLab = (() => {
       const base = Object.assign({}, P.p[e]);
       const vals = this.vals = CymMod.apply(P.mods?.[e], def.params, base, { sig, head: F.head, stick: F.stick, dt, noAudio: P.noAudio || still, t: this.t });
       const evAmp = (P.noAudio || still ? 0 : 1) * (P.reduced ? 0.3 : 1);
+      // musical intelligence: each engine has a setting that tension pulls out of true and one that a melody opens or closes
+      if (F.mind && !(P.noAudio || still)) {
+        const X = { liquid: ['distort', 'freq', -1], inflate: ['displace', 'radius', 1], moire: ['scaleDiff', 'density', -1], vortex: ['twist', 'expand', 1], impossible: ['fold', 'depth', 1], chromatic: ['disp', 'spacing', 1], forest: ['jitter', 'spread', 1], recursive: ['rotPer', 'ratio', 1] }[e];
+        const mm = F.mindMaps || {}, byK = Object.fromEntries(def.params.map(q => [q.k, q]));
+        if (MX_res(F)) this.calm = 1; this.calm = Math.max(0, (this.calm || 0) - dt / 1.5);
+        this.tens = (this.tens ?? 0) + (F.mind.tension * (mm.tension ?? 1) * (1 - this.calm) - (this.tens ?? 0)) * (1 - Math.exp(-dt / 0.6));
+        this.cont = (this.cont ?? 0) + (F.mind.contour * (mm.contour ?? 1) - (this.cont ?? 0)) * (1 - Math.exp(-dt / 0.6));
+        const bump = (k, x) => { const q = byK[k]; if (!q || q.c || vals[k] === undefined) return; vals[k] = Math.max(q.min, Math.min(q.max, vals[k] + x * (q.max - q.min))); };
+        if (X) { bump(X[0], this.tens * 0.22); bump(X[1], this.cont * 0.12 * X[2]); }
+      }
       // travelling ripples from bass onsets (liquid, vortex, impossible)
       if (sig.bassOnset && evAmp > 0 && (e === 'liquid' || e === 'vortex' || e === 'impossible')) {
         this.rip.push({ x: e === 'liquid' ? (Math.random() - 0.5) * 1.2 : 0, y: e === 'liquid' ? (Math.random() - 0.5) * 1.2 : 0, r: 0, a: evAmp }); if (this.rip.length > 4) this.rip.shift(); }

@@ -364,7 +364,9 @@ const CymLab = (() => {
         if (L.illum.mode === 'drift') live.phaseAt += L.illum.drift * Math.PI / 180 * dt * speed;
         strobe = { period: isL ? 2 * TAU : TAU, at: L.illum.phase * Math.PI / 180 + (L.illum.mode === 'drift' ? live.phaseAt : 0) };
       }
-      const tap = L.audio.taps && A.transient && src !== 'gen' && isL ? [0.25 + Math.random() * 0.5, 0.25 + Math.random() * 0.5, 6 + 4 * Math.random(), 0.15 * fit.c2 * (L.audio.tapStrength ?? 1) * Math.min(3, Math.max(0.6, A.punch / 2.5))] : null;
+      let tap = L.audio.taps && A.transient && src !== 'gen' && isL ? [0.25 + Math.random() * 0.5, 0.25 + Math.random() * 0.5, 6 + 4 * Math.random(), 0.15 * fit.c2 * (L.audio.tapStrength ?? 1) * Math.min(3, Math.max(0.6, A.punch / 2.5))] : null;
+      if (tap) live.lastTap = tap.slice();
+      else if (L.audio.taps && isL && F.mind && F.mind.ev.echo && live.lastTap && (L.mind.maps.echo ?? 1) > 0) { const g = Math.pow(0.62, F.mind.ev.echo.gen) * L.mind.maps.echo; tap = [...live.lastTap.slice(0, 3), live.lastTap[3] * g]; }   // an echo: the same drop again, fainter
       if (n > 0) grid.run(n, dcomps, fit, isL ? { mu: Math.max(0.002, fit.A * fit.gf * TAU / fit.P * 0.8), A: fit.A, wall: L.liquid.wall * 0.02, nl: L.liquid.nl ?? 0, noise: 2e-4, env: 1 - 1 / (3 * fit.P), tap }
         : { mu: 0, A: 0.0008 * 30 / fit.P, noise: 0, env: 1 - 1 / (2 * fit.P), drv: 1800 }, strobe);
       if (L.env === 'plate' && sand && speed > 0) sand.update(grid, Math.min(0.05, dt * speed) * 60, 0.004 * (1 + (src !== 'gen' && now - A.transientAt < 120 ? (L.plate.beatKick || 0) * Math.min(3, A.punch / 2) : 0)), 0.6, live.sandScale, fineMask.t);

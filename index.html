@@ -7595,6 +7595,24 @@ const CymVis = (() => {
     o = vec4(nc, 0.0, 1.0);
   }`;
   const RD_PATTERNS = { coral: [0.0545, 0.062], mitosis: [0.0367, 0.0649], worms: [0.078, 0.061], spots: [0.03, 0.062], maze: [0.029, 0.057], waves: [0.014, 0.045] };
+  // ---------- the Musical Intelligence Engine, as each visual uses it ----------
+  // Everything reads 0 / the default when the engine isn't listening, so visuals behave as before without it.
+  const MX = {
+    amt: (F, k) => F.mind ? (F.mindMaps?.[k] ?? 1) : 0,
+    echo: F => F.mind && F.mind.ev.echo ? Math.pow(0.62, F.mind.ev.echo.gen) * MX.amt(F, 'echo') : 0,          // gain of a fainter copy
+    tau: (F, kind, def, mul, lo, hi) => { const d = F.mind && MX.amt(F, 'envelopes') > 0 && CymMind.S.decay[kind]; return d ? Math.max(lo, Math.min(hi, d * mul)) : def; },   // as long as this track's sounds ring
+    tension: F => F.mind ? F.mind.tension * MX.amt(F, 'tension') : 0,
+    resolve: F => !!(F.mind && F.mind.ev.resolve && MX.amt(F, 'tension') > 0),
+    contour: F => F.mind ? F.mind.contour * MX.amt(F, 'contour') : 0,
+    pad: F => F.mind ? F.mind.pad * MX.amt(F, 'pads') : 0,
+    call: F => F.mind ? F.mind.roleA * MX.amt(F, 'call') : 0,
+    resp: F => F.mind ? F.mind.roleB * MX.amt(F, 'call') : 0,
+    note: F => F.mind ? F.mind.ev.note : null,                                                                   // { s, swell }
+    ahead: F => F.mind ? F.mind.ahead * MX.amt(F, 'envelopes') : 0,
+    motif: F => F.mind && MX.amt(F, 'motif') > 0 ? F.mind.motifId : -1,
+    // a value that eases toward its target (fast when told to)
+    ease: (o, k, target, dt, tau) => (o[k] = (o[k] ?? target) + (target - (o[k] ?? target)) * (1 - Math.exp(-dt / tau))),
+  };
   class RD {
     constructor(gl, n) {
       this.gl = gl; this.n = n; this.prog = program(gl, FULL_VS, RD_FS); this.vao = gl.createVertexArray();
@@ -7610,7 +7628,9 @@ const CymVis = (() => {
       const fF = base[0] + Math.max(0, F.e[0] - 0.3) * 0.004 * m, kK = base[1] + Math.max(-0.0015, Math.min(0.0005, (F.e[3] - 0.5) * 0.0015 * m));   // bass feeds, highs nudge toward dissolving, never past the living range
       const seeds = new Float32Array(16); let ns = 0;
       this.since = (this.since || 0) + dt;
-      if ((F.beat && P.seeds) || this.since > 2.5) { this.since = 0; const k = Math.min(4, 1 + Math.floor(F.punch / 3)); for (let i = 0; i < k; i++) seeds.set([Math.random(), Math.random(), 0.01 + 0.02 * Math.random(), 0.5], 4 * ns++); }
+      if ((F.beat && P.seeds) || this.since > 2.5) { this.since = 0; const k = Math.min(4, 1 + Math.floor(F.punch / 3)); this.lastSeeds = []; for (let i = 0; i < k; i++) { const sd = [Math.random(), Math.random(), 0.01 + 0.02 * Math.random(), 0.5]; this.lastSeeds.push(sd); seeds.set(sd, 4 * ns++); } }
+      const eg = MX.echo(F); if (eg > 0 && P.seeds && this.lastSeeds) for (const sd of this.lastSeeds) if (ns < 4) seeds.set([sd[0], sd[1], sd[2] * (0.4 + 0.6 * eg), 0.5 * eg], 4 * ns++);   // echoes: fainter seeds where the last ones grew
+      const nt = MX.note(F); if (nt && !nt.swell && P.seeds && ns < 4) seeds.set([0.15 + 0.7 * (F.mind.melody || 0.5), 0.3 + 0.4 * Math.random(), 0.006, 0.35 * nt.s], 4 * ns++);   // a plucked note: one small seed, placed by its pitch
       const steps = Math.round(P.speed * (0.6 + 0.8 * F.e[2]) * Math.min(2, dt * 60));
       gl.bindVertexArray(this.vao); gl.useProgram(pr.p); gl.viewport(0, 0, this.n, this.n); gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
       gl.uniform1f(u.uF, Math.max(0.005, fF)); gl.uniform1f(u.uK, Math.max(0.03, kK)); gl.uniform1f(u.uVar, 1); gl.uniform1i(u.uS, 0);
@@ -7684,22 +7704,28 @@ const CymVis = (() => {
       const pal = palOv || (PALETTES[P.palette] || PALETTES.psychedelic).map(hex3);
       // one emitter per band, each on its own side, aimed inward and swaying slowly; strength follows the band
       const EM = [[0.5, 0.12, 90], [0.12, 0.55, -10], [0.88, 0.55, 190], [0.5, 0.88, 270]];
+      // call and response: the low voice pours from the left, the high voice answers from the right; a rising melody tilts the streams up
+      const voice = [1, 1 + MX.call(F) * 1.5, 1 + MX.resp(F) * 1.5, 1], tilt = MX.contour(F) * 35;
       EM.forEach(([x, y, ang], i) => {
-        const e = F.e[i]; if (e < 0.08) return;
-        const a = (ang + 28 * Math.sin(this.t * (0.31 + 0.17 * i) + i * 1.7)) * Math.PI / 180, sp = Math.pow(e, 1.5) * 900 * P.force;
+        const e = Math.min(1, F.e[i] * voice[i]); if (e < 0.08) return;
+        const a = (ang + (i === 1 ? -tilt : i === 2 ? tilt : 0) + 28 * Math.sin(this.t * (0.31 + 0.17 * i) + i * 1.7)) * Math.PI / 180, sp = Math.pow(e, 1.5) * 900 * P.force;
         this.splat(x, y, Math.cos(a) * sp, Math.sin(a) * sp, pal[i].map(c => c * e * 0.35 * P.ink), 0.0006 + 0.0012 * e);
       });
-      if (F.beat) { const x = 0.3 + 0.4 * Math.random(), y = 0.3 + 0.4 * Math.random(), a = Math.random() * TAU, sp = 600 * P.force * Math.min(2.5, 0.6 + F.punch / 4);
-        this.splat(x, y, Math.cos(a) * sp, Math.sin(a) * sp, pal[(Math.random() * 4) | 0].map(c => c * 0.7 * P.ink), 0.0025); }
+      if (F.beat) { const x = 0.3 + 0.4 * Math.random(), y = 0.3 + 0.4 * Math.random(), a = Math.random() * TAU, sp = 600 * P.force * Math.min(2.5, 0.6 + F.punch / 4), ci = (Math.random() * 4) | 0;
+        this.lastSplat = { x, y, a, sp, ci }; this.splat(x, y, Math.cos(a) * sp, Math.sin(a) * sp, pal[ci].map(c => c * 0.7 * P.ink), 0.0025); }
+      const eg = MX.echo(F); if (eg > 0 && this.lastSplat) { const s = this.lastSplat;   // an echo: the same splash again, fainter, from the same spot
+        this.splat(s.x, s.y, Math.cos(s.a) * s.sp * eg, Math.sin(s.a) * s.sp * eg, pal[s.ci].map(c => c * 0.7 * P.ink * eg), 0.0025 * (0.5 + 0.5 * eg)); }
+      const nt = MX.note(F); if (nt) { const x = 0.15 + 0.7 * (F.mind.melody || 0.5), y = 0.5 + 0.25 * Math.sin(this.t);   // notes: a pluck flicks a small sharp drop, a swell pushes a broad soft wave
+        if (nt.swell) this.splat(x, y, 0, 220 * P.force, pal[2].map(c => c * 0.25 * P.ink), 0.012); else this.splat(x, y, (Math.random() - 0.5) * 900 * P.force * nt.s, (Math.random() - 0.5) * 900 * P.force * nt.s, pal[3].map(c => c * 0.5 * P.ink * nt.s), 0.0007); }
       // the fluid: curl, vorticity, divergence-free projection, then carry velocity and dye along
       this.pass('curl', this.curlT, nv, u => { bindTex(gl, 0, this.vel[0].t); gl.uniform1i(u.uVel, 0); gl.uniform2fv(u.uTx, txv); });
-      this.pass('vort', this.vel[1], nv, u => { bindTex(gl, 0, this.vel[0].t); bindTex(gl, 1, this.curlT.t); gl.uniform1i(u.uVel, 0); gl.uniform1i(u.uCurl, 1); gl.uniform2fv(u.uTx, txv); gl.uniform1f(u.uC, 25 * P.swirl); gl.uniform1f(u.uDt, dt); }); this.swap(this.vel);
+      this.pass('vort', this.vel[1], nv, u => { bindTex(gl, 0, this.vel[0].t); bindTex(gl, 1, this.curlT.t); gl.uniform1i(u.uVel, 0); gl.uniform1i(u.uCurl, 1); gl.uniform2fv(u.uTx, txv); gl.uniform1f(u.uC, 25 * P.swirl * (1 + MX.tension(F) * 1.6)); gl.uniform1f(u.uDt, dt); }); this.swap(this.vel);   // tension: the fluid churns harder
       this.pass('div', this.divT, nv, u => { bindTex(gl, 0, this.vel[0].t); gl.uniform1i(u.uVel, 0); gl.uniform2fv(u.uTx, txv); });
       this.pass('fade', this.pres[1], nv, u => { bindTex(gl, 0, this.pres[0].t); gl.uniform1i(u.uT, 0); gl.uniform1f(u.uK, 0.8); }); this.swap(this.pres);
       for (let i = 0; i < 18; i++) { this.pass('pres', this.pres[1], nv, u => { bindTex(gl, 0, this.pres[0].t); bindTex(gl, 1, this.divT.t); gl.uniform1i(u.uP, 0); gl.uniform1i(u.uDiv, 1); gl.uniform2fv(u.uTx, txv); }); this.swap(this.pres); }
       this.pass('grad', this.vel[1], nv, u => { bindTex(gl, 0, this.pres[0].t); bindTex(gl, 1, this.vel[0].t); gl.uniform1i(u.uP, 0); gl.uniform1i(u.uVel, 1); gl.uniform2fv(u.uTx, txv); }); this.swap(this.vel);
       this.pass('advect', this.vel[1], nv, u => { bindTex(gl, 0, this.vel[0].t); gl.uniform1i(u.uVel, 0); gl.uniform1i(u.uSrc, 0); gl.uniform2fv(u.uTx, txv); gl.uniform1f(u.uDt, dt); gl.uniform1f(u.uDiss, 0.2); }); this.swap(this.vel);
-      this.pass('advect', this.dye[1], this.nd, u => { bindTex(gl, 0, this.vel[0].t); bindTex(gl, 1, this.dye[0].t); gl.uniform1i(u.uVel, 0); gl.uniform1i(u.uSrc, 1); gl.uniform2fv(u.uTx, txv); gl.uniform1f(u.uDt, dt); gl.uniform1f(u.uDiss, P.fade); }); this.swap(this.dye);
+      this.pass('advect', this.dye[1], this.nd, u => { bindTex(gl, 0, this.vel[0].t); bindTex(gl, 1, this.dye[0].t); gl.uniform1i(u.uVel, 0); gl.uniform1i(u.uSrc, 1); gl.uniform2fv(u.uTx, txv); gl.uniform1f(u.uDt, dt); gl.uniform1f(u.uDiss, P.fade * (1 - 0.6 * MX.pad(F))); }); this.swap(this.dye);   // pads: color lingers into slow fields
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }
     get tex() { return this.dye[0].t; }
@@ -7927,7 +7953,7 @@ const CymVis = (() => {
       gl.useProgram(pr.p); gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fb); gl.viewport(0, 0, this.W, this.H);
       bindTex(gl, 0, src.p); bindTex(gl, 1, src.v); bindTex(gl, 2, this.grid.t); gl.uniform1i(u.uP, 0); gl.uniform1i(u.uV, 1); if (u.uG) gl.uniform1i(u.uG, 2);
       gl.uniform1f(u.uDt, dt); gl.uniform1f(u.uT, this.t); gl.uniform1f(u.uSeed, Math.random() * 100); gl.uniform4fv(u.uE, F.e);
-      gl.uniform1f(u.uBeat, F.beat ? Math.min(2, F.punch / 4) : 0); gl.uniform1f(u.uK1, P.k1); gl.uniform1f(u.uK2, P.k2); gl.uniform1f(u.uK3, P.k3); gl.uniform1f(u.uSpeed, P.speed);
+      gl.uniform1f(u.uBeat, Math.max(F.beat ? Math.min(2, F.punch / 4) : 0, MX.echo(F) * 1.5)); gl.uniform1f(u.uK1, P.k1); gl.uniform1f(u.uK2, P.k2 * (1 + MX.tension(F) * 0.6)); gl.uniform1f(u.uK3, P.k3); gl.uniform1f(u.uSpeed, P.speed * (1 + MX.tension(F) * 0.5));
       gl.drawArrays(gl.TRIANGLES, 0, 3); this.cur = 1 - this.cur; gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }
     draw(R, view, VP, V) { V._emptyVao = R.empty; const s = this.S[this.cur]; drawPoints(this.gl, VP, V.model, s.p, s.v, this.W, this.count, 0.013 * V.scale, view, V); }
@@ -7973,7 +7999,7 @@ const CymVis = (() => {
       const steps = Math.max(2, Math.round(P.speed * (3 + 4 * F.e[2])));
       gl.uniform1f(u.uDt, A.dt * (0.5 + 0.5 * Math.min(2, P.speed))); gl.uniform1f(u.uA, this.a); gl.uniform4f(u.uCtr, ...A.c, A.s);
       gl.uniform1f(u.uRes, reset ? 1 : 0.0015); gl.uniform1f(u.uT, this.t); gl.uniform1f(u.uSeed, Math.random() * 100);
-      gl.uniform1f(u.uBeat, F.beat ? Math.min(2, F.punch / 4) : 0);
+      gl.uniform1f(u.uBeat, Math.max(F.beat ? Math.min(2, F.punch / 4) : 0, MX.echo(F) * 1.5));
       gl.drawArrays(gl.TRIANGLES, 0, 3); this.cur = 1 - this.cur;
       for (let s = 1; s < steps; s++) {   // extra steps without beats or re-seeding
         const a2 = this.S[this.cur], b2 = this.S[1 - this.cur];
@@ -8152,14 +8178,20 @@ const CymVis = (() => {
       this.mix = Math.min(1, this.mix + dt / 5);
       this.scatter = Math.max(0, this.scatter - dt * 0.35);
       // the music holds it together: loudness and bass tighten, quiet passages loosen into a cloud
-      const hold = (P.cohesion ?? 1) * (0.3 + 0.7 * Math.min(1, this.lvl * 2.2)) * (0.7 + 0.8 * e[0]);
+      const hold = (P.cohesion ?? 1) * (0.3 + 0.7 * Math.min(1, this.lvl * 2.2)) * (0.7 + 0.8 * e[0]) * (1 + 0.35 * MX.ahead(F));   // it gathers itself just before a hit
       this.form += (hold * (1 - this.scatter * 0.85) - this.form) * (1 - Math.exp(-dt / 0.5));
-      const turb = (P.turb ?? 1) * (0.15 + 0.5 * e[2] + this.scatter * 2.5 + (1 - Math.min(1, this.lvl * 2.2)) * 0.4);
-      this.bloom += (0.3 + 0.7 * Math.min(1, lvl * 1.6 + e[0] * 0.3) - this.bloom) * (1 - Math.exp(-dt / 1.5));
+      // tension unsettles the structure; a resolution lets it settle back into clean form at once
+      if (MX.resolve(F)) this.calm = 1; this.calm = Math.max(0, (this.calm || 0) - dt / 1.5);
+      const turb = (P.turb ?? 1) * (0.15 + 0.5 * e[2] + this.scatter * 2.5 + (1 - Math.min(1, this.lvl * 2.2)) * 0.4 + MX.tension(F) * 1.3) * (1 - 0.75 * this.calm);
+      this.bloom += (0.3 + 0.7 * Math.min(1, lvl * 1.6 + e[0] * 0.3 + MX.pad(F) * 0.5) - this.bloom) * (1 - Math.exp(-dt / 1.5));   // pads swell the glow slowly
       this.mel += dt * (0.15 + e[2] * 0.6 + e[3] * 0.4) * 0.35 + ((F.hue ?? 0.7) - 0.7) * dt * 0.5;
-      this.palOff += dt * 0.01 + ((F.hue ?? 0.7) - 0.7) * dt * 0.05;
-      if (F.beat && this.t - this.lastShock > 0.35 && (P.shock ?? 1) > 0) { this.lastShock = this.t; this.shock = { c: [this.anchor[0], this.anchor[1] + 0.4, this.anchor[2]], r: 0.3, a: Math.min(1, (F.punch || 3) / 4) * (P.shock ?? 1) }; }
-      this.shock.r += dt * 7; this.shock.a *= Math.exp(-dt * 2);
+      this.palOff += dt * 0.01 + ((F.hue ?? 0.7) - 0.7) * dt * 0.05 + (MX.call(F) - MX.resp(F)) * dt * 0.12;   // the two voices pull the colors opposite ways as they take turns
+      // musical memory: when a motif returns, the structure it first appeared with returns too
+      const mo = MX.motif(F); if (mo >= 0 && mo !== this.lastMotif) { this.lastMotif = mo; this.motifKind = this.motifKind || {};
+        const k = this.motifKind[mo]; if (k && k !== this.kind && this.secT > 6 && (!P.kinds || P.kinds[k] !== false)) { this.next(P, travel > 0.01 && this.anchor[2] > -4); this.kind = k; this.toast = this.name; } else if (!k) this.motifKind[mo] = this.kind; }
+      if (F.beat && this.t - this.lastShock > 0.35 && (P.shock ?? 1) > 0) { this.lastShock = this.t; this.shock = { c: [this.anchor[0], this.anchor[1] + 0.4, this.anchor[2]], r: 0.3, a: Math.min(1, (F.punch || 3) / 4) * (P.shock ?? 1) }; this.shockA0 = this.shock.a; }
+      const eg = MX.echo(F); if (eg > 0 && (P.shock ?? 1) > 0) this.shock = { c: this.shock.c.slice(), r: 0.3, a: (this.shockA0 || 1) * eg };   // an echo: the shockwave sets out again, fainter
+      this.shock.r += dt * 7; this.shock.a *= Math.exp(-dt / MX.tau(F, 'kick', 0.5, 4, 0.25, 1.4));
       this.pal = pal || (PALETTES[P.palette] || PALETTES.psychedelic).map(hex3);
       // one physics step on the GPU
       const pr = this.prog, u = pr.u, src = this.S[this.cur], dst = this.S[1 - this.cur], K = ODY_KINDS;
@@ -8167,7 +8199,7 @@ const CymVis = (() => {
       gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fb); gl.viewport(0, 0, this.W, this.H);
       bindTex(gl, 0, src.p); bindTex(gl, 1, src.v); gl.uniform1i(u.uP, 0); gl.uniform1i(u.uV, 1); gl.uniform1i(u.uW, this.W);
       gl.uniform1i(u.uKind, K.indexOf(this.kind)); gl.uniform1i(u.uKind0, K.indexOf(this.kind0)); gl.uniform4fv(u.uSeed, this.seed); gl.uniform4fv(u.uSeed0, this.seed0);
-      gl.uniform3fv(u.uAnchor, this.anchor); gl.uniform3fv(u.uAnchor0, this.anchor0); gl.uniform1f(u.uMix, this.mix); gl.uniform1f(u.uScale, P.scale ?? 1);
+      gl.uniform3fv(u.uAnchor, this.anchor); gl.uniform3fv(u.uAnchor0, this.anchor0); gl.uniform1f(u.uMix, this.mix); gl.uniform1f(u.uScale, (P.scale ?? 1) * (1 + 0.16 * MX.ease(this, 'cont', MX.contour(F), dt, 0.6)));   // a rising melody opens the structure, a falling one draws it in
       gl.uniform1f(u.uDt, dt); gl.uniform1f(u.uT, this.t); gl.uniform1f(u.uForm, this.form); gl.uniform1f(u.uTurb, turb); gl.uniform1f(u.uFlowZ, travel);
       gl.uniform1f(u.uMel, this.mel); gl.uniform1f(u.uBloom, this.bloom); gl.uniform1f(u.uOrbit, P.orbit ?? 0.35); gl.uniform1f(u.uDust, P.dust === false ? 0 : 0.12);
       gl.uniform1f(u.uInit, this.init ? 1 : 0); gl.uniform4fv(u.uE, e); gl.uniform4f(u.uShock, ...this.shock.c, this.shock.r); gl.uniform1f(u.uShockA, this.shock.a);
@@ -8309,6 +8341,7 @@ const CymVis = (() => {
       dt = Math.min(0.05, dt); const e = F.e, lvl = F.level || 0, re = P.react ?? 1, k = 1 - Math.exp(-dt / 0.15);
       this.bass += (e[0] * re - this.bass) * k;
       if (F.beat) this.flare = Math.max(this.flare, Math.min(1, (F.punch || 3) / 4) * re);
+      this.flare = Math.max(this.flare, MX.echo(F) * re);   // echoes flare again, fainter
       this.flare *= Math.exp(-dt * 3);                        // eases off over about a third of a second, never snaps
       this.ring += dt * (P.speed ?? 0.4) * (0.4 + lvl * 1.6) * 4;   // pulses travel outward faster when it's loud
       this.wph += dt * (0.05 + e[2] * 0.25 * re);
@@ -8468,15 +8501,16 @@ const CymVis = (() => {
       dt = Math.min(0.05, dt); this.t += dt; const t = this.t, R = this.R, rc = this.rc, e = F.e, lvl = F.level || 0, spec = F.spec;
       this.lvl += (lvl - this.lvl) * (1 - Math.exp(-dt / 0.3));
       const n = Math.max(4, Math.min(40, Math.round((P.count || 24) * (0.45 + 0.55 * Math.min(1, this.lvl * 1.8)))));
-      this.core += (0.45 + this.lvl * 0.7 + e[0] * 0.8 - this.core) * (1 - Math.exp(-dt / 0.12));
+      this.core += (0.45 + this.lvl * 0.7 + e[0] * 0.8 + MX.pad(F) * 0.3 + MX.contour(F) * 0.2 - MX.ahead(F) * 0.25 - this.core) * (1 - Math.exp(-dt / 0.12));   // pads and a rising melody swell the core; it draws in before a hit
       if (F.beat && (P.beat ?? 1) > 0) { this.flash = Math.max(this.flash, Math.min(1, (F.punch || 3) / 4) * (P.beat ?? 1));
         for (let k = 0; k < 1 + Math.floor(Math.random() * 2); k++) this.forks.push({ d: rdir(), d0: rdir(), seed: Math.random() * 100, life: 0.28 }); }
-      this.flash *= Math.exp(-dt * 6); this.forks = this.forks.filter(f => (f.life -= dt) > 0);
+      const eg = MX.echo(F); if (eg > 0 && (P.beat ?? 1) > 0) { this.flash = Math.max(this.flash, eg * (P.beat ?? 1)); this.forks.push({ d: rdir(), d0: rdir(), seed: Math.random() * 100, life: 0.2 * (0.5 + eg) }); }   // echoes: fainter lightning
+      this.flash *= Math.exp(-dt / MX.tau(F, 'kick', 1 / 6, 2, 0.08, 0.5)); this.forks = this.forks.filter(f => (f.life -= dt) > 0);
       // hands near the glass (local units): the closest filaments reach for them
       const touch = (hands || []).map(h => ({ d: nrm(h), w: Math.max(0, Math.min(1, (R * 2.0 - Math.hypot(...h)) / (R * 1.0))) })).filter(h => h.w > 0);
       const fil = this.fil, wander = P.wander ?? 1;
       for (let i = 0; i < n; i++) {
-        const f = fil[i], d = f.d, sd = f.seed, acc = [Math.sin(t * 0.7 + sd) * 0.9 * wander, Math.sin(t * 0.53 + sd * 1.7) * 0.9 * wander + 0.3, Math.sin(t * 0.61 + sd * 2.3) * 0.9 * wander];
+        const f = fil[i], d = f.d, sd = f.seed, acc = [Math.sin(t * 0.7 + sd) * 0.9 * wander + (MX.resp(F) - MX.call(F)) * 1.4, Math.sin(t * 0.53 + sd * 1.7) * 0.9 * wander + 0.3, Math.sin(t * 0.61 + sd * 2.3) * 0.9 * wander];   // call and response: the filaments lean toward whichever voice is speaking
         for (let j = 0; j < n; j++) { if (j === i) continue; const o = fil[j].d, df = [d[0] - o[0], d[1] - o[1], d[2] - o[2]], dd = Math.hypot(...df); if (dd < 0.55 && dd > 1e-4) for (let k = 0; k < 3; k++) acc[k] += df[k] / dd * (0.55 - dd) * 2.5; }
         if (d[1] < -0.7) acc[1] += (-0.7 - d[1]) * 8;   // keep off the stand
         f.touch = 0;
@@ -8488,7 +8522,7 @@ const CymVis = (() => {
       const W = this.W, pos = this.lines.pos, col = this.lines.col; pos.fill(-1); col.fill(0); let row = 0;
       const C = pal && pal.length >= 3 ? pal : PLASMA_PALS[P.palette] || PLASMA_PALS.classic;
       const cAt = (s, k) => { const a = s < 0.5 ? C[0] : C[1], b = s < 0.5 ? C[1] : C[2], u = s < 0.5 ? s * 2 : s * 2 - 2 * 0.5; return [0, 1, 2].map(j => (a[j] + (b[j] - a[j]) * u) * k); };
-      const crack = (P.crackle ?? 1) * (0.4 + e[3] * 1.4);
+      const crack = (P.crackle ?? 1) * (0.4 + e[3] * 1.4 + MX.tension(F) * 1.8);   // tension: jagged, crackling filaments
       const path = (d0, d1, s0, s1, sd, amp, bright, fade) => {
         if (row >= this.H) return; const o = row * W * 4;
         const up = Math.abs(d1[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], p1 = nrm([d1[1] * up[2] - d1[2] * up[1], d1[2] * up[0] - d1[0] * up[2], d1[0] * up[1] - d1[1] * up[0]]),
@@ -8559,7 +8593,8 @@ const CymVis = (() => {
       const put = (pts, c, alpha) => { if (row >= this.H) return; const o = row * W * 4; pts.slice(0, W).forEach((p, i) => { pos.set([p[0], p[1], p[2], 1], o + i * 4); col.set([c[0] * (alpha ?? 1), c[1] * (alpha ?? 1), c[2] * (alpha ?? 1), alpha ?? 1], o + i * 4); }); row++; };
       const sp = P.travel * (P.musicTravel ? 0.4 + 1.2 * F.level : 1);
       this.travel += sp * dt;
-      this.pulse = Math.max(F.beat ? Math.min(1, F.punch / 4) : 0, this.pulse - dt * 3);
+      this.pulse = Math.max(F.beat ? Math.min(1, F.punch / 4) : 0, MX.echo(F), this.pulse * Math.exp(-dt / MX.tau(F, 'kick', 0.33, 3, 0.12, 0.8)));   // echoes pulse again, fainter; pulses last as long as the kicks ring
+      const tens = MX.tension(F), cont = MX.ease(this, 'cont', MX.contour(F), dt, 0.6);
       const e = F.e, c = pal;
       // floor grid: still unless you're travelling
       if (P.grid) {
@@ -8577,7 +8612,7 @@ const CymVis = (() => {
       }
       // ribbons: one per band, their size and shape set by that band
       if (P.ribbons) for (let b = 0; b < 4; b++) {
-        const pts = [], r = 0.35 + e[b] * 0.55, ph = this.t * (0.21 + b * 0.07);
+        const pts = [], r = (0.35 + e[b] * 0.55) * (1 + 0.2 * cont), ph = this.t * (0.21 + b * 0.07) + tens * Math.sin(this.t * 7 + b) * 0.6;   // ribbons widen with a rising melody and shudder with tension
         for (let i = 0; i < 90; i++) { const th = i / 89 * TAU; pts.push([Math.sin(th * (2 + b) + ph) * r * 1.2, 0.15 + Math.sin(th * (3 + (b % 2)) + ph * 1.3) * 0.35 * (0.4 + e[b]), -1.4 + Math.cos(th * (1 + b) - ph) * r * 0.5]); }
         put(pts, c[b], 0.6 + 0.4 * e[b]);
       }
@@ -8589,7 +8624,7 @@ const CymVis = (() => {
       });
       // hexagon tunnel ahead of you: each ring breathes with one band
       if (P.tunnel) for (let j = 0; j < 14; j++) {
-        const z = -3 - ((j * 0.7 - this.travel) % 9.8 + 9.8) % 9.8, rr = 1.3 + e[j % 4] * 0.35 + this.pulse * 0.2 * (j % 2), pts = [];
+        const z = -3 - ((j * 0.7 - this.travel) % 9.8 + 9.8) % 9.8, rr = (1.3 + e[j % 4] * 0.35 + this.pulse * 0.2 * (j % 2)) * (1 + 0.15 * cont), pts = [];
         for (let k = 0; k <= 6; k++) { const a = k / 6 * TAU + Math.PI / 6; pts.push([Math.cos(a) * rr * 1.3, 0.1 + Math.sin(a) * rr, z]); }
         put(pts, c[j % 4], Math.max(0.15, 1 - (-z - 3) / 9.8));
       }
@@ -8720,6 +8755,7 @@ const CymClock = (() => {
   return { C, update, tap, lfo };
 })();
 
+const MX_res = F => !!(F.mind && F.mind.ev.resolve && ((F.mindMaps || {}).tension ?? 1) > 0);   // a resolution
 // ---------- the modulation matrix ----------
 // Any source can move any numeric setting of the current artwork. Each slot shapes its source (curve, range), follows
 // it (attack, release, smoothing) and adds depth x the setting's range to the setting's own value; several slots can
@@ -9279,6 +9315,16 @@ const CymOptLab = (() => {
       const base = Object.assign({}, P.p[e]);
       const vals = this.vals = CymMod.apply(P.mods?.[e], def.params, base, { sig, head: F.head, stick: F.stick, dt, noAudio: P.noAudio || still, t: this.t });
       const evAmp = (P.noAudio || still ? 0 : 1) * (P.reduced ? 0.3 : 1);
+      // musical intelligence: each engine has a setting that tension pulls out of true and one that a melody opens or closes
+      if (F.mind && !(P.noAudio || still)) {
+        const X = { liquid: ['distort', 'freq', -1], inflate: ['displace', 'radius', 1], moire: ['scaleDiff', 'density', -1], vortex: ['twist', 'expand', 1], impossible: ['fold', 'depth', 1], chromatic: ['disp', 'spacing', 1], forest: ['jitter', 'spread', 1], recursive: ['rotPer', 'ratio', 1] }[e];
+        const mm = F.mindMaps || {}, byK = Object.fromEntries(def.params.map(q => [q.k, q]));
+        if (MX_res(F)) this.calm = 1; this.calm = Math.max(0, (this.calm || 0) - dt / 1.5);
+        this.tens = (this.tens ?? 0) + (F.mind.tension * (mm.tension ?? 1) * (1 - this.calm) - (this.tens ?? 0)) * (1 - Math.exp(-dt / 0.6));
+        this.cont = (this.cont ?? 0) + (F.mind.contour * (mm.contour ?? 1) - (this.cont ?? 0)) * (1 - Math.exp(-dt / 0.6));
+        const bump = (k, x) => { const q = byK[k]; if (!q || q.c || vals[k] === undefined) return; vals[k] = Math.max(q.min, Math.min(q.max, vals[k] + x * (q.max - q.min))); };
+        if (X) { bump(X[0], this.tens * 0.22); bump(X[1], this.cont * 0.12 * X[2]); }
+      }
       // travelling ripples from bass onsets (liquid, vortex, impossible)
       if (sig.bassOnset && evAmp > 0 && (e === 'liquid' || e === 'vortex' || e === 'impossible')) {
         this.rip.push({ x: e === 'liquid' ? (Math.random() - 0.5) * 1.2 : 0, y: e === 'liquid' ? (Math.random() - 0.5) * 1.2 : 0, r: 0, a: evAmp }); if (this.rip.length > 4) this.rip.shift(); }
@@ -9898,7 +9944,9 @@ const CymLab = (() => {
         if (L.illum.mode === 'drift') live.phaseAt += L.illum.drift * Math.PI / 180 * dt * speed;
         strobe = { period: isL ? 2 * TAU : TAU, at: L.illum.phase * Math.PI / 180 + (L.illum.mode === 'drift' ? live.phaseAt : 0) };
       }
-      const tap = L.audio.taps && A.transient && src !== 'gen' && isL ? [0.25 + Math.random() * 0.5, 0.25 + Math.random() * 0.5, 6 + 4 * Math.random(), 0.15 * fit.c2 * (L.audio.tapStrength ?? 1) * Math.min(3, Math.max(0.6, A.punch / 2.5))] : null;
+      let tap = L.audio.taps && A.transient && src !== 'gen' && isL ? [0.25 + Math.random() * 0.5, 0.25 + Math.random() * 0.5, 6 + 4 * Math.random(), 0.15 * fit.c2 * (L.audio.tapStrength ?? 1) * Math.min(3, Math.max(0.6, A.punch / 2.5))] : null;
+      if (tap) live.lastTap = tap.slice();
+      else if (L.audio.taps && isL && F.mind && F.mind.ev.echo && live.lastTap && (L.mind.maps.echo ?? 1) > 0) { const g = Math.pow(0.62, F.mind.ev.echo.gen) * L.mind.maps.echo; tap = [...live.lastTap.slice(0, 3), live.lastTap[3] * g]; }   // an echo: the same drop again, fainter
       if (n > 0) grid.run(n, dcomps, fit, isL ? { mu: Math.max(0.002, fit.A * fit.gf * TAU / fit.P * 0.8), A: fit.A, wall: L.liquid.wall * 0.02, nl: L.liquid.nl ?? 0, noise: 2e-4, env: 1 - 1 / (3 * fit.P), tap }
         : { mu: 0, A: 0.0008 * 30 / fit.P, noise: 0, env: 1 - 1 / (2 * fit.P), drv: 1800 }, strobe);
       if (L.env === 'plate' && sand && speed > 0) sand.update(grid, Math.min(0.05, dt * speed) * 60, 0.004 * (1 + (src !== 'gen' && now - A.transientAt < 120 ? (L.plate.beatKick || 0) * Math.min(3, A.punch / 2) : 0)), 0.6, live.sandScale, fineMask.t);
