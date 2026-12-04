@@ -110,6 +110,7 @@ const CymAudio = (() => {
     }
     if (fileEl._url) URL.revokeObjectURL(fileEl._url);
     fileEl._url = URL.createObjectURL(file); fileEl.src = fileEl._url; fileEl._name = file.name;
+    CymSync.loadFile(file);   // decoded in the background, so the lookahead timing knows every hit in advance
     return fileEl;
   }
   function fileConnect(on) { if (!fileNode) return; try { fileNode.disconnect(inBus); } catch {} if (on) fileNode.connect(inBus); }

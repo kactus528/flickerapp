@@ -830,13 +830,14 @@ const CymVis = (() => {
       const H = this.hist || (this.hist = []); H.push(e.slice()); if (H.length > 7) H.shift();
       const lo = k => Math.min(...H.map(x => x[k])), dB = e[0] - lo(0), dHi = Math.max(e[2] - lo(2), e[3] - lo(3));
       // kick: an outward wave
-      const isKick = F.beat && (dB > 0.08 || dB >= dHi);
+      const exact = F.kick !== undefined;   // lookahead timing: kicks, snares and hi-hats found at their exact samples
+      const isKick = exact ? F.kick > 0 : F.beat && (dB > 0.08 || dB >= dHi);
       if (isKick && on('kick')) { this.pul.push({ r: 0.02, a: Math.min(1, 0.4 + (F.punch || 3) / 6) * amt('kick') }); if (this.pul.length > 6) this.pul.shift(); }
       for (const q of this.pul) { q.r += dt * 0.45 * spd('kick', 1); q.a *= Math.exp(-dt / 1.4); }
       this.pul = this.pul.filter(q => q.r < 1.2 && q.a > 0.02);
       // snare: a ripple that displaces the branches as it passes
       this.snT -= dt;
-      if (on('snare') && this.snT <= 0 && ((F.beat && !isKick && dHi > 0.12) || (dHi > 0.4 && dB < 0.1))) { this.snT = 0.2; this.rip.push({ r: 0.05, a: amt('snare') }); if (this.rip.length > 4) this.rip.shift(); }
+      if (on('snare') && this.snT <= 0 && (exact ? F.snare > 0 : (F.beat && !isKick && dHi > 0.12) || (dHi > 0.4 && dB < 0.1))) { this.snT = 0.2; this.rip.push({ r: 0.05, a: amt('snare') }); if (this.rip.length > 4) this.rip.shift(); }
       for (const q of this.rip) { q.r += dt * 0.6 * spd('snare', 1); q.a *= Math.exp(-dt / 0.6); }
       this.rip = this.rip.filter(q => q.r < 1.2 && q.a > 0.02);
       // sub-bass: a spring that sub-bass pushes and that swings back (speed = how stiff)
@@ -846,7 +847,7 @@ const CymVis = (() => {
       const kk = Math.pow(2 * Math.PI * 0.9 * spd('sub', 1), 2), force = on('sub') ? Math.max(0, sub - this.subAvg) * 4 * amt('sub') * kk * 0.5 : 0;
       this.wv += (force - kk * this.wx - 2 * 0.35 * Math.sqrt(kk) * this.wv) * dt; this.wx += this.wv * dt;
       // hi-hats: shimmer from the rise of the top band, fading quickly
-      this.shim = Math.min(1, Math.max(on('hats') ? Math.max(0, e[3] - lo(3)) * 2.5 * amt('hats') : 0, this.shim * Math.exp(-dt / (0.12 * spd('hats', 1)))));
+      this.shim = Math.min(1, Math.max(on('hats') ? (exact ? (F.hat || 0) * 0.9 : Math.max(0, e[3] - lo(3)) * 2.5) * amt('hats') : 0, this.shim * Math.exp(-dt / (0.12 * spd('hats', 1)))));
       // currents: three bands, three color waves at their own speeds and directions
       const bands = [e[1], e[2], (spec[44] + spec[48] + spec[52]) / 3 || e[3]], dir = [1, -1, 1];
       this.harm.forEach((h, b) => { h.a += ((on('currents') ? bands[b] * amt('currents') : 0) - h.a) * (1 - Math.exp(-dt / 0.25)); h.ph += dt * dir[b] * (0.12 + h.a * 0.5) * spd('currents', 1); });

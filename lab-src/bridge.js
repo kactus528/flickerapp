@@ -10,11 +10,12 @@ const CymBridge = (() => {
   class BridgePlayer extends AudioWorkletProcessor {
     constructor(o) {
       super(); const p = o.processorOptions; this.cap = 48000 * 2; this.buf = new Float32Array(this.cap * 2);
-      this.w = 0; this.r = 0; this.n = 0; this.frac = 0; this.primed = false; this.target = p.target; this.base = p.srcRate / sampleRate; this.under = 0;
+      this.w = 0; this.r = 0; this.n = 0; this.frac = 0; this.played = 0; this.primed = false; this.target = p.target; this.base = p.srcRate / sampleRate; this.under = 0;
       this.port.onmessage = e => {
         const d = e.data;
         if (d.target) { this.target = d.target; return; }
-        if (this.n + d.length / 2 > this.cap - 128) { const drop = this.n + d.length / 2 - (this.cap - 128); this.r = (this.r + 2 * Math.ceil(drop)) % (this.cap * 2); this.n -= Math.ceil(drop); }
+        if (d.reset) { this.w = this.r = this.n = 0; this.frac = 0; this.played = 0; this.primed = false; return; }
+        if (this.n + d.length / 2 > this.cap - 128) { const drop = this.n + d.length / 2 - (this.cap - 128); this.r = (this.r + 2 * Math.ceil(drop)) % (this.cap * 2); this.n -= Math.ceil(drop); this.played += Math.ceil(drop); }
         for (let i = 0; i < d.length; i++) { this.buf[this.w] = d[i]; this.w = (this.w + 1) % (this.cap * 2); }
         this.n += d.length / 2;
       };
@@ -28,9 +29,10 @@ const CymBridge = (() => {
         if (this.n < 2) { if (this.primed) this.under++; this.primed = false; L[i] = R[i] = 0; continue; }   // count dropouts, not samples
         const a = this.r, b = (this.r + 2) % len, f = this.frac;
         L[i] = this.buf[a] + (this.buf[b] - this.buf[a]) * f; R[i] = this.buf[a + 1] + (this.buf[b + 1] - this.buf[a + 1]) * f;
-        this.frac += ratio; while (this.frac >= 1) { this.frac -= 1; this.r = (this.r + 2) % len; this.n--; }
+        this.frac += ratio; while (this.frac >= 1) { this.frac -= 1; this.r = (this.r + 2) % len; this.n--; this.played++; }
       }
       if (currentFrame % 9600 < 128) this.port.postMessage({ fill: this.n, under: this.under });
+      if ((currentFrame & 1023) < 128) this.port.postMessage({ played: this.played + this.frac, t: currentTime + L.length / sampleRate });   // which sample is playing when (for the lookahead timing)
       return true;
     }
   }
@@ -116,11 +118,12 @@ const CymBridge = (() => {
     if (!S.node) {
       if (!ensureNode.loaded) { const b = new Blob([WORKLET], { type: 'application/javascript' }), u = URL.createObjectURL(b); await ctx.audioWorklet.addModule(u); ensureNode.loaded = true; }
       S.node = new AudioWorkletNode(ctx, 'bridge-player', { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { srcRate, target: Math.round(srcRate * targetMs / 1000) } });
-      S.node.port.onmessage = e => { S.fill = e.data.fill / srcRate * 1000; S.under = e.data.under; emit(); };
+      S.node.port.onmessage = e => { if (e.data.played !== undefined) { CymSync.anchor(e.data.played, e.data.t); return; } S.fill = e.data.fill / srcRate * 1000; S.under = e.data.under; emit(); };
     }
     return S.node;
   }
   function closeAll() {
+    CymSync.stop();
     try { S.ws?.close(); } catch {} try { S.pc?.close(); } catch {}
     S.ws = null; S.pc = null; if (S.el) { S.el.srcObject = null; }
   }
@@ -162,18 +165,19 @@ const CymBridge = (() => {
   function lost(why) { if (S.state === 'idle') return; S.state = 'error'; S.msg = why; closeAll(); emit(); scheduleRetry(); }
   function openStream(ctx, u, latency) {
     return new Promise((res, rej) => {
-      const ws = new WebSocket(u); ws.binaryType = 'arraybuffer'; S.ws = ws; let ok = false;
+      const ws = new WebSocket(u); ws.binaryType = 'arraybuffer'; S.ws = ws; let ok = false, ready = false, early = [];
       const t = setTimeout(() => { if (!ok) { ws.close(); rej(new Error('timed out')); } }, 5000);
       ws.onmessage = async e => {
         if (typeof e.data === 'string') {
           const m = JSON.parse(e.data);
           if (m.error) { clearTimeout(t); rej(new Error(m.error)); return; }
-          if (m.rate) { const node = await ensureNode(ctx, m.rate, latency); CymAudio.attachExternal(node); ok = true; clearTimeout(t); res(); }
+          if (m.rate) { CymSync.reset('bridge', m.rate); const node = await ensureNode(ctx, m.rate, latency); node.port.postMessage({ reset: true }); for (const f of early) node.port.postMessage(f, [f.buffer]); early = []; ready = true; CymAudio.attachExternal(node); ok = true; clearTimeout(t); res(); }
           return;
         }
-        if (!S.node) return;
         const i16 = new Int16Array(e.data), f = new Float32Array(i16.length);
         for (let i = 0; i < i16.length; i++) f[i] = i16[i] / 32768;
+        CymSync.push(f);   // analyzed now, heard a buffer later
+        if (!ready) { early.push(f); return; }   // the player is still starting: keep these, so no sound is lost
         S.node.port.postMessage(f, [f.buffer]);
       };
       ws.onerror = () => { if (!ok) { clearTimeout(t); rej(new Error('blocked or refused')); } };

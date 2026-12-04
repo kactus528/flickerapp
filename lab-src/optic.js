@@ -48,7 +48,8 @@ const CymSig = (() => {
     // onsets: any, and in the bass (approximate: a bass rise over the last ~0.1 s)
     st.hist.push(S.bass); if (st.hist.length > 7) st.hist.shift();
     st.bassT -= dt; S.onset = F.beat ? 1 : 0; S.bassOnset = 0;
-    if (st.bassT <= 0 && S.bass - Math.min(...st.hist) > 0.18 && S.bass > 0.35) { S.bassOnset = 1; st.bassT = 0.18; }
+    if (F.kick !== undefined) S.bassOnset = F.kick > 0 ? 1 : 0;   // exact kicks from the lookahead timing
+    else if (st.bassT <= 0 && S.bass - Math.min(...st.hist) > 0.18 && S.bass > 0.35) { S.bassOnset = 1; st.bassT = 0.18; }
     // stereo: balance (0 left, 0.5 center, 1 right) and width (how much differs between the channels)
     let l2 = 0, r2 = 0, s2 = 0, m2 = 0;
     if (A?.tdL) for (let i = 0; i < A.tdL.length; i += 2) { const l = A.tdL[i], r = A.tdR[i]; l2 += l * l; r2 += r * r; s2 += (l - r) * (l - r); m2 += (l + r) * (l + r); }

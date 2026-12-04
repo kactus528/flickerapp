@@ -4866,6 +4866,7 @@ const CymAudio = (() => {
     }
     if (fileEl._url) URL.revokeObjectURL(fileEl._url);
     fileEl._url = URL.createObjectURL(file); fileEl.src = fileEl._url; fileEl._name = file.name;
+    CymSync.loadFile(file);   // decoded in the background, so the lookahead timing knows every hit in advance
     return fileEl;
   }
   function fileConnect(on) { if (!fileNode) return; try { fileNode.disconnect(inBus); } catch {} if (on) fileNode.connect(inBus); }
@@ -5089,11 +5090,12 @@ const CymBridge = (() => {
   class BridgePlayer extends AudioWorkletProcessor {
     constructor(o) {
       super(); const p = o.processorOptions; this.cap = 48000 * 2; this.buf = new Float32Array(this.cap * 2);
-      this.w = 0; this.r = 0; this.n = 0; this.frac = 0; this.primed = false; this.target = p.target; this.base = p.srcRate / sampleRate; this.under = 0;
+      this.w = 0; this.r = 0; this.n = 0; this.frac = 0; this.played = 0; this.primed = false; this.target = p.target; this.base = p.srcRate / sampleRate; this.under = 0;
       this.port.onmessage = e => {
         const d = e.data;
         if (d.target) { this.target = d.target; return; }
-        if (this.n + d.length / 2 > this.cap - 128) { const drop = this.n + d.length / 2 - (this.cap - 128); this.r = (this.r + 2 * Math.ceil(drop)) % (this.cap * 2); this.n -= Math.ceil(drop); }
+        if (d.reset) { this.w = this.r = this.n = 0; this.frac = 0; this.played = 0; this.primed = false; return; }
+        if (this.n + d.length / 2 > this.cap - 128) { const drop = this.n + d.length / 2 - (this.cap - 128); this.r = (this.r + 2 * Math.ceil(drop)) % (this.cap * 2); this.n -= Math.ceil(drop); this.played += Math.ceil(drop); }
         for (let i = 0; i < d.length; i++) { this.buf[this.w] = d[i]; this.w = (this.w + 1) % (this.cap * 2); }
         this.n += d.length / 2;
       };
@@ -5107,9 +5109,10 @@ const CymBridge = (() => {
         if (this.n < 2) { if (this.primed) this.under++; this.primed = false; L[i] = R[i] = 0; continue; }   // count dropouts, not samples
         const a = this.r, b = (this.r + 2) % len, f = this.frac;
         L[i] = this.buf[a] + (this.buf[b] - this.buf[a]) * f; R[i] = this.buf[a + 1] + (this.buf[b + 1] - this.buf[a + 1]) * f;
-        this.frac += ratio; while (this.frac >= 1) { this.frac -= 1; this.r = (this.r + 2) % len; this.n--; }
+        this.frac += ratio; while (this.frac >= 1) { this.frac -= 1; this.r = (this.r + 2) % len; this.n--; this.played++; }
       }
       if (currentFrame % 9600 < 128) this.port.postMessage({ fill: this.n, under: this.under });
+      if ((currentFrame & 1023) < 128) this.port.postMessage({ played: this.played + this.frac, t: currentTime + L.length / sampleRate });   // which sample is playing when (for the lookahead timing)
       return true;
     }
   }
@@ -5195,11 +5198,12 @@ const CymBridge = (() => {
     if (!S.node) {
       if (!ensureNode.loaded) { const b = new Blob([WORKLET], { type: 'application/javascript' }), u = URL.createObjectURL(b); await ctx.audioWorklet.addModule(u); ensureNode.loaded = true; }
       S.node = new AudioWorkletNode(ctx, 'bridge-player', { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { srcRate, target: Math.round(srcRate * targetMs / 1000) } });
-      S.node.port.onmessage = e => { S.fill = e.data.fill / srcRate * 1000; S.under = e.data.under; emit(); };
+      S.node.port.onmessage = e => { if (e.data.played !== undefined) { CymSync.anchor(e.data.played, e.data.t); return; } S.fill = e.data.fill / srcRate * 1000; S.under = e.data.under; emit(); };
     }
     return S.node;
   }
   function closeAll() {
+    CymSync.stop();
     try { S.ws?.close(); } catch {} try { S.pc?.close(); } catch {}
     S.ws = null; S.pc = null; if (S.el) { S.el.srcObject = null; }
   }
@@ -5241,18 +5245,19 @@ const CymBridge = (() => {
   function lost(why) { if (S.state === 'idle') return; S.state = 'error'; S.msg = why; closeAll(); emit(); scheduleRetry(); }
   function openStream(ctx, u, latency) {
     return new Promise((res, rej) => {
-      const ws = new WebSocket(u); ws.binaryType = 'arraybuffer'; S.ws = ws; let ok = false;
+      const ws = new WebSocket(u); ws.binaryType = 'arraybuffer'; S.ws = ws; let ok = false, ready = false, early = [];
       const t = setTimeout(() => { if (!ok) { ws.close(); rej(new Error('timed out')); } }, 5000);
       ws.onmessage = async e => {
         if (typeof e.data === 'string') {
           const m = JSON.parse(e.data);
           if (m.error) { clearTimeout(t); rej(new Error(m.error)); return; }
-          if (m.rate) { const node = await ensureNode(ctx, m.rate, latency); CymAudio.attachExternal(node); ok = true; clearTimeout(t); res(); }
+          if (m.rate) { CymSync.reset('bridge', m.rate); const node = await ensureNode(ctx, m.rate, latency); node.port.postMessage({ reset: true }); for (const f of early) node.port.postMessage(f, [f.buffer]); early = []; ready = true; CymAudio.attachExternal(node); ok = true; clearTimeout(t); res(); }
           return;
         }
-        if (!S.node) return;
         const i16 = new Int16Array(e.data), f = new Float32Array(i16.length);
         for (let i = 0; i < i16.length; i++) f[i] = i16[i] / 32768;
+        CymSync.push(f);   // analyzed now, heard a buffer later
+        if (!ready) { early.push(f); return; }   // the player is still starting: keep these, so no sound is lost
         S.node.port.postMessage(f, [f.buffer]);
       };
       ws.onerror = () => { if (!ok) { clearTimeout(t); rej(new Error('blocked or refused')); } };
@@ -5291,6 +5296,235 @@ const CymBridge = (() => {
   function update(o) { if (S.want) Object.assign(S.want, o); }
   function disconnect() { S.want = null; attempt++; clearTimeout(S.rt); closeAll(); CymAudio.attachExternal(null); S.state = 'idle'; S.msg = ''; emit(); }
   return { test, connect, disconnect, update, find, S, on: f => listeners.add(f), PLAIN, SECURE, url };
+})();
+
+// ================= Cymatic Laboratory: lookahead timing (CymSync) =================
+// The PC stream waits in a buffer before it is played, and a loaded song is known in full, so the music can be
+// analyzed BEFORE it is heard. Every hit (kick, snare, hi-hat, any onset) is found at its exact sample, the band
+// levels are kept hop by hop (2.7 ms), and each frame is drawn for the sample you will be hearing when that frame
+// reaches your eyes: the headset's audio output clock gives when a sample leaves the speakers, and the display
+// delay plus your own fine-tuning give when the frame is seen. The heavy spectrum is taken from a window centered
+// on that moment, so it no longer trails the sound either.
+const CymSync = (() => {
+  const H = 128, RING = 1 << 18, HOPS = 1 << 13, NB = 6;   // hop 2.7 ms; ~5.5 s of samples; ~22 s of hops
+  const FN = 4096;                                          // spectrum window (85 ms, centered on the moment heard)
+  const CUT = [140, 450, 1500, 6000];                       // band edges: bass | low mids | mids | highs | air
+  const S = { mode: 'off', rate: 48000, lead: 0, outLat: 0, heard: 0, avail: 0, kicks: 0, basses: 0, snares: 0, hats: 0, onsets: 0, file: null, decoding: false };
+  const P = { visOnly: false };
+  let ring = new Float32Array(RING), whole = null, wr = 0, an = 0, anc = null, arr = null, prevHeard = null, fileClock = null;
+  const hop = Array.from({ length: NB }, () => new Float32Array(HOPS).fill(-140));   // per-hop energy (dB) by band
+  let z1 = new Float64Array(4), z2 = new Float64Array(4), coef = [];
+  const st = { pk: new Float32Array(NB).fill(-60), last: { kick: -1e12, snare: -1e12, hat: -1e12, onset: -1e12 } };
+  let events = [];
+
+  function reset(mode, rate) {
+    S.mode = mode; S.rate = rate || S.rate; wr = 0; an = 0; anc = null; arr = null; prevHeard = null; fileClock = null; events = [];
+    z1.fill(0); z2.fill(0); hop.forEach(h => h.fill(-140)); st.pk.fill(-60); for (const k in st.last) st.last[k] = -1e12;
+    coef = CUT.map(fc => 1 - Math.exp(-2 * Math.PI * fc / S.rate));
+    S.kicks = S.basses = S.snares = S.hats = S.onsets = 0;
+  }
+  // ---------- input ----------
+  // bridge: interleaved stereo float frames, as they arrive (before the jitter buffer)
+  function push(f) {
+    if (S.mode !== 'bridge') return;
+    for (let i = 0; i + 1 < f.length; i += 2) ring[(wr++) & (RING - 1)] = 0.5 * (f[i] + f[i + 1]);
+    arr = { idx: wr, perf: performance.now() };
+    analyzeTo(wr);
+  }
+  // bridge: the player reports which sample it is reading at which audio-clock time
+  function anchor(played, t) { if (S.mode === 'bridge') anc = { P: played, T: t }; }
+  // file: decode the whole song once, so every hit is known ahead
+  async function loadFile(file) {
+    const ctx = CymAudio.ctx; if (!ctx || !file) return;
+    S.decoding = true; S.file = null; whole = null; if (S.mode === 'file') S.mode = 'off';
+    try {
+      const buf = await ctx.decodeAudioData(await file.arrayBuffer());
+      const n = buf.length, m = new Float32Array(n), ch = buf.numberOfChannels;
+      for (let c = 0; c < ch; c++) { const d = buf.getChannelData(c); for (let i = 0; i < n; i++) m[i] += d[i] / ch; }
+      whole = m; whole.rate = buf.sampleRate; S.file = file.name; reset('file', buf.sampleRate);
+    } catch (e) { S.file = null; whole = null; }
+    S.decoding = false;
+  }
+  const sample = i => S.mode === 'file' ? (i < whole.length ? whole[i] : 0) : ring[i & (RING - 1)];
+
+  // ---------- analysis: filter bank energies per hop, and hit detection ----------
+  function analyzeTo(end) {
+    const c0 = coef[0], c1 = coef[1], c2 = coef[2], c3 = coef[3];
+    while (an + H <= end) {
+      let e0 = 0, e1 = 0, e2 = 0, e3 = 0, e4 = 0, e5 = 0;
+      for (let i = an; i < an + H; i++) {
+        const x = sample(i);
+        z1[0] += c0 * (x - z1[0]); z2[0] += c0 * (z1[0] - z2[0]);
+        z1[1] += c1 * (x - z1[1]); z2[1] += c1 * (z1[1] - z2[1]);
+        z1[2] += c2 * (x - z1[2]); z2[2] += c2 * (z1[2] - z2[2]);
+        z1[3] += c3 * (x - z1[3]); z2[3] += c3 * (z1[3] - z2[3]);
+        const b0 = z2[0], b1 = z2[1] - z2[0], b2 = z2[2] - z2[1], b3 = z2[3] - z2[2], b5 = x - z2[3];
+        e0 += b0 * b0; e1 += b1 * b1; e2 += b2 * b2; e3 += b3 * b3; e4 += x * x; e5 += b5 * b5;
+      }
+      const h = an / H, j = h & (HOPS - 1);
+      hop[0][j] = db(e0); hop[1][j] = db(e1); hop[2][j] = db(e2); hop[3][j] = db(e3); hop[4][j] = db(e4); hop[5][j] = db(e5);
+      detect(h);
+      an += H;
+    }
+  }
+  const db = e => 10 * Math.log10(e / H + 1e-14);
+  const pw = d => Math.pow(10, d / 10);
+  // mean energy (dB) of hops a..b (inclusive) in one band
+  function mean(b, a, z) { let s = 0, n = 0; for (let h = Math.max(0, a); h <= z; h++) { s += pw(hop[b][h & (HOPS - 1)]); n++; } return n ? 10 * Math.log10(s / n + 1e-14) : -140; }
+  // A hit is a sudden rise: the last few milliseconds against the tens of milliseconds just before, in a band that
+  // is loud enough (within 30 dB of its recent peak). Each kind has its own band, threshold and refractory time.
+  const KINDS = [
+    { k: 'kick', b: 0, now: 4, base: [26, 10], thr: 6.5, gap: 0.11 },     // bass below 140 Hz, 11 ms against 27-70 ms before
+    { k: 'snare', b: 3, now: 2, base: [18, 6], thr: 8, gap: 0.12 },       // 1.5-6 kHz crack
+    { k: 'hat', b: 5, now: 2, base: [14, 4], thr: 9, gap: 0.06 },         // above 6 kHz
+    { k: 'onset', b: 4, now: 2, base: [18, 6], thr: 6, gap: 0.08 },       // anything, the whole band
+  ];
+  function detect(h) {
+    const decay = 6 * H / S.rate;   // the recent peak falls 6 dB a second
+    for (let b = 0; b < NB; b++) st.pk[b] = Math.max(hop[b][h & (HOPS - 1)], st.pk[b] - decay);
+    if (h < 32) return;
+    let hit = 0; const now = [];
+    for (const K of KINDS) {
+      const ln = mean(K.b, h - K.now + 1, h), base = mean(K.b, h - K.base[0], h - K.base[1]), rise = ln - base;
+      const loud = ln > st.pk[K.b] - 30 && ln > -72;
+      let idx = h * H + H / 2;   // the rise starts in the first recent hop that jumps clear of the level before it
+      for (let k = h - K.now - 1; k <= h; k++) if (hop[K.b][k & (HOPS - 1)] > base + K.thr * 0.5) { idx = k * H + H / 2; break; }
+      if (loud && rise > K.thr && idx - st.last[K.k] > K.gap * S.rate) {
+        const s = Math.max(0.15, Math.min(1, (rise - K.thr) / 12 + 0.35));
+        st.last[K.k] = idx; events.push({ idx, k: K.k, s }); if (K.k !== 'onset') now.push(idx); hit = Math.max(hit, s);   // 'kick' = any sharp low-end hit (kick drum or punchy bass note)
+      }
+    }
+    // kicks and snares are onsets too
+    if (hit && st.last.onset < h * H - 0.08 * S.rate) { const i0 = now.length ? Math.min(...now) : h * H; st.last.onset = i0; events.push({ idx: i0, k: 'onset', s: hit }); }
+    if (events.length > 600) events = events.slice(-300);
+  }
+
+  // ---------- clocks ----------
+  // the stream sample heard at performance time perfT (ms)
+  // Which audio-clock time is leaving the speakers at a given performance time. The browser's timestamps can be
+  // coarse or jumpy, so they are followed with a steady line (real time) that is nudged toward each reading.
+  let clk = null;
+  function ctxAt(ctx, perfT) {
+    const ts = ctx.getOutputTimestamp ? ctx.getOutputTimestamp() : null;
+    let c, p;
+    if (ts && ts.performanceTime > 0 && ts.contextTime > 0) { c = ts.contextTime; p = ts.performanceTime; S.outLat = Math.max(0, (ctx.currentTime - c) * 1000); }
+    else { S.outLat = ((ctx.outputLatency || 0) + (ctx.baseLatency || 0)) * 1000; c = ctx.currentTime - S.outLat / 1000; p = performance.now(); }
+    const off = c - p / 1000;
+    if (!clk || Math.abs(off - clk.off) > 0.05 || clk.ctx !== ctx) clk = { off, ctx }; else if (p !== clk.p) clk.off += (off - clk.off) * 0.03;
+    clk.p = p;
+    return perfT / 1000 + clk.off;
+  }
+  function heardAt(perfT) {
+    const ctx = CymAudio.ctx; if (!ctx) return null;
+    if (S.mode === 'bridge') {
+      if (P.visOnly) { if (!arr) return null; ctxAt(ctx, perfT); return arr.idx + (perfT - arr.perf - 25) * S.rate / 1000; }   // heard on the PC: as fresh as it gets
+      if (!anc) return null;
+      return anc.P + (ctxAt(ctx, perfT) - anc.T) * S.rate;
+    }
+    if (S.mode === 'file') {
+      const el = CymAudio.file; if (!el || !whole) return null;
+      const now = performance.now(), ct = el.currentTime;
+      ctxAt(ctx, now);
+      if (el.paused) { fileClock = null; return ct * S.rate; }
+      // currentTime moves in small steps: follow it with a steady clock that is nudged toward it
+      let est = fileClock ? fileClock.pos + (now - fileClock.perf) / 1000 * el.playbackRate : ct;
+      if (!fileClock || Math.abs(est - ct) > 0.08) est = ct; else est += (ct - est) * 0.05;
+      fileClock = { pos: est, perf: now };
+      return (est + (perfT - now) / 1000 - S.outLat / 1000) * S.rate;
+    }
+    return null;
+  }
+
+  // ---------- the spectrum, centered on the moment heard ----------
+  const win = new Float32Array(FN).map((_, i) => 0.42 - 0.5 * Math.cos(2 * Math.PI * i / FN) + 0.08 * Math.cos(4 * Math.PI * i / FN));   // Blackman, like the AnalyserNode
+  const re = new Float32Array(FN), im = new Float32Array(FN), mag = new Float32Array(FN / 2);
+  const rev = new Uint32Array(FN); { const bits = Math.log2(FN); for (let i = 0; i < FN; i++) { let r = 0; for (let b = 0; b < bits; b++) r |= ((i >> b) & 1) << (bits - 1 - b); rev[i] = r; } }
+  const cosT = new Float32Array(FN / 2).map((_, i) => Math.cos(2 * Math.PI * i / FN)), sinT = new Float32Array(FN / 2).map((_, i) => -Math.sin(2 * Math.PI * i / FN));
+  function spectrum(center, avail) {
+    let s0 = Math.round(center - FN / 2); if (s0 + FN > avail) s0 = avail - FN;   // short of lookahead: the newest window
+    for (let i = 0; i < FN; i++) { const x = s0 + i >= 0 ? sample(s0 + i) : 0; re[rev[i]] = x * win[i]; im[rev[i]] = 0; }
+    for (let size = 2; size <= FN; size <<= 1) {
+      const half = size >> 1, step = FN / size;
+      for (let i = 0; i < FN; i += size) for (let j = 0; j < half; j++) {
+        const k = j * step, wr_ = cosT[k], wi = sinT[k], a = i + j, b = a + half;
+        const tr = re[b] * wr_ - im[b] * wi, ti = re[b] * wi + im[b] * wr_;
+        re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
+      }
+    }
+    for (let k = 0; k < FN / 2; k++) mag[k] = 20 * Math.log10(Math.hypot(re[k], im[k]) / FN + 1e-12);
+    return mag;
+  }
+  let fineIdx = null, specIdx = null;
+  function bandsFor(rate) {
+    const hz = rate / FN, fi = [], si = [];
+    for (let b = 0; b < 256; b++) { const f1 = 30 * Math.pow(16000 / 30, b / 256), f2 = 30 * Math.pow(16000 / 30, (b + 1) / 256), i1 = Math.max(1, Math.round(f1 / hz)); fi.push([i1, Math.max(i1, Math.min(FN / 2 - 1, Math.round(f2 / hz)))]); }
+    for (let b = 0; b < 64; b++) { const f1 = 40 * Math.pow(200, b / 64), f2 = 40 * Math.pow(200, (b + 1) / 64); si.push([Math.max(1, Math.floor(f1 / hz)), Math.min(FN / 2 - 1, Math.ceil(f2 / hz))]); }
+    fineIdx = fi; specIdx = si; bandsFor.rate = rate;
+  }
+
+  // ---------- each frame ----------
+  // perfT: when the frame being drawn will be seen. Writes the frame's view of the music into A; false if unavailable.
+  const ENV_W = [8, 4, 2, 2];   // band level windows in hops (the bass needs a full cycle: 21 ms)
+  function apply(A, perfT) {
+    if (S.mode === 'off') return false;
+    let h = heardAt(perfT); if (h == null || !isFinite(h)) return false;
+    if (S.mode === 'file') {
+      // a seek or a loop: start the analysis again just before the new position
+      if (prevHeard != null && (h < prevHeard - S.rate * 0.05 || h > an + S.rate)) { reset('file', whole.rate); an = Math.max(0, Math.floor(h / H) * H - 32 * H); }
+      analyzeTo(Math.min(whole.length, Math.floor(h + S.rate * 0.4)));
+    }
+    const avail = S.mode === 'file' ? Math.min(whole.length, an) : an;
+    h = Math.max(0, Math.min(h, avail - 1)); S.heard = h; S.avail = avail; S.lead = (avail - h) / S.rate * 1000;
+    const p0 = prevHeard == null || h - prevHeard > S.rate * 0.25 || h < prevHeard ? h - 1 : prevHeard;
+    prevHeard = h;
+    // the hits that reach your ears by this frame
+    const got = { kick: 0, bass: 0, snare: 0, hat: 0, onset: 0 };
+    for (const ev of events) if (ev.idx > p0 && ev.idx <= h) { got[ev.k] = Math.max(got[ev.k], ev.s); S[ev.k === 'hat' ? 'hats' : ev.k === 'bass' ? 'basses' : ev.k + 's']++; }
+    events = events.filter(ev => ev.idx > h - 2 * S.rate);
+    // band levels: the loudest moment since the last frame, so short hits are never skipped
+    const h1 = Math.floor(h / H) - 1, h0 = Math.min(h1, Math.floor(p0 / H));
+    A.bandDb = ENV_W.map((w, b) => { let m = -140; for (let k = h0; k <= h1; k++) m = Math.max(m, mean(b, k - w + 1, k)); return m; });
+    // spectrum
+    if (bandsFor.rate !== S.rate) bandsFor(S.rate);
+    const M = spectrum(h, avail);
+    if (!A.fine) A.fine = new Float32Array(256);
+    for (let b = 0; b < 256; b++) { const [i1, i2] = fineIdx[b]; let m = -200; for (let i = i1; i <= i2; i++) m = Math.max(m, M[i]); A.fine[b] = m; }
+    if (!A.spec) A.spec = new Float32Array(64);
+    for (let b = 0; b < 64; b++) { const [i1, i2] = specIdx[b]; let m = -200; for (let i = i1; i <= i2; i++) m = Math.max(m, M[i]); A.spec[b] = Math.max(0, Math.min(1, (m + 95) / 70)); }
+    const any = Math.max(got.onset, got.kick, got.bass, got.snare);
+    A.transient = any > 0; if (any > 0) { A.transientAt = performance.now(); A.punch = 2 + any * 4; }
+    A.sync = got;
+    return true;
+  }
+
+  // ---------- timing test: ticks through the speakers, a pulse in the picture ----------
+  // The ticks are scheduled on the audio clock; the pulse is shown for the moment each tick leaves the speakers,
+  // through the same clocks as the music, so lining them up tunes everything at once.
+  const T = { on: false, next: 0, ticks: [] };
+  function testTick() {
+    const ctx = CymAudio.ctx; if (!T.on || !ctx) return;
+    if (!T.next || T.next < ctx.currentTime) T.next = ctx.currentTime + 0.15;
+    while (T.next < ctx.currentTime + 0.3) {
+      const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = 1500; o.connect(g); g.connect(ctx.destination);
+      g.gain.setValueAtTime(0, T.next); g.gain.linearRampToValueAtTime(0.35, T.next + 0.001); g.gain.exponentialRampToValueAtTime(0.001, T.next + 0.04);
+      o.start(T.next); o.stop(T.next + 0.05); T.ticks.push(T.next); T.next += 0.5;
+    }
+    T.ticks = T.ticks.filter(t => t > ctx.currentTime - 1);
+  }
+  // 1 while the frame seen at perfT coincides with a tick (70 ms), else 0
+  function testPulse(perfT) {
+    const ctx = CymAudio.ctx; if (!T.on || !ctx) return 0; testTick();
+    const tau = ctxAt(ctx, perfT);
+    return T.ticks.some(t => tau >= t && tau < t + 0.07) ? 1 : 0;
+  }
+  function test(on) { T.on = on; T.next = 0; T.ticks = []; }
+
+  // follow the sound source: a loaded song, the PC stream (switched on by the bridge itself), or nothing
+  function follow(src) {
+    if (src === 'file') { if (whole && S.mode !== 'file') reset('file', whole.rate); else if (!whole && S.mode === 'file') reset('off'); }
+    else if (src !== 'bridge' && S.mode !== 'off') reset('off');
+  }
+  return { S, P, get _events() { return events; }, reset, push, anchor, loadFile, apply, follow, test, testPulse, get testing() { return T.on; }, stop() { if (S.mode === 'bridge') reset('off'); } };
 })();
 
 // ================= Cymatic Laboratory: WebGL2 helpers and small matrix math =================
@@ -7786,13 +8020,14 @@ const CymVis = (() => {
       const H = this.hist || (this.hist = []); H.push(e.slice()); if (H.length > 7) H.shift();
       const lo = k => Math.min(...H.map(x => x[k])), dB = e[0] - lo(0), dHi = Math.max(e[2] - lo(2), e[3] - lo(3));
       // kick: an outward wave
-      const isKick = F.beat && (dB > 0.08 || dB >= dHi);
+      const exact = F.kick !== undefined;   // lookahead timing: kicks, snares and hi-hats found at their exact samples
+      const isKick = exact ? F.kick > 0 : F.beat && (dB > 0.08 || dB >= dHi);
       if (isKick && on('kick')) { this.pul.push({ r: 0.02, a: Math.min(1, 0.4 + (F.punch || 3) / 6) * amt('kick') }); if (this.pul.length > 6) this.pul.shift(); }
       for (const q of this.pul) { q.r += dt * 0.45 * spd('kick', 1); q.a *= Math.exp(-dt / 1.4); }
       this.pul = this.pul.filter(q => q.r < 1.2 && q.a > 0.02);
       // snare: a ripple that displaces the branches as it passes
       this.snT -= dt;
-      if (on('snare') && this.snT <= 0 && ((F.beat && !isKick && dHi > 0.12) || (dHi > 0.4 && dB < 0.1))) { this.snT = 0.2; this.rip.push({ r: 0.05, a: amt('snare') }); if (this.rip.length > 4) this.rip.shift(); }
+      if (on('snare') && this.snT <= 0 && (exact ? F.snare > 0 : (F.beat && !isKick && dHi > 0.12) || (dHi > 0.4 && dB < 0.1))) { this.snT = 0.2; this.rip.push({ r: 0.05, a: amt('snare') }); if (this.rip.length > 4) this.rip.shift(); }
       for (const q of this.rip) { q.r += dt * 0.6 * spd('snare', 1); q.a *= Math.exp(-dt / 0.6); }
       this.rip = this.rip.filter(q => q.r < 1.2 && q.a > 0.02);
       // sub-bass: a spring that sub-bass pushes and that swings back (speed = how stiff)
@@ -7802,7 +8037,7 @@ const CymVis = (() => {
       const kk = Math.pow(2 * Math.PI * 0.9 * spd('sub', 1), 2), force = on('sub') ? Math.max(0, sub - this.subAvg) * 4 * amt('sub') * kk * 0.5 : 0;
       this.wv += (force - kk * this.wx - 2 * 0.35 * Math.sqrt(kk) * this.wv) * dt; this.wx += this.wv * dt;
       // hi-hats: shimmer from the rise of the top band, fading quickly
-      this.shim = Math.min(1, Math.max(on('hats') ? Math.max(0, e[3] - lo(3)) * 2.5 * amt('hats') : 0, this.shim * Math.exp(-dt / (0.12 * spd('hats', 1)))));
+      this.shim = Math.min(1, Math.max(on('hats') ? (exact ? (F.hat || 0) * 0.9 : Math.max(0, e[3] - lo(3)) * 2.5) * amt('hats') : 0, this.shim * Math.exp(-dt / (0.12 * spd('hats', 1)))));
       // currents: three bands, three color waves at their own speeds and directions
       const bands = [e[1], e[2], (spec[44] + spec[48] + spec[52]) / 3 || e[3]], dir = [1, -1, 1];
       this.harm.forEach((h, b) => { h.a += ((on('currents') ? bands[b] * amt('currents') : 0) - h.a) * (1 - Math.exp(-dt / 0.25)); h.ph += dt * dir[b] * (0.12 + h.a * 0.5) * spd('currents', 1); });
@@ -8101,7 +8336,8 @@ const CymSig = (() => {
     // onsets: any, and in the bass (approximate: a bass rise over the last ~0.1 s)
     st.hist.push(S.bass); if (st.hist.length > 7) st.hist.shift();
     st.bassT -= dt; S.onset = F.beat ? 1 : 0; S.bassOnset = 0;
-    if (st.bassT <= 0 && S.bass - Math.min(...st.hist) > 0.18 && S.bass > 0.35) { S.bassOnset = 1; st.bassT = 0.18; }
+    if (F.kick !== undefined) S.bassOnset = F.kick > 0 ? 1 : 0;   // exact kicks from the lookahead timing
+    else if (st.bassT <= 0 && S.bass - Math.min(...st.hist) > 0.18 && S.bass > 0.35) { S.bassOnset = 1; st.bassT = 0.18; }
     // stereo: balance (0 left, 0.5 center, 1 right) and width (how much differs between the channels)
     let l2 = 0, r2 = 0, s2 = 0, m2 = 0;
     if (A?.tdL) for (let i = 0; i < A.tdL.length; i += 2) { const l = A.tdL[i], r = A.tdR[i]; l2 += l * l; r2 += r * r; s2 += (l - r) * (l - r); m2 += (l + r) * (l + r); }
@@ -8995,6 +9231,7 @@ const CymLab = (() => {
     optic: CymOptDefs.DEF(),
     sig: { gain: 0, floor: -200, range: 40, curve: 1, att: 15, rel: 220, min: 0, max: 1, sens: 1, norm: true },
     clock: { mode: 'auto', bpm: 120, mult: 1, nudge: 0 },
+    sync: { on: true, offset: 0 },
     spark: { on: false, assign: 'random', range: 30, gain: 1 }
   };
   const clone = o => JSON.parse(JSON.stringify(o));
@@ -9004,6 +9241,7 @@ const CymLab = (() => {
   const merge = (a, b) => { for (const k in b) { if (b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && a[k] && typeof a[k] === 'object') merge(a[k], b[k]); else a[k] = b[k]; } return a; };
   const L = merge(clone(DEF), store.get('gf-cym-last') || {});
   // the PC connection is kept on its own, so presets and resets never forget it
+  const SYNCABLE = () => L.audio.source === 'file' || L.audio.source === 'bridge';
   const BR_KEYS = ['bridgeAddr', 'bridgeCode', 'bridgeRoute', 'bridgeTransport', 'bridgeLatency', 'bridgeVisOnly', 'bridgeVol'];
   const brKeep = () => Object.fromEntries(BR_KEYS.map(k => [k, L.audio[k]]));
   Object.assign(L.audio, Object.fromEntries(Object.entries(store.get('gf-bridge') || {}).filter(([k, v]) => BR_KEYS.includes(k) && v !== undefined && v !== '')));
@@ -9122,9 +9360,9 @@ const CymLab = (() => {
     // Your own sound wins: while a song (or the microphone) is playing, presets change the scene and keep the audio.
     const keepAudio = L.audio.source !== 'gen' ? clone(L.audio) : null;
     const keepChroma = p.cfg.chroma ? null : clone(L.chroma);   // your colors stay unless the preset brings its own
-    const keepBr = brKeep();
+    const keepBr = brKeep(), keepSync = clone(L.sync);
     Object.assign(L, merge(clone(DEF), clone(p.cfg)));
-    Object.assign(L.audio, keepBr);
+    Object.assign(L.audio, keepBr); L.sync = keepSync;   // your connection and timing belong to you, not the preset
     L.perf = keepPerf; L.flick.on = keepFlick.on; if (keepChroma) L.chroma = keepChroma;
     if (keepAudio) for (const k of ['source', 'sens', 'gateDb', 'lo', 'hi', 'smooth', 'taps']) L.audio[k] = keepAudio[k];
     if (p.cfg.liquid?.fluid) setFluid(p.cfg.liquid.fluid, true);
@@ -9242,6 +9480,13 @@ const CymLab = (() => {
   // ---------- one simulation frame ----------
   function simFrame(now, dt, refresh) {
     const A = CymAudio.analyze(now), src = L.audio.source, speed = live.paused ? 0 : L.view.speed;
+    // Lookahead timing: the frame is drawn for the sound you'll hear when it is seen (about two frames from now in
+    // the headset, plus your fine-tuning), from music that was analyzed before it was played.
+    CymSync.follow(src); CymSync.P.visOnly = !!L.audio.bridgeVisOnly;
+    const seenAt = now + (xrMode ? 2 : 1.5) * 1000 / (refresh || 60) + (L.sync.offset || 0);
+    live.synced = !!L.sync.on && (src === 'file' || src === 'bridge') && CymSync.apply(A, seenAt);
+    if (!live.synced) A.sync = null;
+    live.testPulse = CymSync.testing ? CymSync.testPulse(seenAt) : 0;
     // Meditation: sweeps move the generator, breath shapes the drive.
     let breath = 1;
     // Frequency movement runs whenever it's set (presets use it too); breath and the timer belong to meditation.
@@ -9357,9 +9602,10 @@ const CymLab = (() => {
     const e = db.map((d, i) => {
       live.bpk[i] = Math.max(d, live.bpk[i] - 4 * dt);
       const v = A.active || src === 'gen' ? Math.max(0, Math.min(1, (d - (live.bpk[i] - 30)) / 30)) : 0;
-      live.be[i] += (v - live.be[i]) * Math.min(1, dt * (v > live.be[i] ? 14 : 4)); return live.be[i];
+      live.be[i] += (v - live.be[i]) * Math.min(1, v > live.be[i] ? (live.synced ? 1 : dt * 14) : dt * 4); return live.be[i];   // in sync, a hit lands at full strength on its frame
     });
-    return { e, level: Math.min(1, live.level || 0), punch: A.punch || 0, beat: src !== 'gen' && !!A.transient && L.audio.taps !== false, hue: live.hue, tdL: A.tdL, tdR: A.tdR, rate: A.rate || 48000, spec: A.spec, t: performance.now() / 1000 };
+    return { e, level: Math.min(1, live.level || 0), punch: A.punch || 0, beat: src !== 'gen' && !!A.transient && L.audio.taps !== false, hue: live.hue, tdL: A.tdL, tdR: A.tdR, rate: A.rate || 48000, spec: A.spec, t: performance.now() / 1000,
+      ...(A.sync ? { kick: A.sync.kick, snare: A.sync.snare, hat: A.sync.hat } : {}) };   // exact hits (lookahead timing only)
   }
   const hexC = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
   function measure() {
@@ -9390,6 +9636,7 @@ const CymLab = (() => {
     }
     flickFrame++;
     if (live.medOn && L.med.breath) mul *= 0.85 + 0.15 * (live.breath ?? 1);
+    if (CymSync.testing) mul *= live.testPulse ? 1 : 0.4;   // timing test: the picture brightens with each tick
     if (live.ended) mul *= Math.max(0.15, 1 - (performance.now() - live.fadeOut) / 8000);
     return { mul, local, localMul };
   }
@@ -9479,6 +9726,9 @@ const CymLab = (() => {
       r.innerHTML = parts.filter(Boolean).join(' · ');
     }
     if (d) { d.hidden = !L.perf.diag; if (L.perf.diag) d.textContent = `${live.fps.toFixed(0)} fps · ${live.ftime.toFixed(1)} ms · quality ${qi} · grid ${grid ? grid.N : '-'} · steps/frame ${live.steps} · ${fit ? (fit.stepsPerSec | 0) + ' steps/s' : ''}${live.flickHz ? ' · flicker ' + live.flickHz.toFixed(1) + ' Hz' : ''}`; }
+    const si = $('#cySyncInfo'); if (si && si.offsetParent) { const Y = CymSync.S;
+      si.textContent = live.synced ? `In sync: ${Math.round(Y.lead)} ms of lookahead · speaker delay ${Math.round(Y.outLat)} ms · hits so far: ${Y.kicks} kicks, ${Y.snares} snares, ${Y.hats} hi-hats` + (Y.lead < 45 && !L.audio.bridgeVisOnly ? ' · a bigger buffer gives the spectrum more room' : '')
+        : CymSync.S.decoding ? 'Reading the song…' : L.audio.source === 'bridge' && L.audio.bridgeTransport === 'webrtc' ? 'Precise timing needs the Stream (48 kHz) transport.' : 'Waiting for sound…'; }
     const bn = $('#cyBpm'); if (bn && !bn.closest('.row').hidden) { const S = CymChroma.S; bn.textContent = S.bpm ? `Tempo ${Math.round(S.bpm)} BPM, one cycle every ${L.chroma.flow.sync} beat${L.chroma.flow.sync > 1 ? 's' : ''}${S.fRate >= 1.2 ? ' (slowed to the speed limit)' : ''}.` : 'Listening for a beat… until one is found, the flow speed above is used.'; }
     if (xrMode) drawHud();
   }
@@ -9767,6 +10017,10 @@ const CymLab = (() => {
   }
   function panelOptions() {   // one or two extra controls that suit what is showing
     const o = [], step = (list, cur) => list[(list.indexOf(cur) + 1) % list.length];
+    if (CymSync.testing) {   // timing test: nudge the visuals earlier or later against the ticks
+      const nud = d => () => { L.sync.offset = Math.max(-150, Math.min(150, (L.sync.offset || 0) + d)); changed('sync.offset'); toastVR('Timing ' + (L.sync.offset > 0 ? '+' : '') + L.sync.offset + ' ms'); };
+      return [{ label: '‹ Earlier 5 ms', act: nud(-5) }, { label: `Later 5 ms › (${L.sync.offset > 0 ? '+' : ''}${L.sync.offset || 0})`, act: nud(5) }];
+    }
     if (L.env === 'volume') o.push({ label: 'Shape: ' + VSHAPES.find(s => s[0] === L.volume.shape)?.[1], act: () => { const i = VSHAPES.findIndex(s => s[0] === L.volume.shape); L.volume.shape = VSHAPES[(i + 1) % VSHAPES.length][0]; changed('volume.shape'); } });
     if (L.env === 'vector' || L.env === 'odyssey') { const t = L[L.env].travel || 0; o.push({ label: 'Travel: ' + (t ? ['', 'slow', 'medium', 'fast'][Math.max(1, TRAVEL.findIndex(v => v >= t - 0.01))] : 'off'), act: () => { const i = TRAVEL.findIndex(v => v >= t - 0.01); L[L.env].travel = TRAVEL[(Math.max(0, i) + 1) % TRAVEL.length]; changed(L.env + '.travel'); } }); }
     if (L.env === 'optic') o.push({ label: 'Discover new', act: () => toastVR(opticDiscover()) });
@@ -9816,6 +10070,7 @@ const CymLab = (() => {
       ['New palette', () => { CymChroma.randomize(C); C.on = true; changed('chroma.custom'); toastVR('New palette'); }],
       ['Color mode', () => { vr.color = true; if (!C.on) C.on = true; changed('chroma.on'); toastVR('Color mode'); }],
       ...(L.audio.source === 'bridge' && CymBridge.S.state !== 'live' ? [['Find my PC', () => bridgeFind()]] : []),
+      [CymSync.testing ? 'End test' : 'Timing test', () => { CymSync.test(!CymSync.testing); toastVR(CymSync.testing ? 'Line the brightening up with the ticks' : 'Timing saved'); }],
       [L.flick.on ? 'Flicker off' : 'No flicker', () => { live.flickStopped = true; L.flick.on = false; changed('flick.on'); toastVR('Flicker off'); }, !L.flick.on],
     ], qw = (W - 32 - 8 * (q.length - 1)) / q.length;
     q.forEach(([l, a, off], k) => btn(16 + k * (qw + 8), 538, qw, 58, l, a, { off, size: 24 }));
@@ -10106,6 +10361,10 @@ const CymLab = (() => {
       { s: 'audio.bridgeLatency', l: 'Buffer (stream)', min: 30, max: 400, step: 5, f: 'ms', when: () => L.audio.source === 'bridge' && L.audio.bridgeTransport === 'stream', note: 'Smaller reacts sooner; larger rides out Wi-Fi hiccups.' },
       { t: 'audio.bridgeVisOnly', l: 'Visualize only (don\'t play it in the headset)', when: () => L.audio.source === 'bridge' },
       { s: 'audio.bridgeVol', l: 'Headset volume', min: 0, max: 1.5, step: 0.01, f: 'pct', when: () => L.audio.source === 'bridge' && !L.audio.bridgeVisOnly },
+      { t: 'sync.on', l: 'Precise timing (lookahead)', when: SYNCABLE, note: 'The music is analyzed before you hear it, and every hit is shown on the frame where its sound reaches you. Works with the PC stream and loaded songs.' },
+      { s: 'sync.offset', l: 'Fine-tune timing', min: -150, max: 150, step: 1, f: 'ms', when: () => SYNCABLE() && L.sync.on, note: 'Higher shows the visuals later. Use the timing test: line the brightening up with the ticks.' },
+      { btn: 'Timing test (ticks)', act: () => { CymSync.test(!CymSync.testing); toast(CymSync.testing ? 'Ticks twice a second: the picture brightens with each one. Adjust the fine-tuning until they line up, then press again.' : 'Timing test off'); }, when: () => SYNCABLE() && L.sync.on },
+      { html: '<p class="note" id="cySyncInfo"></p>', when: () => SYNCABLE() && L.sync.on },
       { html: '<p class="note" id="cyMicNote"></p>' },
       { s: 'audio.pitch', l: 'Tone', min: 30, max: 2000, step: 0.1, f: 'hz', log: true, when: () => L.audio.source === 'gen' },
       { c: 'audio.gmode', l: 'Second tone', o: [['single', 'None'], ['mono', 'Both ears'], ['bin', 'Binaural'], ['iso', 'Isochronic']], when: () => L.audio.source === 'gen', note: 'The app\'s own tone engine. Binaural puts the second tone in the other ear.' },

@@ -32,6 +32,7 @@ const CymLab = (() => {
     optic: CymOptDefs.DEF(),
     sig: { gain: 0, floor: -200, range: 40, curve: 1, att: 15, rel: 220, min: 0, max: 1, sens: 1, norm: true },
     clock: { mode: 'auto', bpm: 120, mult: 1, nudge: 0 },
+    sync: { on: true, offset: 0 },
     spark: { on: false, assign: 'random', range: 30, gain: 1 }
   };
   const clone = o => JSON.parse(JSON.stringify(o));
@@ -41,6 +42,7 @@ const CymLab = (() => {
   const merge = (a, b) => { for (const k in b) { if (b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && a[k] && typeof a[k] === 'object') merge(a[k], b[k]); else a[k] = b[k]; } return a; };
   const L = merge(clone(DEF), store.get('gf-cym-last') || {});
   // the PC connection is kept on its own, so presets and resets never forget it
+  const SYNCABLE = () => L.audio.source === 'file' || L.audio.source === 'bridge';
   const BR_KEYS = ['bridgeAddr', 'bridgeCode', 'bridgeRoute', 'bridgeTransport', 'bridgeLatency', 'bridgeVisOnly', 'bridgeVol'];
   const brKeep = () => Object.fromEntries(BR_KEYS.map(k => [k, L.audio[k]]));
   Object.assign(L.audio, Object.fromEntries(Object.entries(store.get('gf-bridge') || {}).filter(([k, v]) => BR_KEYS.includes(k) && v !== undefined && v !== '')));
@@ -159,9 +161,9 @@ const CymLab = (() => {
     // Your own sound wins: while a song (or the microphone) is playing, presets change the scene and keep the audio.
     const keepAudio = L.audio.source !== 'gen' ? clone(L.audio) : null;
     const keepChroma = p.cfg.chroma ? null : clone(L.chroma);   // your colors stay unless the preset brings its own
-    const keepBr = brKeep();
+    const keepBr = brKeep(), keepSync = clone(L.sync);
     Object.assign(L, merge(clone(DEF), clone(p.cfg)));
-    Object.assign(L.audio, keepBr);
+    Object.assign(L.audio, keepBr); L.sync = keepSync;   // your connection and timing belong to you, not the preset
     L.perf = keepPerf; L.flick.on = keepFlick.on; if (keepChroma) L.chroma = keepChroma;
     if (keepAudio) for (const k of ['source', 'sens', 'gateDb', 'lo', 'hi', 'smooth', 'taps']) L.audio[k] = keepAudio[k];
     if (p.cfg.liquid?.fluid) setFluid(p.cfg.liquid.fluid, true);
@@ -279,6 +281,13 @@ const CymLab = (() => {
   // ---------- one simulation frame ----------
   function simFrame(now, dt, refresh) {
     const A = CymAudio.analyze(now), src = L.audio.source, speed = live.paused ? 0 : L.view.speed;
+    // Lookahead timing: the frame is drawn for the sound you'll hear when it is seen (about two frames from now in
+    // the headset, plus your fine-tuning), from music that was analyzed before it was played.
+    CymSync.follow(src); CymSync.P.visOnly = !!L.audio.bridgeVisOnly;
+    const seenAt = now + (xrMode ? 2 : 1.5) * 1000 / (refresh || 60) + (L.sync.offset || 0);
+    live.synced = !!L.sync.on && (src === 'file' || src === 'bridge') && CymSync.apply(A, seenAt);
+    if (!live.synced) A.sync = null;
+    live.testPulse = CymSync.testing ? CymSync.testPulse(seenAt) : 0;
     // Meditation: sweeps move the generator, breath shapes the drive.
     let breath = 1;
     // Frequency movement runs whenever it's set (presets use it too); breath and the timer belong to meditation.
@@ -394,9 +403,10 @@ const CymLab = (() => {
     const e = db.map((d, i) => {
       live.bpk[i] = Math.max(d, live.bpk[i] - 4 * dt);
       const v = A.active || src === 'gen' ? Math.max(0, Math.min(1, (d - (live.bpk[i] - 30)) / 30)) : 0;
-      live.be[i] += (v - live.be[i]) * Math.min(1, dt * (v > live.be[i] ? 14 : 4)); return live.be[i];
+      live.be[i] += (v - live.be[i]) * Math.min(1, v > live.be[i] ? (live.synced ? 1 : dt * 14) : dt * 4); return live.be[i];   // in sync, a hit lands at full strength on its frame
     });
-    return { e, level: Math.min(1, live.level || 0), punch: A.punch || 0, beat: src !== 'gen' && !!A.transient && L.audio.taps !== false, hue: live.hue, tdL: A.tdL, tdR: A.tdR, rate: A.rate || 48000, spec: A.spec, t: performance.now() / 1000 };
+    return { e, level: Math.min(1, live.level || 0), punch: A.punch || 0, beat: src !== 'gen' && !!A.transient && L.audio.taps !== false, hue: live.hue, tdL: A.tdL, tdR: A.tdR, rate: A.rate || 48000, spec: A.spec, t: performance.now() / 1000,
+      ...(A.sync ? { kick: A.sync.kick, snare: A.sync.snare, hat: A.sync.hat } : {}) };   // exact hits (lookahead timing only)
   }
   const hexC = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
   function measure() {
@@ -427,6 +437,7 @@ const CymLab = (() => {
     }
     flickFrame++;
     if (live.medOn && L.med.breath) mul *= 0.85 + 0.15 * (live.breath ?? 1);
+    if (CymSync.testing) mul *= live.testPulse ? 1 : 0.4;   // timing test: the picture brightens with each tick
     if (live.ended) mul *= Math.max(0.15, 1 - (performance.now() - live.fadeOut) / 8000);
     return { mul, local, localMul };
   }
@@ -516,6 +527,9 @@ const CymLab = (() => {
       r.innerHTML = parts.filter(Boolean).join(' · ');
     }
     if (d) { d.hidden = !L.perf.diag; if (L.perf.diag) d.textContent = `${live.fps.toFixed(0)} fps · ${live.ftime.toFixed(1)} ms · quality ${qi} · grid ${grid ? grid.N : '-'} · steps/frame ${live.steps} · ${fit ? (fit.stepsPerSec | 0) + ' steps/s' : ''}${live.flickHz ? ' · flicker ' + live.flickHz.toFixed(1) + ' Hz' : ''}`; }
+    const si = $('#cySyncInfo'); if (si && si.offsetParent) { const Y = CymSync.S;
+      si.textContent = live.synced ? `In sync: ${Math.round(Y.lead)} ms of lookahead · speaker delay ${Math.round(Y.outLat)} ms · hits so far: ${Y.kicks} kicks, ${Y.snares} snares, ${Y.hats} hi-hats` + (Y.lead < 45 && !L.audio.bridgeVisOnly ? ' · a bigger buffer gives the spectrum more room' : '')
+        : CymSync.S.decoding ? 'Reading the song…' : L.audio.source === 'bridge' && L.audio.bridgeTransport === 'webrtc' ? 'Precise timing needs the Stream (48 kHz) transport.' : 'Waiting for sound…'; }
     const bn = $('#cyBpm'); if (bn && !bn.closest('.row').hidden) { const S = CymChroma.S; bn.textContent = S.bpm ? `Tempo ${Math.round(S.bpm)} BPM, one cycle every ${L.chroma.flow.sync} beat${L.chroma.flow.sync > 1 ? 's' : ''}${S.fRate >= 1.2 ? ' (slowed to the speed limit)' : ''}.` : 'Listening for a beat… until one is found, the flow speed above is used.'; }
     if (xrMode) drawHud();
   }
@@ -804,6 +818,10 @@ const CymLab = (() => {
   }
   function panelOptions() {   // one or two extra controls that suit what is showing
     const o = [], step = (list, cur) => list[(list.indexOf(cur) + 1) % list.length];
+    if (CymSync.testing) {   // timing test: nudge the visuals earlier or later against the ticks
+      const nud = d => () => { L.sync.offset = Math.max(-150, Math.min(150, (L.sync.offset || 0) + d)); changed('sync.offset'); toastVR('Timing ' + (L.sync.offset > 0 ? '+' : '') + L.sync.offset + ' ms'); };
+      return [{ label: '‹ Earlier 5 ms', act: nud(-5) }, { label: `Later 5 ms › (${L.sync.offset > 0 ? '+' : ''}${L.sync.offset || 0})`, act: nud(5) }];
+    }
     if (L.env === 'volume') o.push({ label: 'Shape: ' + VSHAPES.find(s => s[0] === L.volume.shape)?.[1], act: () => { const i = VSHAPES.findIndex(s => s[0] === L.volume.shape); L.volume.shape = VSHAPES[(i + 1) % VSHAPES.length][0]; changed('volume.shape'); } });
     if (L.env === 'vector' || L.env === 'odyssey') { const t = L[L.env].travel || 0; o.push({ label: 'Travel: ' + (t ? ['', 'slow', 'medium', 'fast'][Math.max(1, TRAVEL.findIndex(v => v >= t - 0.01))] : 'off'), act: () => { const i = TRAVEL.findIndex(v => v >= t - 0.01); L[L.env].travel = TRAVEL[(Math.max(0, i) + 1) % TRAVEL.length]; changed(L.env + '.travel'); } }); }
     if (L.env === 'optic') o.push({ label: 'Discover new', act: () => toastVR(opticDiscover()) });
@@ -853,6 +871,7 @@ const CymLab = (() => {
       ['New palette', () => { CymChroma.randomize(C); C.on = true; changed('chroma.custom'); toastVR('New palette'); }],
       ['Color mode', () => { vr.color = true; if (!C.on) C.on = true; changed('chroma.on'); toastVR('Color mode'); }],
       ...(L.audio.source === 'bridge' && CymBridge.S.state !== 'live' ? [['Find my PC', () => bridgeFind()]] : []),
+      [CymSync.testing ? 'End test' : 'Timing test', () => { CymSync.test(!CymSync.testing); toastVR(CymSync.testing ? 'Line the brightening up with the ticks' : 'Timing saved'); }],
       [L.flick.on ? 'Flicker off' : 'No flicker', () => { live.flickStopped = true; L.flick.on = false; changed('flick.on'); toastVR('Flicker off'); }, !L.flick.on],
     ], qw = (W - 32 - 8 * (q.length - 1)) / q.length;
     q.forEach(([l, a, off], k) => btn(16 + k * (qw + 8), 538, qw, 58, l, a, { off, size: 24 }));
@@ -1143,6 +1162,10 @@ const CymLab = (() => {
       { s: 'audio.bridgeLatency', l: 'Buffer (stream)', min: 30, max: 400, step: 5, f: 'ms', when: () => L.audio.source === 'bridge' && L.audio.bridgeTransport === 'stream', note: 'Smaller reacts sooner; larger rides out Wi-Fi hiccups.' },
       { t: 'audio.bridgeVisOnly', l: 'Visualize only (don\'t play it in the headset)', when: () => L.audio.source === 'bridge' },
       { s: 'audio.bridgeVol', l: 'Headset volume', min: 0, max: 1.5, step: 0.01, f: 'pct', when: () => L.audio.source === 'bridge' && !L.audio.bridgeVisOnly },
+      { t: 'sync.on', l: 'Precise timing (lookahead)', when: SYNCABLE, note: 'The music is analyzed before you hear it, and every hit is shown on the frame where its sound reaches you. Works with the PC stream and loaded songs.' },
+      { s: 'sync.offset', l: 'Fine-tune timing', min: -150, max: 150, step: 1, f: 'ms', when: () => SYNCABLE() && L.sync.on, note: 'Higher shows the visuals later. Use the timing test: line the brightening up with the ticks.' },
+      { btn: 'Timing test (ticks)', act: () => { CymSync.test(!CymSync.testing); toast(CymSync.testing ? 'Ticks twice a second: the picture brightens with each one. Adjust the fine-tuning until they line up, then press again.' : 'Timing test off'); }, when: () => SYNCABLE() && L.sync.on },
+      { html: '<p class="note" id="cySyncInfo"></p>', when: () => SYNCABLE() && L.sync.on },
       { html: '<p class="note" id="cyMicNote"></p>' },
       { s: 'audio.pitch', l: 'Tone', min: 30, max: 2000, step: 0.1, f: 'hz', log: true, when: () => L.audio.source === 'gen' },
       { c: 'audio.gmode', l: 'Second tone', o: [['single', 'None'], ['mono', 'Both ears'], ['bin', 'Binaural'], ['iso', 'Isochronic']], when: () => L.audio.source === 'gen', note: 'The app\'s own tone engine. Binaural puts the second tone in the other ear.' },
