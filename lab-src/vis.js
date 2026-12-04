@@ -832,24 +832,37 @@ const CymVis = (() => {
       // kick: an outward wave
       const exact = F.kick !== undefined;   // lookahead timing: kicks, snares and hi-hats found at their exact samples
       const isKick = exact ? F.kick > 0 : F.beat && (dB > 0.08 || dB >= dHi);
+      // musical intelligence (when it's listening): waves live as long as this track's sounds ring, echoes repeat them
+      const Mi = F.mind, mm = F.mindMaps || {}, Ms = typeof CymMind !== 'undefined' ? CymMind.S : null;
+      const kTau = Mi && Ms.decay.kick && (mm.envelopes ?? 1) > 0 ? Math.max(0.5, Math.min(2.6, Ms.decay.kick * 6)) : 1.4;
+      const sTau = Mi && Ms.decay.snare && (mm.envelopes ?? 1) > 0 ? Math.max(0.25, Math.min(1.5, Ms.decay.snare * 4)) : 0.6;
       if (isKick && on('kick')) { this.pul.push({ r: 0.02, a: Math.min(1, 0.4 + (F.punch || 3) / 6) * amt('kick') }); if (this.pul.length > 6) this.pul.shift(); }
-      for (const q of this.pul) { q.r += dt * 0.45 * spd('kick', 1); q.a *= Math.exp(-dt / 1.4); }
+      if (Mi && Mi.ev.echo && (mm.echo ?? 1) > 0 && on('kick')) {   // an echo: a fainter copy of the last wave or ripple sets out again
+        const g = Math.pow(0.62, Mi.ev.echo.gen) * (mm.echo ?? 1);
+        if (Mi.ev.echo.kind === 'kick' || !this.rip.length) { this.pul.push({ r: 0.02, a: g * amt('kick') }); if (this.pul.length > 6) this.pul.shift(); }
+        else { this.rip.push({ r: 0.05, a: g * amt('snare') }); if (this.rip.length > 4) this.rip.shift(); } }
+      for (const q of this.pul) { q.r += dt * 0.45 * spd('kick', 1); q.a *= Math.exp(-dt / kTau); }
       this.pul = this.pul.filter(q => q.r < 1.2 && q.a > 0.02);
       // snare: a ripple that displaces the branches as it passes
       this.snT -= dt;
       if (on('snare') && this.snT <= 0 && (exact ? F.snare > 0 : (F.beat && !isKick && dHi > 0.12) || (dHi > 0.4 && dB < 0.1))) { this.snT = 0.2; this.rip.push({ r: 0.05, a: amt('snare') }); if (this.rip.length > 4) this.rip.shift(); }
-      for (const q of this.rip) { q.r += dt * 0.6 * spd('snare', 1); q.a *= Math.exp(-dt / 0.6); }
+      for (const q of this.rip) { q.r += dt * 0.6 * spd('snare', 1); q.a *= Math.exp(-dt / sTau); }
       this.rip = this.rip.filter(q => q.r < 1.2 && q.a > 0.02);
       // sub-bass: a spring that sub-bass pushes and that swings back (speed = how stiff)
       // the spring is pushed by sub-bass surges above its recent level, so between them it settles back to straight
       let sub = 0; for (let i = 0; i < 5; i++) sub += spec[i] || 0; sub /= 5;
       this.subAvg = (this.subAvg ?? sub) + (sub - (this.subAvg ?? sub)) * (1 - Math.exp(-dt / 1.5));
       const kk = Math.pow(2 * Math.PI * 0.9 * spd('sub', 1), 2), force = on('sub') ? Math.max(0, sub - this.subAvg) * 4 * amt('sub') * kk * 0.5 : 0;
-      this.wv += (force - kk * this.wx - 2 * 0.35 * Math.sqrt(kk) * this.wv) * dt; this.wx += this.wv * dt;
+      // tension pulls the branches out of true; a resolution lets them spring back into symmetry
+      const tens = Mi ? Mi.tension * (mm.tension ?? 1) : 0; this.tens = (this.tens || 0) + (tens - (this.tens || 0)) * (1 - Math.exp(-dt / (Mi && Mi.ev.resolve ? 0.08 : 0.8)));
+      if (Mi && Mi.ev.resolve) { this.wv *= 0.2; this.tens *= 0.3; }
+      this.wv += (force + this.tens * kk * 0.18 - kk * this.wx - 2 * 0.35 * Math.sqrt(kk) * this.wv) * dt; this.wx += this.wv * dt;
       // hi-hats: shimmer from the rise of the top band, fading quickly
-      this.shim = Math.min(1, Math.max(on('hats') ? (exact ? (F.hat || 0) * 0.9 : Math.max(0, e[3] - lo(3)) * 2.5) * amt('hats') : 0, this.shim * Math.exp(-dt / (0.12 * spd('hats', 1)))));
+      this.shim = Math.min(1, Math.max(on('hats') ? (Mi && (mm.envelopes ?? 1) > 0 ? Mi.hatSpark : exact ? (F.hat || 0) * 0.9 : Math.max(0, e[3] - lo(3)) * 2.5) * amt('hats') : 0, this.shim * Math.exp(-dt / (0.12 * spd('hats', 1)))));
       // currents: three bands, three color waves at their own speeds and directions
       const bands = [e[1], e[2], (spec[44] + spec[48] + spec[52]) / 3 || e[3]], dir = [1, -1, 1];
+      // pads widen the slow color field; the call (low voice) and the response (high voice) each own a current and take turns
+      if (Mi) { const pd = Mi.pad * (mm.pads ?? 1), cr = mm.call ?? 1; bands[0] = Math.max(bands[0] * (1 - 0.5 * cr), Mi.roleA * cr, pd * 0.7); bands[1] = Math.max(bands[1], pd); bands[2] = Math.max(bands[2] * (1 - 0.5 * cr), Mi.roleB * cr); }
       this.harm.forEach((h, b) => { h.a += ((on('currents') ? bands[b] * amt('currents') : 0) - h.a) * (1 - Math.exp(-dt / 0.25)); h.ph += dt * dir[b] * (0.12 + h.a * 0.5) * spd('currents', 1); });
       // melody: the gradient drifts outward and glides toward the pitch of the melody
       const f0 = A && A.voiced && A.f0 > 0 ? A.f0 : (A && A.dom) || 0;
@@ -863,6 +876,9 @@ const CymVis = (() => {
       // breathing: the branching center expands and contracts over 4, 8 or 16 beats
       const S = CymChroma.S, per = N.breathBeats || 8;
       this.breath = on('breath') ? amt('breath') * 0.35 * Math.sin(2 * Math.PI * (S.bpm ? S.beatPh / per : this.t2 / (per * 0.5))) : 0;
+      if (Mi) {   // a rising melody opens the pattern outward, a falling one draws it in; it gathers itself just before a kick
+        this.cont = (this.cont || 0) + (Mi.contour * (mm.contour ?? 1) * 0.3 - (this.cont || 0)) * (1 - Math.exp(-dt / 0.5));
+        this.breath += this.cont - Mi.ahead * 0.12 * (mm.envelopes ?? 1); }
       this.t2 = (this.t2 || 0) + dt;
       // stereo spectrum for the frequency spokes: each channel's bands against the loudest lately
       if (A && A.stL) { let mx = -200; for (let i = 0; i < 128; i++) mx = Math.max(mx, A.stL[i], A.stR[i]); this.top = Math.max(mx, this.top - 8 * dt);

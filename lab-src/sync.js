@@ -22,6 +22,7 @@ const CymSync = (() => {
     z1.fill(0); z2.fill(0); hop.forEach(h => h.fill(-140)); st.pk.fill(-60); for (const k in st.last) st.last[k] = -1e12;
     coef = CUT.map(fc => 1 - Math.exp(-2 * Math.PI * fc / S.rate));
     S.kicks = S.basses = S.snares = S.hats = S.onsets = 0;
+    if (mode !== 'off') CymMind.reset(S.rate);   // the musical intelligence listens to the same stream
   }
   // ---------- input ----------
   // bridge: interleaved stereo float frames, as they arrive (before the jitter buffer)
@@ -91,11 +92,11 @@ const CymSync = (() => {
       for (let k = h - K.now - 1; k <= h; k++) if (hop[K.b][k & (HOPS - 1)] > base + K.thr * 0.5) { idx = k * H + H / 2; break; }
       if (loud && rise > K.thr && idx - st.last[K.k] > K.gap * S.rate) {
         const s = Math.max(0.15, Math.min(1, (rise - K.thr) / 12 + 0.35));
-        st.last[K.k] = idx; events.push({ idx, k: K.k, s }); if (K.k !== 'onset') now.push(idx); hit = Math.max(hit, s);   // 'kick' = any sharp low-end hit (kick drum or punchy bass note)
+        st.last[K.k] = idx; const ev = { idx, k: K.k, s }; events.push(ev); CymMind.hit(ev); if (K.k !== 'onset') now.push(idx); hit = Math.max(hit, s);   // 'kick' = any sharp low-end hit (kick drum or punchy bass note)
       }
     }
     // kicks and snares are onsets too
-    if (hit && st.last.onset < h * H - 0.08 * S.rate) { const i0 = now.length ? Math.min(...now) : h * H; st.last.onset = i0; events.push({ idx: i0, k: 'onset', s: hit }); }
+    if (hit && st.last.onset < h * H - 0.08 * S.rate) { const i0 = now.length ? Math.min(...now) : h * H; st.last.onset = i0; const ev = { idx: i0, k: 'onset', s: hit }; events.push(ev); CymMind.hit(ev); }
     if (events.length > 600) events = events.slice(-300);
   }
 
@@ -191,6 +192,14 @@ const CymSync = (() => {
     for (let b = 0; b < 256; b++) { const [i1, i2] = fineIdx[b]; let m = -200; for (let i = i1; i <= i2; i++) m = Math.max(m, M[i]); A.fine[b] = m; }
     if (!A.spec) A.spec = new Float32Array(64);
     for (let b = 0; b < 64; b++) { const [i1, i2] = specIdx[b]; let m = -200; for (let i = i1; i <= i2; i++) m = Math.max(m, M[i]); A.spec[b] = Math.max(0, Math.min(1, (m + 95) / 70)); }
+    // the musical intelligence: what this moment means, and which of its sounds deserve a reaction
+    if (CymMind.P.on) {
+      CymMind.process(sample, avail);
+      const up = events.filter(ev => ev.idx > h);
+      const dtF = S.lastPerf ? Math.min(0.1, Math.max(0.001, (perfT - S.lastPerf) / 1000)) : 1 / 60; S.lastPerf = perfT;
+      const M = CymMind.frameAt(h, got, up, dtF); A.mind = M;
+      if (M && M.caught) { got.kick = M.ev.kick; got.snare = M.ev.snare; got.hat = M.ev.hat; got.onset = M.ev.onset || (M.ev.note ? M.ev.note.s : 0); }   // expressiveness: only the sounds that stand out
+    } else A.mind = null;
     const any = Math.max(got.onset, got.kick, got.bass, got.snare);
     A.transient = any > 0; if (any > 0) { A.transientAt = performance.now(); A.punch = 2 + any * 4; }
     A.sync = got;

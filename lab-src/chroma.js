@@ -93,7 +93,7 @@ const CymChroma = (() => {
   function sampleBase(pal, interp, u) { const b = baseLut(pal, interp), i = Math.max(0, Math.min(255, Math.round(u * 255))); return rgbHex(fromLab(b[i * 3], b[i * 3 + 1], b[i * 3 + 2])); }
 
   // ---------- modulation ----------
-  const SOURCES = [['sub', 'Sub-bass'], ['bass', 'Bass'], ['lowmid', 'Low mids'], ['mid', 'Mids'], ['high', 'Treble'], ['level', 'Loudness'], ['beat', 'Percussion'], ['pitch', 'Dominant pitch'], ['bright', 'Brightness of the sound'], ['lfo', 'LFO'], ['random', 'Slow random']];
+  const SOURCES = [['sub', 'Sub-bass'], ['bass', 'Bass'], ['lowmid', 'Low mids'], ['mid', 'Mids'], ['high', 'Treble'], ['level', 'Loudness'], ['beat', 'Percussion'], ['pitch', 'Dominant pitch'], ['bright', 'Brightness of the sound'], ['lfo', 'LFO'], ['random', 'Slow random'], ...CymMind.SOURCES];
   const DESTS = [['shift', 'Gradient position'], ['pos', 'Palette position (wraps around)'], ['hue', 'Hue rotation'], ['sat', 'Saturation'], ['iri', 'Iridescence'], ['accent', 'Accent color'], ['morph', 'Palette blend'], ['spread', 'Gradient spread']];
   const MAPS = [['natural', 'Natural'], ['height', 'Height'], ['energy', 'Energy'], ['contour', 'Contours'], ['radial', 'Radial'], ['spherical', 'Spherical'], ['directional', 'Directional'], ['iridescent', 'Iridescent'], ['diffraction', 'Spectral diffraction']];
   const MAP_I = Object.fromEntries(MAPS.map(([k], i) => [k, i]));
@@ -146,6 +146,7 @@ const CymChroma = (() => {
     src.lfo = 0.5 + 0.5 * Math.sin(2 * Math.PI * (C.lfo || 0.1) * S.t);
     const R = S.rnd; if (!R.init) { R.init = 1; R.b = Math.random(); } R.t += dt * (C.rnd || 0.05); if (R.t >= 1) { R.t -= 1; R.a = R.b; R.b = Math.random(); }
     src.random = R.a + (R.b - R.a) * (0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, R.t)));
+    Object.assign(src, CymMind.sources(F.mind));   // the musical intelligence's sources (0 when it isn't listening)
     // --- matrix: each slot follows its source with its own attack, release and smoothing ---
     const acc = { shift: 0, pos: 0, hue: 0, sat: 0, iri: 0, accent: 0, morph: 0, spread: 0 };
     (C.modsOn === false ? [] : C.mods || []).forEach((m, k) => {

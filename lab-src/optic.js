@@ -111,8 +111,9 @@ const CymMod = (() => {
   const SOURCES = [['sub', 'Sub-bass'], ['bass', 'Bass'], ['lowmid', 'Low mids'], ['mid', 'Mids'], ['upmid', 'Upper mids'], ['treble', 'Treble'], ['air', 'Air'],
     ['rms', 'Loudness'], ['peak', 'Peak'], ['centroid', 'Brightness of the sound'], ['flux', 'Spectral change'], ['dominant', 'Dominant pitch'], ['onset', 'Onsets'], ['bassOnset', 'Bass onsets (kicks, roughly)'],
     ['eShort', 'Energy, last second'], ['eLong', 'Energy, last ten seconds'], ['balance', 'Stereo balance'], ['width', 'Stereo width'],
+    ...CymMind.SOURCES,
     ['beat', 'Beat-synced LFO'], ['lfo', 'Free LFO'], ['random', 'Smooth random'], ['headYaw', 'Head turn'], ['headPitch', 'Head tilt'], ['headX', 'Head side to side'], ['headY', 'Head up and down'], ['stickX', 'Controller stick sideways'], ['stickY', 'Controller stick forward']];
-  const AUDIO = new Set(['sub', 'bass', 'lowmid', 'mid', 'upmid', 'treble', 'air', 'rms', 'peak', 'centroid', 'flux', 'dominant', 'onset', 'bassOnset', 'eShort', 'eLong', 'balance', 'width']);
+  const AUDIO = new Set(['sub', 'bass', 'lowmid', 'mid', 'upmid', 'treble', 'air', 'rms', 'peak', 'centroid', 'flux', 'dominant', 'onset', 'bassOnset', 'eShort', 'eLong', 'balance', 'width', ...CymMind.SOURCES.map(s => s[0])]);
   const CURVES = [['lin', 'Linear'], ['exp', 'Slow then fast'], ['log', 'Fast then slow'], ['s', 'S-curve']];
   const DIVS = [0.25, 0.5, 1, 2, 4, 8, 16, 32, 64, 128];
   const st = [];
@@ -664,7 +665,12 @@ const CymOptLab = (() => {
       // travelling ripples from bass onsets (liquid, vortex, impossible)
       if (sig.bassOnset && evAmp > 0 && (e === 'liquid' || e === 'vortex' || e === 'impossible')) {
         this.rip.push({ x: e === 'liquid' ? (Math.random() - 0.5) * 1.2 : 0, y: e === 'liquid' ? (Math.random() - 0.5) * 1.2 : 0, r: 0, a: evAmp }); if (this.rip.length > 4) this.rip.shift(); }
-      for (const q of this.rip) { q.r += dt * 0.9; q.a *= Math.exp(-dt / 1.1); } this.rip = this.rip.filter(q => q.a > 0.02 && q.r < 3);
+      // echoes: a weaker copy of the last ripple sets out again, from the same place (musical intelligence)
+      const Mi = F.mind, mm = F.mindMaps || {};
+      if (Mi && Mi.ev.echo && (mm.echo ?? 1) > 0 && evAmp > 0 && this.rip.length && (e === 'liquid' || e === 'vortex' || e === 'impossible')) { const last = this.rip[this.rip.length - 1]; this.rip.push({ x: last.x, y: last.y, r: 0, a: evAmp * (mm.echo ?? 1) * 0.75 * Math.pow(0.65, Mi.ev.echo.gen - 1) }); if (this.rip.length > 4) this.rip.shift(); }
+      // each ripple lives as long as this track's bass rings (long 808s, long ripples; tight kicks, short ones)
+      const rTau = Mi && CymMind.S.decay.kick && (mm.envelopes ?? 1) > 0 ? Math.max(0.45, Math.min(2.4, CymMind.S.decay.kick * 5)) : 1.1;
+      for (const q of this.rip) { q.r += dt * 0.9; q.a *= Math.exp(-dt / rTau); } this.rip = this.rip.filter(q => q.a > 0.02 && q.r < 3);
       if (e === 'liquid') {   // rings grow out of every center at the music's pace: so many per beat, quicker when it's loud
         const ph = clk.ph; if (this.lastPh === null) this.lastPh = ph; const db = tdt > 0 ? Math.max(0, Math.min(1, ph - this.lastPh)) : 0; this.lastPh = ph;
         this.acc[0] += db * vals.grow * (0.5 + 0.8 * Math.min(1, sig.eShort || 0)) * (P.reduced ? 0.4 : 1);

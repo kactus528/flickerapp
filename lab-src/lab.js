@@ -33,6 +33,7 @@ const CymLab = (() => {
     sig: { gain: 0, floor: -200, range: 40, curve: 1, att: 15, rel: 220, min: 0, max: 1, sens: 1, norm: true },
     clock: { mode: 'auto', bpm: 120, mult: 1, nudge: 0 },
     sync: { on: true, offset: 0 },
+    mind: { on: true, expr: 0.7, restraint: 0.5, ahead: 140, maps: { envelopes: 1, echo: 1, tension: 1, contour: 1, pads: 1, still: 0.6, call: 1, motif: 1 } },
     spark: { on: false, assign: 'random', range: 30, gain: 1 }
   };
   const clone = o => JSON.parse(JSON.stringify(o));
@@ -43,6 +44,7 @@ const CymLab = (() => {
   const L = merge(clone(DEF), store.get('gf-cym-last') || {});
   // the PC connection is kept on its own, so presets and resets never forget it
   const SYNCABLE = () => L.audio.source === 'file' || L.audio.source === 'bridge';
+  const MIND = () => SYNCABLE() && L.sync.on && L.mind.on;
   const BR_KEYS = ['bridgeAddr', 'bridgeCode', 'bridgeRoute', 'bridgeTransport', 'bridgeLatency', 'bridgeVisOnly', 'bridgeVol'];
   const brKeep = () => Object.fromEntries(BR_KEYS.map(k => [k, L.audio[k]]));
   Object.assign(L.audio, Object.fromEntries(Object.entries(store.get('gf-bridge') || {}).filter(([k, v]) => BR_KEYS.includes(k) && v !== undefined && v !== '')));
@@ -280,13 +282,16 @@ const CymLab = (() => {
   }
   // ---------- one simulation frame ----------
   function simFrame(now, dt, refresh) {
-    const A = CymAudio.analyze(now), src = L.audio.source, speed = live.paused ? 0 : L.view.speed;
+    const A = CymAudio.analyze(now), src = L.audio.source; let speed = live.paused ? 0 : L.view.speed;
     // Lookahead timing: the frame is drawn for the sound you'll hear when it is seen (about two frames from now in
     // the headset, plus your fine-tuning), from music that was analyzed before it was played.
     CymSync.follow(src); CymSync.P.visOnly = !!L.audio.bridgeVisOnly;
     const seenAt = now + (xrMode ? 2 : 1.5) * 1000 / (refresh || 60) + (L.sync.offset || 0);
+    Object.assign(CymMind.P, { on: !!L.mind.on, expr: L.mind.expr, restraint: L.mind.restraint, ahead: L.mind.ahead });
     live.synced = !!L.sync.on && (src === 'file' || src === 'bridge') && CymSync.apply(A, seenAt);
-    if (!live.synced) A.sync = null;
+    if (!live.synced) { A.sync = null; A.mind = null; }
+    // silence and restraint slow everything toward stillness (as much as you allow)
+    if (A.mind && L.mind.on) speed *= 1 - (L.mind.maps.still ?? 0.6) * (1 - A.mind.motion);
     live.testPulse = CymSync.testing ? CymSync.testPulse(seenAt) : 0;
     // Meditation: sweeps move the generator, breath shapes the drive.
     let breath = 1;
@@ -315,8 +320,12 @@ const CymLab = (() => {
     live.level = (live.level ?? 0) + (lv - (live.level ?? 0)) * Math.min(1, dt * 6);
     const hc = Math.max(0, Math.min(1, (Math.log2(A.centroid || 500) - Math.log2(150)) / Math.log2(5000 / 150)));
     live.hue = (live.hue ?? 0.5) + (0.45 + hc * 0.55 - (live.hue ?? 0.5)) * Math.min(1, dt * 1.5);
-    const F = features(A, src, dt);
+    const F = features(A, src, dt); live.F = F;
     F.genOn = src === 'gen'; F.sig = CymSig.update(A, F, dt, L.sig); CymClock.update(dt, F, L.clock);
+    if (F.mind) { Object.assign(F.sig, CymMind.sources(F.mind));
+      // a recurring motif brings back its colors (when the color engine is on)
+      const mid = F.mind.motifId; if (L.mind.maps.motif > 0 && L.chroma.on && mid >= 0 && mid !== live.motifPal) { live.motifPal = mid; const ids = CymChroma.allIds(); live.motifBase = live.motifBase ?? Math.max(0, ids.indexOf(L.chroma.pal));
+        L.chroma.pal = ids[(live.motifBase + mid * 5) % ids.length]; if (L.chroma.morph === 'journey') L.chroma.morph = 'off'; } }
     F.head = live.head; F.stick = live.stick; F.qi = qi; F.chroma = L.chroma;
     CymChroma.update(gl, dt, F, A, L.chroma);
     CymChroma.spark(gl, dt, A, sparkOK() ? L.spark : null);
@@ -403,10 +412,10 @@ const CymLab = (() => {
     const e = db.map((d, i) => {
       live.bpk[i] = Math.max(d, live.bpk[i] - 4 * dt);
       const v = A.active || src === 'gen' ? Math.max(0, Math.min(1, (d - (live.bpk[i] - 30)) / 30)) : 0;
-      live.be[i] += (v - live.be[i]) * Math.min(1, v > live.be[i] ? (live.synced ? 1 : dt * 14) : dt * 4); return live.be[i];   // in sync, a hit lands at full strength on its frame
+      live.be[i] += (v - live.be[i]) * Math.min(1, v > live.be[i] ? (live.synced ? 1 : dt * 14) : dt * (A.mind && L.mind.maps.envelopes ? 4 + 21 * L.mind.maps.envelopes : 4)); return live.be[i];   // with sound envelopes, levels fall as the sound itself does   // in sync, a hit lands at full strength on its frame
     });
     return { e, level: Math.min(1, live.level || 0), punch: A.punch || 0, beat: src !== 'gen' && !!A.transient && L.audio.taps !== false, hue: live.hue, tdL: A.tdL, tdR: A.tdR, rate: A.rate || 48000, spec: A.spec, t: performance.now() / 1000,
-      ...(A.sync ? { kick: A.sync.kick, snare: A.sync.snare, hat: A.sync.hat } : {}) };   // exact hits (lookahead timing only)
+      ...(A.sync ? { kick: A.sync.kick, snare: A.sync.snare, hat: A.sync.hat } : {}), mind: A.mind || null, mindMaps: L.mind.maps };   // exact hits (lookahead timing only)
   }
   const hexC = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
   function measure() {
@@ -527,6 +536,9 @@ const CymLab = (() => {
       r.innerHTML = parts.filter(Boolean).join(' · ');
     }
     if (d) { d.hidden = !L.perf.diag; if (L.perf.diag) d.textContent = `${live.fps.toFixed(0)} fps · ${live.ftime.toFixed(1)} ms · quality ${qi} · grid ${grid ? grid.N : '-'} · steps/frame ${live.steps} · ${fit ? (fit.stepsPerSec | 0) + ' steps/s' : ''}${live.flickHz ? ' · flicker ' + live.flickHz.toFixed(1) + ' Hz' : ''}`; }
+    const mi = $('#cyMindInfo'); if (mi && mi.offsetParent) { const M = live.F?.mind, ch = CymMind.character(), pc = v => Math.round(v * 100) + '%';
+      mi.innerHTML = M ? `<b>Now:</b> tension ${pc(M.tension)} · melody ${M.contour > 0.15 ? 'rising' : M.contour < -0.15 ? 'falling' : 'level'} · ${M.roleA > M.roleB + 0.1 ? 'the low voice speaks' : M.roleB > M.roleA + 0.1 ? 'the high voice answers' : 'no conversation'}${M.still > 0.5 ? ' · stillness' : ''}${M.build > 0.4 ? ' · building' : ''}${M.motifId >= 0 ? ' · motif ' + (M.motifId + 1) : ''}<br>
+        <b>This track:</b> kicks ring ${ch.kickDecay}, snares ${ch.snareDecay} · echo ${ch.delay}${ch.echoes ? ' (' + ch.echoes + ' heard)' : ''} · ${ch.space} · ${ch.tension} · ${ch.plucks} plucked notes, ${ch.swells} swells · ${ch.motifs} motifs${ch.drops ? ' · ' + ch.drops + ' drops' : ''}` : 'Waiting for sound…'; }
     const si = $('#cySyncInfo'); if (si && si.offsetParent) { const Y = CymSync.S;
       si.textContent = live.synced ? `In sync: ${Math.round(Y.lead)} ms of lookahead · speaker delay ${Math.round(Y.outLat)} ms · hits so far: ${Y.kicks} kicks, ${Y.snares} snares, ${Y.hats} hi-hats` + (Y.lead < 45 && !L.audio.bridgeVisOnly ? ' · a bigger buffer gives the spectrum more room' : '')
         : CymSync.S.decoding ? 'Reading the song…' : L.audio.source === 'bridge' && L.audio.bridgeTransport === 'webrtc' ? 'Precise timing needs the Stream (48 kHz) transport.' : 'Waiting for sound…'; }
@@ -1203,6 +1215,24 @@ const CymLab = (() => {
       { s: 'audio.smooth', l: 'Smoothing', min: 0, max: 0.98, step: 0.01, f: 'pct' },
       { t: 'audio.taps', l: 'Beats ripple the dish', when: () => L.audio.source !== 'gen' },
       { s: 'audio.tapStrength', l: 'Beat ripples', min: 0, max: 5, step: 0.1, f: 'x', when: () => L.audio.source !== 'gen' && L.audio.taps }
+    ]],
+    ['Musical intelligence', [
+      { html: '<p class="note">Listens for what the music is doing, not only how loud it is: drums apart from chords and melody, how each sound rises and fades, echoes and space, melody rising or falling, tension and release, silence, two voices answering each other, and phrases that come back. Works with loaded songs and the PC stream (precise timing on).</p>', when: () => SYNCABLE() },
+      { t: 'mind.on', l: 'Musical intelligence', when: () => SYNCABLE() && L.sync.on },
+      { s: 'mind.expr', l: 'Expressiveness', min: 0.05, max: 1, step: 0.01, f: 'pct', when: MIND, note: 'Lower is more selective: only the sounds that stand out from their surroundings get a reaction.' },
+      { s: 'mind.restraint', l: 'Restraint during build-ups', min: 0, max: 1, step: 0.01, f: 'pct', when: MIND, note: 'Holds still and saves its reactions while the music builds, then lets go on the drop.' },
+      { s: 'mind.ahead', l: 'Anticipation', min: 0, max: 250, step: 5, f: 'ms', when: MIND, note: 'How early a visual starts gathering itself before a hit it knows is coming. A larger PC-stream buffer gives it more room.' },
+      { html: '<p class="lbl cygroup">Interpretations</p>', when: MIND },
+      { s: 'mind.maps.envelopes', l: 'Sound shapes (hits rise and fade as the sound does)', min: 0, max: 1, step: 0.05, f: 'pct', when: MIND },
+      { s: 'mind.maps.echo', l: 'Echoes → fading copies', min: 0, max: 1, step: 0.05, f: 'pct', when: MIND },
+      { s: 'mind.maps.tension', l: 'Tension → distortion, resolution → symmetry', min: 0, max: 1, step: 0.05, f: 'pct', when: MIND },
+      { s: 'mind.maps.contour', l: 'Melody rising → expansion, falling → contraction', min: 0, max: 1, step: 0.05, f: 'pct', when: MIND },
+      { s: 'mind.maps.pads', l: 'Pads and chords → slow color fields', min: 0, max: 1, step: 0.05, f: 'pct', when: MIND },
+      { s: 'mind.maps.still', l: 'Silence → stillness', min: 0, max: 1, step: 0.05, f: 'pct', when: MIND },
+      { s: 'mind.maps.call', l: 'Call and response → parts take turns', min: 0, max: 1, step: 0.05, f: 'pct', when: MIND },
+      { s: 'mind.maps.motif', l: 'Recurring motifs bring back their colors (experimental)', min: 0, max: 1, step: 1, f: 'pct', when: MIND, note: 'Needs the Chromatic Engine on.' },
+      { html: '<div class="note" id="cyMindInfo"></div>', when: MIND },
+      { html: '<p class="note">Every artwork and the color engine also get these as modulation sources (Kick, its real envelope; Echoes; Tension; Melody rising or falling; Call; Response…).</p>', when: MIND },
     ]],
     ['Coupling', [
       { c: 'couple.mode', l: 'How sound drives it', o: [['direct', 'Direct'], ['dominant', 'Strongest frequency'], ['polyphonic', 'Several frequencies'], ['bands', 'Bands (bass to treble)'], ['map', 'Frequency mapping']] },
