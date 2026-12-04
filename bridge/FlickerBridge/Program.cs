@@ -21,6 +21,10 @@ using SIPSorceryMedia.Abstractions;
 
 const int PLAIN = 8765, SECURE = 8766;
 Console.OutputEncoding = Encoding.UTF8;
+// Never vanish without a word: any error is shown, saved to crash.txt, and the window waits for a key.
+AppDomain.CurrentDomain.UnhandledException += (_, e) => Fatal.Show(e.ExceptionObject as Exception);
+if (Fatal.AlreadyRunning(PLAIN)) { Fatal.Wait("  Flicker Audio Bridge is already running on this PC (another window, or still closing).\n  Close the other one first, or just keep using it."); return; }
+try {
 var code = Pairing.LoadOrCreate();   // kept between runs, so the headset remembers it
 var ips = Net.LocalIPv4s();
 var cert = Cert.LoadOrCreate(ips);
@@ -128,7 +132,7 @@ if (ips.Count > 0) Console.WriteLine($"  Secure page:   https://{ips[0]}:{SECURE
 Console.WriteLine("  If Windows asks about network access, allow it on private networks.");
 Console.WriteLine();
 Console.WriteLine("  Output devices (press a number to capture a different one, D to list again):");
-Devices.Print(capture.DeviceId);
+try { Devices.Print(capture.DeviceId); } catch (Exception e) { Console.WriteLine("     (could not list the output devices: " + e.Message + ")"); }
 _ = Task.Run(() =>
 {
     while (true)
@@ -155,6 +159,31 @@ _ = Task.Run(async () =>
     }
 });
 await app.RunAsync();
+} catch (Exception e) { Fatal.Show(e); }
+
+static class Fatal
+{
+    static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FlickerBridge");
+    // Is something already answering on our port? (an earlier copy of the app)
+    public static bool AlreadyRunning(int port)
+    {
+        try { using var c = new TcpClient(); var t = c.ConnectAsync(IPAddress.Loopback, port); return t.Wait(400) && c.Connected; } catch { return false; }
+    }
+    public static void Show(Exception? e)
+    {
+        var msg = e?.ToString() ?? "unknown error";
+        try { Directory.CreateDirectory(Dir); File.WriteAllText(Path.Combine(Dir, "crash.txt"), DateTime.Now + "\n" + msg); } catch { }
+        var inUse = e is IOException && (e.InnerException is SocketException se && se.SocketErrorCode == SocketError.AddressAlreadyInUse || msg.Contains("address already in use", StringComparison.OrdinalIgnoreCase));
+        Wait(inUse
+            ? $"  Port 8765 or 8766 is already in use: another Flicker Audio Bridge (or another program) is holding it.\n  Close it and start this again."
+            : $"  Flicker Audio Bridge stopped because of an error:\n\n  {e?.GetType().Name}: {e?.Message}\n\n  The details are saved in {Path.Combine(Dir, "crash.txt")}");
+    }
+    public static void Wait(string text)
+    {
+        try { Console.WriteLine(); Console.WriteLine(text); Console.WriteLine(); Console.WriteLine("  Press any key to close."); if (!Console.IsInputRedirected) Console.ReadKey(true); } catch { }
+        Environment.Exit(1);
+    }
+}
 
 static class Log { public static void Line(string s) => Console.WriteLine($"  {DateTime.Now:HH:mm:ss}  {s}"); }
 
