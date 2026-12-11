@@ -36,6 +36,11 @@ body {
 .screen-head h2 { margin: 0; font-family: var(--display); font-weight: 800; font-size: clamp(1.7rem, 6vw, 2.2rem); line-height: 1.05; letter-spacing: -0.01em; text-wrap: balance; }
 .eyebrow { margin: 0; font-family: var(--mono); font-size: 0.78rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
 .screen > .controls { padding-top: 0; }
+.sigpanes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 6px 0; }
+.sigpanes figure { margin: 0; display: grid; gap: 4px; }
+.sigpanes canvas { width: 100%; aspect-ratio: 1; border-radius: 10px; background: #222; touch-action: none; cursor: grab; }
+.sigpanes figcaption { font-size: 0.78rem; color: var(--muted); }
+.sigcal canvas { width: 100%; aspect-ratio: 16 / 9; border-radius: 12px; background: #000; display: block; margin: 8px 0; }
 .topbar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: 580px; margin: 0 auto; padding-block: 10px; background: var(--bg); border-bottom: 1px solid var(--line); }
 body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 21; background: var(--bg); }
 .brand { font: inherit; font-family: var(--display); font-weight: 800; font-size: 1.15rem; background: none; border: 0; color: var(--fg); cursor: pointer; padding: 6px 4px; }
@@ -623,6 +628,59 @@ textarea:focus-visible, input[type=text]:focus-visible { outline: 2px solid var(
           </div>
         </div>
       </div>
+
+      <label class="toggle"><input type="checkbox" data-key="sigOn"> Ghost sigil (appears in the light when the flicker begins)</label>
+      <div class="sub" id="sigRows">
+        <p class="note">An image or symbol of yours, turned into a faint variation in the light itself: never a picture on top of it. It emerges when the breathing gives way to the flicker, like something glimpsed through closed eyelids.</p>
+        <div class="row sigimp">
+          <span class="lbl">Image</span>
+          <div class="presets"><label class="chip" for="sigFile">Choose an image…</label><input type="file" id="sigFile" accept="image/*" hidden><button class="chip" type="button" id="sigPaste">Paste a screenshot</button><button class="chip" type="button" id="sigClear">Remove</button></div>
+          <p class="note" id="sigMsg">No image yet. Dark marks on a light background work best (a drawing, a printed symbol, a screenshot).</p>
+        </div>
+        <div id="sigEdit" hidden>
+          <div class="sigpanes">
+            <figure><canvas id="sigCrop" width="300" height="300" aria-label="Crop: drag to move the image, pinch or scroll to zoom"></canvas><figcaption>Drag to move · scroll or pinch to zoom</figcaption></figure>
+            <figure><canvas id="sigMask" width="300" height="300" aria-label="The extracted sigil"></canvas><figcaption>What will live in the light</figcaption></figure>
+          </div>
+          <div class="row"><label for="sigZoom">Zoom <output data-for="sigZoom"></output></label><input type="range" id="sigZoom" min="0.1" max="6" step="0.01" value="1"></div>
+          <div class="row"><label for="sigRot">Rotation <output data-for="sigRot"></output></label><input type="range" id="sigRot" min="-180" max="180" step="1" value="0"></div>
+          <div class="presets"><button class="chip" type="button" id="sigRotL">↺ 90°</button><button class="chip" type="button" id="sigRotR">↻ 90°</button><button class="chip" type="button" id="sigFit">Fit</button></div>
+          <div class="row"><label for="sigThr">Extraction threshold <output data-for="sigThr"></output></label><input type="range" id="sigThr" data-key="sigThr" min="0.05" max="0.95" step="0.01"></div>
+          <label class="toggle"><input type="checkbox" data-key="sigInv"> Invert (for a light sigil on a dark background)</label>
+          <label class="toggle"><input type="checkbox" data-key="sigAuto"> Even out the contrast first (helps gray screenshots)</label>
+        </div>
+        <div class="row"><label for="sigVis">Visibility <output data-for="sigVis"></output></label><input type="range" id="sigVis" data-key="sigVis" min="0" max="100" step="0.5"></div>
+        <div class="row"><label for="sigVisF">Fine visibility (0–10%) <output data-for="sigVisF"></output></label><input type="range" id="sigVisF" data-key="sigVis" min="0" max="10" step="0.05"></div>
+        <div class="row">
+          <span class="lbl">How it appears</span>
+          <div class="presets" data-key="sigMode" role="group" aria-label="Sigil rendering mode">
+            <button class="chip" data-v="ghost">Ghost</button><button class="chip" data-v="embedded">Embedded</button><button class="chip" data-v="inverse">Inverse</button><button class="chip" data-v="emergence">Emergence</button><button class="chip" data-v="afterimage">Afterimage</button>
+          </div>
+          <p class="note" id="sigModeNote"></p>
+        </div>
+        <div class="row">
+          <span class="lbl">Polarity</span>
+          <div class="presets" data-key="sigPol" role="group" aria-label="Sigil polarity"><button class="chip" data-v="light">Lighter than the light</button><button class="chip" data-v="dark">Darker than the light</button></div>
+        </div>
+        <div class="row">
+          <span class="lbl">Color</span>
+          <div class="presets" data-key="sigColor" role="group" aria-label="Sigil color"><button class="chip" data-v="inherit">The flicker's own colors</button><button class="chip" data-v="neutral">Brightness only</button></div>
+        </div>
+        <div class="row">
+          <span class="lbl">Persistence</span>
+          <div class="presets" data-key="sigPersist" role="group" aria-label="Sigil persistence"><button class="chip" data-v="continuous">Continuous</button><button class="chip" data-v="cycle">Slowly emerging and dissolving</button></div>
+        </div>
+        <div class="row" id="sigCycleRow"><label for="sigCycle">One emergence <output data-for="sigCycle"></output></label><input type="range" id="sigCycle" data-key="sigCycle" min="10" max="180" step="5"></div>
+        <div class="row"><label for="sigSoft">Edge softness <output data-for="sigSoft"></output></label><input type="range" id="sigSoft" data-key="sigSoft" min="0" max="1" step="0.01"></div>
+        <div class="row"><label for="sigScale">Size <output data-for="sigScale"></output></label><input type="range" id="sigScale" data-key="sigScale" min="4" max="70" step="1"></div>
+        <div class="row"><label for="sigX">Across <output data-for="sigX"></output></label><input type="range" id="sigX" data-key="sigX" min="-25" max="25" step="0.5"></div>
+        <div class="row"><label for="sigY">Up / down <output data-for="sigY"></output></label><input type="range" id="sigY" data-key="sigY" min="-25" max="25" step="0.5"></div>
+        <div class="sigcal">
+          <canvas id="sigPrev" width="560" height="315" aria-label="Calibration preview: the sigil in a steady, non-flickering field"></canvas>
+          <div class="presets" data-key="sigPrevBg" role="group" aria-label="Preview background"><button class="chip" data-v="light">On the light</button><button class="chip" data-v="dark">On the dark</button><button class="chip" data-v="slow">Slowly alternating</button></div>
+          <p class="note">Calibrate: a steady field, no flicker. Lower the visibility until the sigil is barely there, just at the edge of seeing it. Look slightly past it; it should vanish when you stare.</p>
+        </div>
+      </div>
     </div>
     <div class="foot">
       <button class="go secondary" data-go="home" type="button">Back</button>
@@ -1175,7 +1233,8 @@ const DEFAULTS = {
   drumOn: false, drumRate: 4.5, drumSync: false, drumVol: 60,
   affOn: false, affWhen: 'whole', affFade: false, affGap: 6, affVol: 80,
   mins: 10, ending: 'wake', sleepMin: 10,
-  breathOn: false, breathPattern: '444', breathRounds: 6, breathSec: 4, breathVol: 50
+  breathOn: false, breathPattern: '444', breathRounds: 6, breathSec: 4, breathVol: 50,
+  sigOn: false, sigVis: 4, sigMode: 'ghost', sigPol: 'light', sigColor: 'inherit', sigPersist: 'continuous', sigCycle: 60, sigSoft: 0.15, sigScale: 32, sigX: 0, sigY: 0, sigThr: 0.5, sigInv: false, sigAuto: true, sigPrevBg: 'light'
 };
 const state = Object.assign({}, DEFAULTS, store.get('gf-last') || {});
 delete state.kind;
@@ -1253,7 +1312,8 @@ const FMT = {
   bgSwellSec: v => v + ' s',
   drumRate: v => v + ' beats/s', drumVol: v => v + '%',
   breathRounds: v => v + ` (about ${fmtMinSec(v * breathCycle(state))})`, breathSec: v => v + ' s', breathVol: v => v + '%',
-  pitch: v => v + ' Hz', pspeed: v => v + '×', pscale: v => v <= 3 ? 'wide' : v >= 9 ? 'tight' : v + ' rings', pdepth: v => Math.round(v * 100) + '%', spHold: v => v > 1 ? v + ' flashes' : '1 flash', dotSize: v => v + '°', affGap: v => v + ' s'
+  pitch: v => v + ' Hz', pspeed: v => v + '×', pscale: v => v <= 3 ? 'wide' : v >= 9 ? 'tight' : v + ' rings', pdepth: v => Math.round(v * 100) + '%', spHold: v => v > 1 ? v + ' flashes' : '1 flash', dotSize: v => v + '°', affGap: v => v + ' s',
+  sigVis: v => (+v < 10 ? (+v).toFixed(2).replace(/0$/, '') : Math.round(v)) + '%', sigCycle: v => v + ' s', sigSoft: v => v < 0.08 ? 'sharp' : v > 0.75 ? 'heavily diffused' : Math.round(v * 100) + '%', sigScale: v => v + '°', sigX: v => v + '°', sigY: v => v + '°', sigThr: v => Math.round(v * 100) + '%'
 };
 function fmtMinSec(s) { const m = Math.floor(s / 60), r = Math.round(s % 60); return m ? (r ? `${m} min ${r} s` : `${m} min`) : `${r} s`; }
 const parseV = v => (v !== '' && !isNaN(v)) ? Number(v) : v;
@@ -1329,6 +1389,9 @@ function syncUI() {
       : 'Soft rings that flow outward from the center. Kept at modest contrast: strong moving patterns combined with flicker add seizure risk.'; }
   show('#splitColorRow', state.split === 'colors');
   show('#dotRows', state.dot);
+  show('#sigRows', state.sigOn); show('#sigCycleRow', state.sigPersist === 'cycle');
+  { const n = $('#sigModeNote'); if (n) n.textContent = SIG_MODES[state.sigMode] || ''; }
+  if (typeof sigilUI === 'function') sigilUI();
   show('#toneRows', state.iso || state.bin || state.mono);
   show('#spectrumNote', state.spectrum);
   show('#spHoldRow', state.spectrum);
@@ -2479,6 +2542,7 @@ function createSession(mode, override) {
         return { on: eOn, flash: eFl, off: of };
       },
       sym,
+      sig: t >= 0 && !TRAIN && !PROG ? sigFrame(cfg, t, clamp01(light * 1.5)) : null,
       // In the Dojo's Gatekeeper the point briefly fades toward the background: that's the target to respond to.
       dot: dotShown ? { rgb: dotRGB.map((v, i) => v * dk + (of[i] - v * dk) * 0.55 * tdim), deg: cfg.dotSize } : null,
       pattern: { full: 0, spiral: 1, rings: 2, tunnel: 3, ripples: 4, crisp: 5 }[cfg.pattern], ptime: t * cfg.pspeed, pdir: { out: 0, in: 1, both: 2 }[cfg.pdir] || 0, pscale: cfg.pscale, pdepth: Math.min(cfg.pdepth ?? 0.5, cfg.pattern === 'crisp' ? 0.5 : 0.8)
@@ -2561,6 +2625,139 @@ function createSession(mode, override) {
   return S;
 }
 
+
+// ================= Ghost sigil: an image of yours, living in the light =================
+// The image becomes a mask (white → fully transparent, black → fully there, antialiased edges kept), one 512×512
+// texture with mipmaps. The flicker shader uses it to vary the light itself, so nothing is ever drawn on top.
+const SIG_MODES = {
+  ghost: 'A faint change in the light, present all the time, as if seen through closed eyelids.',
+  embedded: 'Only inside the flashes: the sigil exists within the light and is gone in the dark between them.',
+  inverse: 'Opposite in light and dark: slightly darker within the flashes, slightly lighter between them.',
+  emergence: 'It forms piece by piece out of drifting light and dissolves the same way.',
+  afterimage: 'In the dark between flashes, in the colour your eyes make after the light (its complement), like an afterimage.'
+};
+const SIGIL = (() => {
+  const N = 512, mask = document.createElement('canvas'); mask.width = mask.height = N;
+  const src = document.createElement('canvas'); src.width = src.height = N;   // the cropped image in grays (kept so threshold and invert can change later)
+  const S = { ver: 0, has: false, img: null, zoom: 1, rot: 0, px: 0, py: 0 };
+  const ctxM = mask.getContext('2d', { willReadFrequently: true }), ctxS = src.getContext('2d', { willReadFrequently: true });
+  // the image, transformed into the square frame, on white (so transparent areas count as background)
+  function renderSource() {
+    if (!S.img) return;
+    ctxS.save(); ctxS.fillStyle = '#fff'; ctxS.fillRect(0, 0, N, N);
+    ctxS.translate(N / 2 + S.px * N, N / 2 + S.py * N); ctxS.rotate(S.rot * Math.PI / 180);
+    const k = S.zoom * N / Math.max(S.img.width, S.img.height); ctxS.scale(k, k); ctxS.drawImage(S.img, -S.img.width / 2, -S.img.height / 2); ctxS.restore();
+    // grays
+    const d = ctxS.getImageData(0, 0, N, N), p = d.data;
+    for (let i = 0; i < p.length; i += 4) { const l = 0.2126 * p[i] + 0.7152 * p[i + 1] + 0.0722 * p[i + 2]; p[i] = p[i + 1] = p[i + 2] = l; p[i + 3] = 255; }
+    ctxS.putImageData(d, 0, 0);
+  }
+  // grays → alpha from inverted luminance, with a soft threshold so antialiased edges survive and the background is gone
+  function extract() {
+    const d = ctxS.getImageData(0, 0, N, N), p = d.data, out = ctxM.createImageData(N, N), o = out.data;
+    let lo = 0, hi = 1;
+    if (state.sigAuto) { const h = new Uint32Array(256); for (let i = 0; i < p.length; i += 4) h[p[i]]++; const tot = N * N; let a = 0; lo = -1; hi = -1;
+      for (let v = 0; v < 256; v++) { a += h[v]; if (lo < 0 && a > tot * 0.01) lo = v / 255; if (hi < 0 && a >= tot * 0.99) hi = v / 255; } if (hi - lo < 0.05) { lo = 0; hi = 1; } }
+    const t = state.sigThr, w = 0.1;   // a soft band around the threshold keeps antialiased edges
+    for (let i = 0; i < p.length; i += 4) {
+      let l = Math.min(1, Math.max(0, (p[i] / 255 - lo) / (hi - lo)));
+      let a = state.sigInv ? l : 1 - l;                      // dark marks on light: dark = there
+      a = Math.min(1, Math.max(0, (a - (t - w)) / (2 * w))); a = a * a * (3 - 2 * a);   // smooth step around the threshold
+      o[i] = o[i + 1] = o[i + 2] = 255; o[i + 3] = Math.round(a * 255);
+    }
+    ctxM.putImageData(out, 0, 0); S.ver++; S.has = true;
+  }
+  function save() {
+    try { localStorage.setItem('gf-sigil', JSON.stringify({ src: src.toDataURL('image/jpeg', 0.92), mask: mask.toDataURL('image/png') })); } catch (e) { const m = $('#sigMsg'); if (m) m.textContent = 'Saved for this session only (the browser had no room to keep it).'; }
+  }
+  function load() {
+    try { const d = JSON.parse(localStorage.getItem('gf-sigil') || 'null'); if (!d) return;
+      const a = new Image(); a.onload = () => { ctxS.drawImage(a, 0, 0, N, N); S.fromSaved = true; refreshEditor(); }; a.src = d.src;
+      const b = new Image(); b.onload = () => { ctxM.clearRect(0, 0, N, N); ctxM.drawImage(b, 0, 0, N, N); S.has = true; S.ver++; refreshEditor(); }; b.src = d.mask;
+    } catch (e) {}
+  }
+  function setImage(img) { S.img = img; S.zoom = 1; S.rot = 0; S.px = 0; S.py = 0; S.fromSaved = false; renderSource(); extract(); save(); refreshEditor(); }
+  function fromFile(f) { if (!f || !/^image\//.test(f.type)) return; const u = URL.createObjectURL(f), im = new Image(); im.onload = () => { setImage(im); URL.revokeObjectURL(u); if (!state.sigOn) { state.sigOn = true; changed(); } }; im.src = u; }
+  let saveT = 0; const later = () => { clearTimeout(saveT); saveT = setTimeout(save, 400); };
+  function update(full) { if (full && S.img) renderSource(); extract(); later(); refreshEditor(); }
+  function clear() { S.img = null; S.has = false; S.ver++; ctxM.clearRect(0, 0, N, N); try { localStorage.removeItem('gf-sigil'); } catch (e) {} refreshEditor(); }
+  // the two editor panes
+  function refreshEditor() {
+    const ed = $('#sigEdit'), msg = $('#sigMsg'); if (!ed) return;
+    ed.hidden = !S.has; if (msg) msg.textContent = S.has ? (S.img ? 'Move, zoom and turn it in the frame; adjust the threshold until only the sigil remains.' : 'Your saved sigil. Choose the image again to re-crop it; the threshold and invert still work.') : 'No image yet. Dark marks on a light background work best (a drawing, a printed symbol, a screenshot).';
+    const c = $('#sigCrop'), m = $('#sigMask'); if (!c || !m) return;
+    const g = c.getContext('2d'); g.drawImage(src, 0, 0, c.width, c.height); g.strokeStyle = 'rgba(255,90,78,0.8)'; g.lineWidth = 2; g.strokeRect(1, 1, c.width - 2, c.height - 2);
+    const h = m.getContext('2d'), z = 15; for (let y = 0; y < m.height; y += z) for (let x = 0; x < m.width; x += z) { h.fillStyle = ((x + y) / z) % 2 ? '#3a3542' : '#2a2632'; h.fillRect(x, y, z, z); }
+    // the sigil shown as it will act: dark marks on the checkerboard
+    const tmp = document.createElement('canvas'); tmp.width = tmp.height = N; const tg = tmp.getContext('2d'); tg.drawImage(mask, 0, 0); tg.globalCompositeOperation = 'source-in'; tg.fillStyle = '#f2ecff'; tg.fillRect(0, 0, N, N);
+    h.drawImage(tmp, 0, 0, m.width, m.height);
+    const zo = $('output[data-for="sigZoom"]'), ro = $('output[data-for="sigRot"]'); if (zo) zo.textContent = S.zoom.toFixed(2) + '×'; if (ro) ro.textContent = Math.round(S.rot) + '°';
+    const zi = $('#sigZoom'), ri = $('#sigRot'); if (zi) zi.value = S.zoom; if (ri) ri.value = S.rot;
+  }
+  function wire() {
+    const f = $('#sigFile'); if (!f || f.dataset.wired) return; f.dataset.wired = 1;
+    f.addEventListener('change', () => fromFile(f.files[0]));
+    $('#sigPaste').addEventListener('click', async () => {
+      try { const items = await navigator.clipboard.read(); for (const it of items) { const t = it.types.find(x => x.startsWith('image/')); if (t) { fromFile(new File([await it.getType(t)], 'paste', { type: t })); return; } } $('#sigMsg').textContent = 'No image on the clipboard. Copy a screenshot first (or press Ctrl+V here).'; }
+      catch (e) { $('#sigMsg').textContent = 'Press Ctrl+V (or ⌘V) to paste the screenshot.'; }
+    });
+    document.addEventListener('paste', e => { if ($('#sigRows')?.offsetParent == null) return; const it = [...(e.clipboardData?.items || [])].find(x => x.type.startsWith('image/')); if (it) { e.preventDefault(); fromFile(it.getAsFile()); } });
+    $('#sigClear').addEventListener('click', clear);
+    $('#sigZoom').addEventListener('input', e => { S.zoom = +e.target.value; update(true); });
+    $('#sigRot').addEventListener('input', e => { S.rot = +e.target.value; update(true); });
+    $('#sigRotL').addEventListener('click', () => { S.rot = ((S.rot - 90 + 540) % 360) - 180; update(true); });
+    $('#sigRotR').addEventListener('click', () => { S.rot = ((S.rot + 90 + 540) % 360) - 180; update(true); });
+    $('#sigFit').addEventListener('click', () => { S.zoom = 1; S.px = S.py = 0; update(true); });
+    // drag to move, wheel / pinch to zoom
+    const c = $('#sigCrop'), pts = new Map(); let last = null;
+    c.addEventListener('pointerdown', e => { c.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); });
+    c.addEventListener('pointermove', e => { if (!pts.has(e.pointerId) || !S.img) return; const p = pts.get(e.pointerId), r = c.getBoundingClientRect();
+      if (pts.size === 1) { S.px += (e.clientX - p[0]) / r.width; S.py += (e.clientY - p[1]) / r.height; }
+      pts.set(e.pointerId, [e.clientX, e.clientY]);
+      if (pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (last) S.zoom = Math.max(0.1, Math.min(6, S.zoom * d / last)); last = d; }
+      update(true); });
+    const up = e => { pts.delete(e.pointerId); if (pts.size < 2) last = null; }; c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up);
+    c.addEventListener('wheel', e => { if (!S.img) return; e.preventDefault(); S.zoom = Math.max(0.1, Math.min(6, S.zoom * Math.exp(-e.deltaY * 0.0015))); update(true); }, { passive: false });
+  }
+  return { S, mask, N, load, wire, update, refreshEditor, extractNow: () => { if (S.has) update(false); } };
+})();
+SIGIL.load();
+let sigLastThr = null;
+// keep the editor and the calibration preview in step with the settings
+function sigilUI() {
+  SIGIL.wire();
+  const k = state.sigThr + '|' + state.sigInv + '|' + state.sigAuto; if (k !== sigLastThr) { if (sigLastThr !== null) SIGIL.extractNow(); sigLastThr = k; }
+  SIGIL.refreshEditor(); sigPreview();
+}
+// The calibration preview: a steady field (no flicker) in the flash colour, drawn by the real flicker shader.
+let sigPR = null, sigPRgl = null, sigPRraf = 0;
+function sigPreview() {
+  const cv = $('#sigPrev'); if (!cv || !state.sigOn) return;
+  if (!sigPRgl) { sigPRgl = cv.getContext('webgl'); if (!sigPRgl) return; sigPR = makeRenderer(sigPRgl); }
+  if (sigPRraf) return;
+  const loop = now => {
+    sigPRraf = 0; if (!state.sigOn || cv.offsetParent == null) return;
+    const w = cv.clientWidth * (devicePixelRatio || 1) | 0, h = cv.clientHeight * (devicePixelRatio || 1) | 0; if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+    const k = state.bright / 100, fl = (state.cj ? PALETTES[state.palette].colors.map(hexRGB)[0] : hexRGB(state.flash)).map(v => v * k), of = hexRGB(state.off).map(v => v * k);
+    const t = now / 1000, bg = state.sigPrevBg, on = bg === 'dark' ? false : bg === 'slow' ? Math.floor(t / 2) % 2 === 0 : true;
+    const F = { eye: () => ({ on, flash: fl, off: of }), pattern: 0, ptime: 0, pscale: 5, pdepth: 0.5, pdir: 0, dis: [], sig: sigFrame(state, Math.max(0, t), 1) };
+    const ppr = Math.min(w, h) / (60 * Math.PI / 180) * 1.0;   // about 60° of view across the short side
+    sigPR.draw(F, 0, { x: 0, y: 0, width: w, height: h }, w / 2, h / 2, ppr);
+    sigPRraf = requestAnimationFrame(loop);
+  };
+  sigPRraf = requestAnimationFrame(loop);
+}
+// The sigil's settings for one frame. t: seconds since it began (the start of the flicker); gate: 0..1 overall.
+function sigFrame(c, t, gate) {
+  if (!c.sigOn || !SIGIL.S.has || gate <= 0) return null;
+  const rise = 1 - Math.pow(1 - Math.min(1, t / 14), 3);   // it arrives slowly when the flicker begins
+  let env = rise;
+  if (c.sigPersist === 'cycle') { const x = (t / Math.max(10, c.sigCycle)) % 1, y = 0.5 - 0.5 * Math.cos(2 * Math.PI * x); env *= y * y * (3 - 2 * y); }   // long, soft emergence and dissolution
+  const D = Math.PI / 180;
+  return { a: Math.min(1, c.sigVis / 100) * (c.sigMode === 'emergence' ? 1 : env) * gate, mode: { ghost: 0, embedded: 1, inverse: 2, emergence: 3, afterimage: 4 }[c.sigMode] || 0, pol: c.sigPol === 'dark' ? -1 : 1,
+    tint: c.sigColor === 'neutral' ? 0 : 1, soft: c.sigSoft, scale: Math.tan(c.sigScale * D / 2) * 2, pos: [Math.tan(c.sigX * D), Math.tan(c.sigY * D)], t, emerge: c.sigMode === 'emergence' ? (c.sigPersist === 'cycle' ? env : rise) : 1 };
+}
+
 // ================= Renderer (WebGL, shared by VR and fullscreen) =================
 const VS = `attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }`;
 const FS = `
@@ -2578,6 +2775,7 @@ uniform sampler2D uTxt; uniform float uTxtA;
 uniform float uStat; uniform float uSeed; uniform float uBlur; uniform float uCandle; uniform float uCandleMove;
 uniform vec4 uDis[4]; uniform vec4 uDisC[4];
 uniform float uRing; uniform float uDepth; uniform float uDir;   // uDir: 0 outward, 1 inward, 2 both
+uniform sampler2D uSig; uniform float uSigA, uSigMode, uSigPol, uSigTint, uSigSoft, uSigScale, uSigT, uSigE; uniform vec2 uSigPos;   // ghost sigil
    // Ripples pattern: rings per radian, strength   // Dojo distractions: (x, y, radius, alpha) and (r, g, b, shape)
 const float TAU = 6.2831853;
 // Hash without sine (Dave Hoskins), stable on mobile GPUs: 0..1 per cell.
@@ -2642,6 +2840,33 @@ void main(){
   }
   if (uPat > 0 && uPat < 4) m = smoothstep(0.3, 0.7, m);
   vec3 col = mix(uOff, uFlash, m * uOn);
+  if (uSigA > 0.0005) {
+    // Ghost sigil: the mask varies the light itself. Softness reads blurrier mip levels (and a few taps around).
+    vec2 sp = (q - uSigPos) / uSigScale + 0.5;
+    float sm = 0.0;
+    if (sp.x > 0.0 && sp.y > 0.0 && sp.x < 1.0 && sp.y < 1.0) {
+      vec2 uv = vec2(sp.x, 1.0 - sp.y); float bias = uSigSoft * 5.0, rr = uSigSoft * 0.03;
+      sm = texture2D(uSig, uv, bias).a;
+      if (uSigSoft > 0.02) sm = sm * 0.36 + 0.16 * (texture2D(uSig, uv + vec2(rr, 0.0), bias).a + texture2D(uSig, uv - vec2(rr, 0.0), bias).a + texture2D(uSig, uv + vec2(0.0, rr), bias).a + texture2D(uSig, uv - vec2(0.0, rr), bias).a);
+      vec2 eg = min(sp, 1.0 - sp); sm *= smoothstep(0.0, 0.05, min(eg.x, eg.y));   // the square it came from never shows
+    }
+    if (uSigMode > 2.5 && uSigMode < 3.5) {   // emergence: forms piece by piece out of slowly drifting light
+      float nz = vnoise(q * 9.0 + vec2(uSigT * 0.05, -uSigT * 0.03), 11.0) * 0.65 + vnoise(q * 23.0 - vec2(uSigT * 0.04, uSigT * 0.06), 23.0) * 0.35;
+      sm *= smoothstep(nz - 0.12, nz + 0.12, uSigE * 1.25 - 0.1);
+    }
+    float lit = m * uOn, k = uSigA * sm * uSigPol * 0.6;   // 100% visibility: up to 60% brighter or darker
+    vec3 lum = vec3(dot(col, vec3(0.299, 0.587, 0.114)));
+    vec3 base = mix(lum, col, uSigTint);                     // the flicker's own colors, or brightness only
+    if (uSigMode < 0.5 || (uSigMode > 2.5 && uSigMode < 3.5)) col += base * k;                       // ghost / emergence: in the light as it is
+    else if (uSigMode < 1.5) col += mix(vec3(dot(uFlash, vec3(0.299, 0.587, 0.114))), uFlash, uSigTint) * k * lit;   // embedded: only inside the flashes
+    else if (uSigMode < 2.5) { col -= base * k * lit; col += mix(vec3(dot(uFlash, vec3(0.299, 0.587, 0.114))), uFlash, uSigTint) * k * 0.5 * (1.0 - lit); }   // inverse: opposite in light and dark
+    else {   // afterimage: in the dark between flashes, in the flash's complementary color
+      vec3 fl = uFlash / max(0.001, max(uFlash.r, max(uFlash.g, uFlash.b))), comp = (vec3(1.0) - fl) + 0.15;
+      float br = max(uFlash.r, max(uFlash.g, uFlash.b));
+      col += mix(vec3(dot(comp, vec3(0.333))), comp, uSigTint) * br * k * 0.6 * (1.0 - lit); col -= base * k * 0.25 * lit;
+    }
+    col = max(col, vec3(0.0));
+  }
   if (uStat > 0.001) {
     // TV static: grains about 0.15 degrees across, new random brightness every frame, same average brightness as the field.
     float grain = max(0.0013, 1.0 / uPPR);   // about 1.5 headset pixels, never smaller than one rendered pixel
@@ -2780,9 +3005,20 @@ function makeRenderer(gl) {
   gl.bindBuffer(gl.ARRAY_BUFFER, buf);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
   const loc = n => gl.getUniformLocation(pr, n);
-  const U = Object.fromEntries(['uC','uPPR','uFlash','uOff','uOn','uPat','uT','uDotCol','uDotR','uDotA','uSymCol','uBreath','uGuide','uProg','uSide','uTxt','uTxtA','uStat','uSeed','uBlur','uCandle','uCandleMove','uDis','uDisC','uRing','uDepth','uDir'].map(n => [n, loc(n)]));
+  const U = Object.fromEntries(['uC','uPPR','uFlash','uOff','uOn','uPat','uT','uDotCol','uDotR','uDotA','uSymCol','uBreath','uGuide','uProg','uSide','uTxt','uTxtA','uStat','uSeed','uBlur','uCandle','uCandleMove','uDis','uDisC','uRing','uDepth','uDir','uSig','uSigA','uSigMode','uSigPol','uSigTint','uSigSoft','uSigScale','uSigPos','uSigT','uSigE'].map(n => [n, loc(n)]));
   const disA = new Float32Array(16), disB = new Float32Array(16);
   const aP = gl.getAttribLocation(pr, 'p');
+  // the ghost sigil: one 512×512 mask texture with mipmaps (softness reads coarser levels)
+  let sigTex = null, sigVer = -1;
+  function sigBind() {
+    if (!sigTex) sigTex = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, sigTex);
+    if (sigVer !== SIGIL.S.ver) { sigVer = SIGIL.S.ver;
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, SIGIL.mask); gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); }
+    gl.uniform1i(U.uSig, 2); gl.activeTexture(gl.TEXTURE0);
+  }
   // Text texture for the rate readout: a dark pill with light text, so it reads on both the flash and the dark phase.
   let txTex = null, txText = '';
   const txC = document.createElement('canvas'); txC.width = 512; txC.height = 128;
@@ -2823,6 +3059,10 @@ function makeRenderer(gl) {
         disA.set([qq[0], qq[1], d.r, d.a], i * 4); disB.set([d.rgb[0], d.rgb[1], d.rgb[2], d.shape], i * 4);
       });
       gl.uniform4fv(U.uDis, disA); gl.uniform4fv(U.uDisC, disB);
+      const G = F.sig;
+      if (G && G.a > 0.0005) { sigBind(); gl.uniform1f(U.uSigA, G.a); gl.uniform1f(U.uSigMode, G.mode); gl.uniform1f(U.uSigPol, G.pol); gl.uniform1f(U.uSigTint, G.tint); gl.uniform1f(U.uSigSoft, G.soft);
+        gl.uniform1f(U.uSigScale, G.scale); gl.uniform2fv(U.uSigPos, G.pos); gl.uniform1f(U.uSigT, G.t); gl.uniform1f(U.uSigE, G.emerge); }
+      else gl.uniform1f(U.uSigA, 0);
       if (F.rate) {
         setText(F.rate.text);
         gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, txTex); gl.activeTexture(gl.TEXTURE0);
